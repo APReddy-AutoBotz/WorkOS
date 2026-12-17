@@ -58,6 +58,20 @@ let approvals = await approvalService.getAll();
 const timesheetApproval = approvals.find((record) => record.entityType === 'Timesheet' && record.status === 'Pending');
 assert.ok(timesheetApproval, 'submitted timesheets should create pending approval records');
 
+await approvalService.decide(timesheetApproval.id, 'Rejected', 'Synthetic work correction');
+const correctedWork = (await timesheetService.getAll()).find(row =>
+  (row.id || `${row.employeeId}:${row.weekEnding}`) === timesheetApproval.entityId);
+assert.equal(correctedWork.status, 'Rejected');
+await timesheetService.save({...correctedWork, status: 'Submitted', rejectionReason: undefined});
+const newReview = (await approvalService.getAll()).find(row => row.id === timesheetApproval.id);
+assert.equal(newReview.status, 'Pending');
+for (const field of ['approverId', 'approverName', 'approverRole', 'decidedAt', 'comments']) {
+  assert.equal(newReview[field], undefined, 'the new review omits the previous decision in ' + field);
+}
+const retainedDecision = DataStorage.get('workos_audit_logs', []).find(row =>
+  row.action === 'Resubmit Timesheet Approval' && row.entityId === newReview.id);
+assert.equal(retainedDecision.oldValue.comments, 'Synthetic work correction');
+
 await approvalService.decide(timesheetApproval.id, 'Approved');
 approvals = await approvalService.getAll();
 assert.equal(approvals.find((record) => record.id === timesheetApproval.id).status, 'Approved', 'generic approval decision should update timesheet approval record');

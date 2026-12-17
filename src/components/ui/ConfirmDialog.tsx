@@ -34,7 +34,7 @@ export const ConfirmDialog = ({
             <div
               className={cn(
                 'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
-                variant === 'danger' ? 'bg-red-50 text-danger' : 'bg-orange-50 text-primary'
+                variant === 'danger' ? 'bg-red-50 text-danger' : 'bg-primary-soft text-primary-strong'
               )}
             >
               <Icon size={20} />
@@ -68,7 +68,7 @@ export const ConfirmDialog = ({
               'rounded-xl px-5 py-2.5 text-xs font-bold text-white shadow-lg transition-colors',
               variant === 'danger'
                 ? 'bg-danger shadow-red-200 hover:bg-red-600'
-                : 'bg-primary shadow-orange-200 hover:bg-orange-600'
+                : 'bg-primary shadow-primary/15 hover:bg-primary-strong'
             )}
           >
             {confirmLabel}

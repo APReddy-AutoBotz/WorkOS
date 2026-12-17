@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
@@ -30,20 +30,19 @@ const assertNoFailureReferences = async () => {
     'fresh requests and successful results clear failed attempt references');
 };
 const syntheticHistoryByScope = new Map();
-let deferNextGenericLogWrite = false;
-let resolveGenericLogWriteStarted;
-let releaseGenericLogWrite;
-let genericLogWriteStarted = Promise.resolve();
-let genericLogWriteGate = Promise.resolve();
+let deferNextCatalogExport = false;
+let rejectCatalogExport = false;
+const exportPaths = [];
+let releaseCatalogExport;
+let catalogExportGate = Promise.resolve();
 let deferNextScopeValidation = false;
 let resolveScopeValidationStarted;
 let releaseScopeValidation;
 let scopeValidationStarted = Promise.resolve();
 let scopeValidationGate = Promise.resolve();
-const prepareDeferredGenericLogWrite = () => {
-  deferNextGenericLogWrite = true;
-  genericLogWriteStarted = new Promise(resolve => { resolveGenericLogWriteStarted = resolve; });
-  genericLogWriteGate = new Promise(resolve => { releaseGenericLogWrite = resolve; });
+const prepareDeferredCatalogExport = () => {
+  deferNextCatalogExport = true;
+  catalogExportGate = new Promise(resolve => { releaseCatalogExport = resolve; });
 };
 const prepareDeferredScopeValidation = () => {
   deferNextScopeValidation = true;
@@ -64,6 +63,9 @@ const delayedErrorApplyRequestSeen = new Promise(resolve => { delayedErrorApplyR
 page.on('pageerror', error => pageErrors.push(error.message));
 await page.addInitScript(() => {
   sessionStorage.setItem('workos_api_token', 'synthetic-token');
+  sessionStorage.setItem('workos_session', JSON.stringify({id:'synthetic-import-user',userName:'synthetic-import-user',
+    name:'Synthetic import operator',email:'synthetic-import-operator@example.test',availableRoles:['Admin'],
+    role:'Admin',permissionRole:'Admin',permissions:['imports.manage','reports.export','employees.view','projects.view','timesheets.submit']}));
   if (!sessionStorage.getItem('workos_organization_scope')) {
     sessionStorage.setItem('workos_organization_scope', JSON.stringify({organizationId: 'org-synthetic', legalEntityId: 'entity-synthetic'}));
   }
@@ -107,6 +109,7 @@ const operationResult = (body, {validRows = 1, errors = []} = {}) => ({
 await page.route('**/api/**', async route => {
   const request = route.request();
   const path = new URL(request.url()).pathname;
+  if (path.endsWith('/export')) exportPaths.push(path);
   if (path === '/api/health') {
     await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({database: 'connected'})});
     return;
@@ -167,19 +170,30 @@ await page.route('**/api/**', async route => {
     }])});
     return;
   }
+  if (path === '/api/reports/employee-directory/export' && request.method() === 'POST') {
+    assert.deepEqual(request.postDataJSON(), {});
+    if (rejectCatalogExport) {
+      rejectCatalogExport = false;
+      await route.fulfill({status:403,json:{error:{code:'FORBIDDEN',message:'Synthetic private diagnostic'}}});
+      return;
+    }
+    const entity = request.headers()['x-legal-entity-id'];
+    const csv = 'id,name\n' + entity + ',Synthetic employee';
+    const file = {fileName:'employees.csv',formatVersion:'workos.employee-directory/1',
+      sourceDate:'2026-01-01',generatedAt:'2026-01-01T00:00:00Z',recordCount:1,
+      sha256:createHash('sha256').update(csv).digest('hex'),csv};
+    if (deferNextCatalogExport) {
+      deferNextCatalogExport = false;
+      await catalogExportGate;
+    }
+    try { await route.fulfill({status:200,json:file}); }
+    catch { /* A full-page scope reload may cancel this in-flight export. */ }
+    return;
+  }
   if (path === '/api/import-export-logs' && request.method() === 'POST') {
     genericLogWrites += 1;
     genericLogBodies.push(request.postDataJSON());
-    if (deferNextGenericLogWrite) {
-      deferNextGenericLogWrite = false;
-      resolveGenericLogWriteStarted();
-      await genericLogWriteGate;
-    }
-    try {
-      await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({id: 'unexpected-log'})});
-    } catch {
-      // A full-page scope reload may cancel this synthetic in-flight request.
-    }
+    await route.fulfill({status:200,json:{id:'unexpected-log'}});
     return;
   }
   if (path === '/api/import-export-logs') {
@@ -737,7 +751,10 @@ try {
     'a stale apply error does not expose server error details in the new scope');
   assert.equal(await page.getByRole('button', {name: 'Apply Valid Rows'}).count(), 0,
     'a stale apply error does not restore the old-scope apply control');
-  await page.locator('input[type="file"]').nth(2).waitFor({state: 'visible'});
+  const projectPicker = page.getByLabel('Dry run CSV for Project Master', {exact:true});
+  await projectPicker.waitFor({state:'visible'});
+  await projectPicker.focus();
+  assert.equal(await projectPicker.evaluate(input => document.activeElement === input && getComputedStyle(input.closest('label')).outlineStyle !== 'none'),true);
   assert.equal(await page.locator('input[type="file"]').nth(2).isDisabled(), false,
     'file selection becomes available once the stale error response finishes');
 
@@ -780,35 +797,145 @@ try {
   await page.getByText('The previous-scope import apply may have completed. Switch back to the original scope and check Import History before retrying.', {exact: true}).waitFor();
   await page.getByRole('region', {name: 'Import / Export History'}).getByText('projects-scope-pending.csv', {exact: true}).waitFor();
   await page.getByRole('button', {name: 'Data Exports'}).click();
-  prepareDeferredGenericLogWrite();
-  const exportDownload = page.waitForEvent('download', {timeout: 5000});
+  const reportList = page.getByRole('region', {name:'Available reports'});
+  const reportButton = reportList.getByRole('button',{name:'Download Employee Master Export CSV',exact:true});
+  const verifyCatalog = async () => {
+    await reportButton.waitFor();
+    assert.equal(await reportList.getByRole('combobox').count(),0,'no unimplemented format choices');
+    assert.deepEqual(await reportList.getByRole('button').evaluateAll(nodes => nodes.map(el => el.getAttribute('aria-label'))), [
+      'Download Employee Master Export CSV','Download Project Master Export CSV',
+      'Download Worklog Audit Export CSV','Download Allocation Matrix CSV',
+    ],'every export has a unique action and hidden reports require their own source permissions');
+    for (const width of [320,390,768,1024,1440]) {
+      await page.setViewportSize({width,height:844});
+      assert.equal(await reportList.evaluate(root => [root,...root.querySelectorAll('li, button, h3, p')].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= -1 && rect.right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+          && (el.tagName !== 'BUTTON' || rect.height >= 44);
+      })), true, 'report list fits at ' + width);
+    }
+    await page.setViewportSize({width:1100,height:900});
+  };
+  await verifyCatalog();
+  const catalogueDownloads = [];
+  page.on('download',file=>catalogueDownloads.push(file));
+  prepareDeferredCatalogExport();
+  const catalogRequest = () => page.waitForRequest(request=>new URL(request.url()).pathname==='/api/reports/employee-directory/export');
+  const scopeSelector = page.getByLabel('Organization context');
+  const originalCatalogScope = await scopeSelector.inputValue();
+  const alternateCatalogScope = originalCatalogScope === 'org-synthetic:entity-synthetic'
+    ? 'org-synthetic-next:entity-synthetic-next' : 'org-synthetic:entity-synthetic';
+  const firstCatalogRequest = catalogRequest();
   await page.getByTitle('Download Employee Master Export').click();
-  await genericLogWriteStarted;
-  assert.equal((await exportDownload).suggestedFilename(), 'employees.csv',
-    'the synthetic export starts downloading before the saved-history request resolves');
+  assert.equal((await firstCatalogRequest).headers()['x-legal-entity-id'], originalCatalogScope.split(':')[1]);
+  await page.getByRole('button',{name:'Bulk Imports'}).click();
+  await page.getByRole('button',{name:'Data Exports'}).click();
+  assert.equal(await reportButton.getAttribute('aria-busy'), 'true');
+  assert.equal(await reportList.getByRole('button',{disabled:true}).count(),4);
+  await reportList.getByRole('button').nth(1).evaluate(el => el.click());
+  assert.deepEqual(exportPaths,['/api/reports/employee-directory/export']);
   const scopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-  await page.getByLabel('Organization context').selectOption('org-synthetic-next:entity-synthetic-next');
+  await scopeSelector.selectOption(alternateCatalogScope);
   await scopeReload;
-  releaseGenericLogWrite();
+  releaseCatalogExport();
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_import_export_scope_switch_notice')), null,
     'the export warning survives the real organization selector reload and is consumed');
 
   await page.goto(`${baseUrl}/tests/fixtures/project-import-ui.html?view=reports`);
   await page.getByLabel('Organization context').waitFor();
-  prepareDeferredGenericLogWrite();
-  const reportDownload = page.waitForEvent('download', {timeout: 5000});
-  await page.getByRole('button', {name: 'CSV'}).first().click();
-  await genericLogWriteStarted;
-  assert.equal((await reportDownload).suggestedFilename(), 'employees.csv',
-    'the Reports Center export starts downloading before the saved-history request resolves');
+  prepareDeferredCatalogExport();
+  await verifyCatalog();
+  const secondCatalogRequest = catalogRequest();
+  await reportButton.focus();
+  await page.keyboard.press('Enter');
+  assert.equal((await secondCatalogRequest).headers()['x-legal-entity-id'], alternateCatalogScope.split(':')[1]);
+  prepareDeferredScopeValidation();
+  await scopeSelector.selectOption(originalCatalogScope);
+  await scopeValidationStarted;
+  releaseCatalogExport();
+  await reportList.locator('button[aria-busy="true"]').waitFor({state:'detached'});
+  assert.equal(catalogueDownloads.length,0,'a response during scope validation stays in the original scope');
+  assert.equal(await reportButton.isDisabled(),true);
   const reportScopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-  await page.getByLabel('Organization context').selectOption('org-synthetic:entity-synthetic');
+  releaseScopeValidation();
   await reportScopeReload;
-  releaseGenericLogWrite();
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_import_export_scope_switch_notice')), null,
     'the Reports Center export warning survives the real organization selector reload and is consumed');
+  rejectCatalogExport = true;
+  await reportButton.click();
+  await reportList.getByRole('alert').filter({hasText:/Export could not be confirmed/}).waitFor();
+  assert.equal((await page.locator('body').innerText()).includes('Synthetic private diagnostic'), false);
+  assert.equal(catalogueDownloads.length,0);
+  const nextDownload = page.waitForEvent('download', {timeout: 5000});
+  await reportButton.focus();
+  await page.keyboard.press('Space');
+  assert.equal((await nextDownload).suggestedFilename(), 'employees.csv');
+  await reportList.getByRole('status').filter({hasText:'Download started for employees.csv · 1 row · As of 2026-01-01 · Generated 2026-01-01 00:00:00 UTC'}).waitFor();
+  assert.equal(await reportList.getByRole('alert').count(),0);
+  assert.equal(catalogueDownloads.length, 1, 'only the new-scope export reaches the browser');
+  assert.equal(exportPaths.length,4);
+  await page.evaluate(() => {
+    const user = JSON.parse(sessionStorage.getItem('workos_session'));
+    sessionStorage.setItem('workos_session',JSON.stringify({...user,permissions:['reports.export']}));
+    window.dispatchEvent(new Event('workos:organization-scope-changed'));
+  });
+  await reportList.getByText('No reports are available for this role. Check your export and report access.').waitFor();
+  assert.equal(await reportList.getByRole('button').count(),0);
+  assert.equal(genericLogWrites, 0, 'server exports already recorded history');
+  // Exercise the real access gate before any workspace child is present.
+  const gateUrl = baseUrl + '/tests/fixtures/project-import-ui.html?view=gate';
+  const deniedDetails = 'Synthetic private organization validation detail';
+  const scopeAccessUrl = '**/api/auth/organization-scopes';
+  const failDiscovery = () => page.route(scopeAccessUrl, route => route.fulfill({status:503,json:{error:deniedDetails}}), {times:1});
+  await page.setViewportSize({width:320,height:844});
+  await failDiscovery();
+  await page.goto(gateUrl);
+  const gateError = page.getByTestId('organization-scope-gate').getByRole('alert');
+  await gateError.waitFor();
+  assert.equal((await gateError.innerText()).includes(deniedDetails),false);
+  const retryAccess = gateError.getByRole('button',{name:'Try again'});
+  await retryAccess.focus();
+  await page.keyboard.press('Enter');
+  const choose = page.getByTestId('organization-scope-option-org-synthetic-next-entity-synthetic-next');
+  await choose.waitFor();
+  await failDiscovery();
+  await choose.focus();
+  await page.keyboard.press('Space');
+  await gateError.waitFor();
+  assert.equal((await gateError.innerText()).includes(deniedDetails),false);
+  assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
+  await retryAccess.click();
+  await choose.waitFor();
+  await page.route(scopeAccessUrl, route => route.fulfill({status:200,json:[{
+    organizationId:'org-synthetic-next', legalEntityId:'entity-synthetic-next',
+    organizationName:'Synthetic verified name', legalEntityName:'Synthetic verified entity',
+  }]}), {times:1});
+  await choose.click();
+  await page.getByTestId('organization-scope-selected').waitFor();
+  assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('workos_organization_scope')).organizationName),
+    'Synthetic verified name','use the server-confirmed label, not the stale option');
+  const selected = await scopeSelector.inputValue();
+  await failDiscovery();
+  await scopeSelector.selectOption('org-synthetic:entity-synthetic');
+  const recovery = page.getByRole('alert').filter({hasText:'Could not switch workspaces'});
+  await recovery.waitFor();
+  assert.equal((await page.locator('body').innerText()).includes(deniedDetails),false);
+  assert.equal(await scopeSelector.inputValue(),selected);
+  assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('workos_organization_scope')).legalEntityId),
+    'entity-synthetic-next');
+  assert.equal(await reportButton.isDisabled(),true,'invalidation remains effective after failed validation');
+  const reload = recovery.getByRole('button',{name:'Reload workspace'});
+  const rect = await reload.boundingBox();
+  assert(rect && rect.x >= 0 && rect.x + rect.width <= 320 && rect.height >= 44);
+  await reload.focus();
+  await Promise.all([page.waitForNavigation(),page.keyboard.press('Enter')]);
+  await reportButton.waitFor();
+  assert.equal(await reportButton.isEnabled(),true);
+  assert.equal(await scopeSelector.inputValue(),selected);
+  assert.equal(exportPaths.length,4,'recovery does not replay a prior export');
   assert.deepEqual(pageErrors, []);
   console.log('Employee, project, client, allocation, and timesheet import browser smoke passed: first-result Employee retries, server preview gates, stable retries, fresh keys, saved diagnostics, and invalid-row no-apply cases.');
 } finally {

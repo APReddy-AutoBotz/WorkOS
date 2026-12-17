@@ -1,3 +1,5 @@
+import {matchesProjectRegister,operationalRegisterCsv,operationalRegisterData,projectRegistryResources} from '../../shared/operational-registers.mjs';
+import {useOperationalRegisterExport} from '../services/operationalRegisterExport';
 import {ApiClientError} from '../services/apiClient';
 import { useState, useEffect, useMemo } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -24,7 +26,6 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { downloadCsv } from '../lib/csv';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { SortableHeader } from '../components/ui/SortableHeader';
 import { DataTable } from '../components/ui/DataTable';
@@ -69,6 +70,7 @@ export const ProjectMaster = () => {
   const canChangeProjectStatus = canUpdateProjectStatus(currentUser);
 
   const fetchData = async () => {
+    const markExportReady = beginRead();
     setLoading(true);
     try {
       const [data, cdsData, clientsData, empsData, allocsData] = await Promise.all([
@@ -88,6 +90,7 @@ export const ProjectMaster = () => {
       setClients(clientsData);
       setEmployees(empsData);
       setAllocations(allocsData);
+      markExportReady();
     } catch (error) {
       console.error('Failed to fetch projects', error);
     } finally {
@@ -121,27 +124,6 @@ export const ProjectMaster = () => {
     ? currentUser.cdId || countryDirectorScopeId
     : countryDirectorScopeId;
 
-  const directorProjectIds = useMemo(() => {
-    if (!effectiveDirectorScopeId) return null;
-    const projectById = new Map<string, Project>(projects.map(project => [project.id, project]));
-    const scopedEmployeeIds = new Set(employees
-      .filter(employee =>
-            employee.primaryCountryDirectorId === effectiveDirectorScopeId ||
-            employee.mappedCountryDirectorIds.includes(effectiveDirectorScopeId)
-      )
-      .map(employee => employee.id));
-    return new Set(allocations
-      .filter(allocation => {
-        const project = projectById.get(allocation.projectId);
-        return allocation.status === 'Active' &&
-          scopedEmployeeIds.has(allocation.employeeId) &&
-          !!project &&
-          isProjectAvailableForPlanning(project, currentDate, currentDate) &&
-          overlapsDateRange(allocation.startDate, allocation.endDate, currentDate, currentDate);
-      })
-      .map(allocation => allocation.projectId));
-  }, [effectiveDirectorScopeId, projects, employees, allocations, currentDate]);
-
   useEffect(() => {
     const editId = searchParams.get('edit');
     if (!editId || projects.length === 0) return;
@@ -153,31 +135,15 @@ export const ProjectMaster = () => {
     }
   }, [projects, searchParams, setSearchParams]);
 
+  const registerData = useMemo(() => operationalRegisterData({
+    employees,projects,allocations,directors:cds,date:currentDate,
+  }),[employees,projects,allocations,cds,currentDate]);
+  const exportFilters = useMemo(() => ({
+    search:searchQuery,client:clientFilter === 'All Clients' ? null : clientFilter,
+    status:statusFilter === 'All Statuses' ? null : statusFilter,director:effectiveDirectorScopeId || null,billing:billingFilter,
+  }),[searchQuery,clientFilter,statusFilter,effectiveDirectorScopeId,billingFilter]);
   const filteredProjects = useMemo(() => {
-    const filtered = projects.filter(proj => {
-      const projectResources = allocations
-        .filter(allocation => allocation.projectId === proj.id && allocation.status === 'Active')
-        .map(allocation => employees.find(employee => employee.id === allocation.employeeId))
-        .filter(Boolean) as Employee[];
-      const matchesSearch =
-        proj.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        proj.projectCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        proj.client.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        projectResources.some(employee =>
-          employee.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          employee.employeeId.toLowerCase().includes(searchQuery.toLowerCase())
-        );
-
-      const matchesClient = clientFilter === 'All Clients' || proj.client === clientFilter;
-      const matchesStatus = statusFilter === 'All Statuses' || proj.status === statusFilter;
-      const matchesDirector = !directorProjectIds || directorProjectIds.has(proj.id);
-
-      let matchesBilling = true;
-      if (billingFilter === 'Billable') matchesBilling = proj.billable === true;
-      else if (billingFilter === 'Non-Billable') matchesBilling = proj.billable === false;
-
-      return matchesSearch && matchesClient && matchesStatus && matchesDirector && matchesBilling;
-    });
+    const filtered = projects.filter(project => matchesProjectRegister(project,exportFilters,registerData));
     return sortByConfig<Project, ProjectSortKey>(filtered, sortConfig, {
       project: project => `${project.name} ${project.projectCode} ${project.client}`,
       manager: project => project.managerName,
@@ -189,31 +155,13 @@ export const ProjectMaster = () => {
       ).length,
       status: project => project.status,
     });
-  }, [projects, searchQuery, clientFilter, statusFilter, billingFilter, directorProjectIds, allocations, employees, sortConfig, currentDate]);
+  }, [projects, exportFilters, registerData, allocations, sortConfig, currentDate]);
 
   const selectedDirector = cds.find(director => director.id === effectiveDirectorScopeId);
   const canClearDirectorScope = canUseDirectorScope && currentUser?.role !== 'CountryDirector';
 
-  const employeesById = useMemo(() => new Map<string, Employee>(employees.map(employee => [employee.id, employee])), [employees]);
-
-  const getProjectResourceRows = (project: Project) => {
-    if (!isProjectAvailableForPlanning(project, currentDate, currentDate)) return [];
-    return allocations
-      .filter(allocation =>
-        allocation.projectId === project.id &&
-        allocation.status === 'Active' &&
-        overlapsDateRange(allocation.startDate, allocation.endDate, currentDate, currentDate)
-      )
-      .map(allocation => {
-        const employee = employeesById.get(allocation.employeeId);
-        return employee ? { allocation, employee } : null;
-      })
-      .filter(Boolean)
-      .sort((a, b) => b!.allocation.percentage - a!.allocation.percentage || a!.employee.name.localeCompare(b!.employee.name)) as {
-        allocation: Allocation;
-        employee: Employee;
-      }[];
-  };
+  const getProjectResourceRows = (project: Project): {allocation:Allocation;employee:Employee}[] =>
+    projectRegistryResources(project,registerData);
 
   const stats = useMemo(() => {
     const active = filteredProjects.filter(p => p.status === 'Active');
@@ -263,24 +211,9 @@ export const ProjectMaster = () => {
     }
   };
 
-  const handleExport = () => {
-    downloadCsv('project-registry-export.csv', filteredProjects.map(project => {
-      const resources = getProjectResourceRows(project);
-      return {
-        projectCode: project.projectCode,
-        name: project.name,
-        client: project.client,
-        manager: project.managerName,
-        startDate: project.startDate,
-        endDate: project.endDate,
-        status: project.status,
-        billable: project.billable ? 'Yes' : 'No',
-        assignedResources: resources.length,
-        resourceNames: resources.map(row => `${row.employee.name} (${row.allocation.percentage}%)`).join(' | '),
-      };
-    }));
-    adminService.logAction('Export', 'Project Master', `Exported ${filteredProjects.length} project rows from current filter scope`);
-  };
+  const {beginRead,runExport,canExport,exportNotice} = useOperationalRegisterExport(
+    'project-registry',currentDate,exportFilters,filteredProjects.map(project => project.id));
+  const handleExport = () => void runExport(() => operationalRegisterCsv('project-registry',filteredProjects,registerData));
 
   if (loading) {
     return (
@@ -384,9 +317,10 @@ export const ProjectMaster = () => {
             >
               <Filter size={14} /> Filters
             </button>
-            <button onClick={handleExport} className="btn-secondary py-2 px-4 flex items-center gap-2 font-bold text-[11px]">
+            <button onClick={handleExport} disabled={!canExport} className="btn-secondary py-2 px-4 flex items-center gap-2 font-bold text-[11px]">
                <Download size={14} /> Export
             </button>
+            {exportNotice && <p role="alert" className="text-sm text-danger">{exportNotice}</p>}
             {canEditProjects && (
               <button
                 onClick={handleAdd}

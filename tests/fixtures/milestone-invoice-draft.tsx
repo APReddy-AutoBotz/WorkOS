@@ -1,4 +1,5 @@
 import React from 'react';
+import '../../src/index.css';
 import { createRoot } from 'react-dom/client';
 import { InvoiceDraftWorkspace } from '../../src/components/InvoiceDraftWorkspace';
 

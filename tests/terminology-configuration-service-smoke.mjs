@@ -53,7 +53,7 @@ const originalUser = {
   permissions: ['settings.manage', 'employees.view'], name: 'Synthetic Terminology Operator',
 };
 const terms = Object.fromEntries(keys.map(key => [key, {singular: `synthetic ${key}`, plural: `synthetic ${key} plural`, helpText: `Synthetic ${key} help.`}]));
-const rawConfiguration = {terms, effective_from: '2026-10-01', effective_to: '2026-10-31', ignored_server_field: 'not-writable'};
+const rawConfiguration = {terms, organization_id: originalScope.organizationId, effective_from: '2026-10-01', effective_to: '2026-10-31', ignored_server_field: 'not-writable'};
 const expectedConfiguration = {terms, effectiveFrom: '2026-10-01', effectiveTo: '2026-10-31'};
 const editable = {
   terms: Object.fromEntries(keys.map(key => [key, {...terms[key], canonicalKey: 'attempted-key-override', unexpected: 'strip-me'}]).concat([
@@ -154,6 +154,39 @@ for (const operation of operations) {
     for (const key of keys) assert.deepEqual(Object.keys(body.terms[key]), ['singular', 'plural', 'helpText']);
   }
 }
+
+// Defaults are for reads only. A plausible reply for another publication cannot refresh the runtime.
+for (const patch of [
+  {terms:{...terms,project:{...terms.project,plural:'Unexpected plural'}}},
+  {terms:{...terms,employee:{...terms.employee,helpText:'Unexpected help'}}},
+  {terms:{...terms,employee:{...terms.employee,singular:'Unexpected label'}}},
+  {terms:{}},{terms:{employee:'Legacy'}},{organization_id:nextScope.organizationId},{organization_id:undefined},
+  {effective_from:'2026-10-02'},{effective_to:'2026-09-30'},{effective_to:''},
+]) {
+  reset();
+  payloadOverride={...rawConfiguration,...patch};
+  await assert.rejects(adminService.saveTerminologyConfiguration(editable),invalid,'mismatched save must fail closed');
+  assert.deepEqual(events,[]);
+  assert.equal(takeTerminologyFeedback(captureOrganizationProfileContext()),undefined);
+  assertDispatch(operations[1]);
+}
+
+// Publication comparison follows server trimming while retaining the immutable original request.
+reset();
+const untrimmed=structuredClone(editable);
+untrimmed.terms.employee.singular=' '+terms.employee.singular+' ';
+untrimmed.terms.region.helpText=' '+terms.region.helpText+'  ';
+assert.deepEqual(await adminService.saveTerminologyConfiguration(untrimmed),expectedConfiguration);
+assert.equal(JSON.parse(calls.at(-1).init.body).terms.employee.singular,untrimmed.terms.employee.singular);
+assert.deepEqual(events,['workos:organization-scope-changed']);
+reset();
+const incomplete=structuredClone(expectedConfiguration);
+incomplete.terms.employee=getConfiguredTerminologyValue('employee');
+const missing=structuredClone(rawConfiguration);
+delete missing.terms.employee;
+payloadOverride=missing;
+await assert.rejects(adminService.saveTerminologyConfiguration(incomplete),invalid);
+assert.deepEqual(events,[],'defaults matching missing evidence still cannot prove a save');
 
 // Empty and partial legacy dictionaries use centralized configured defaults, never stale live labels.
 for (const legacy of [{terms: {}}, {terms: {}, effective_from: '2026-10-01'}, {terms: {employee: '  person  '}, effective_from: '2026-10-01'}]) {
@@ -326,7 +359,7 @@ assert.equal(takeTerminologyFeedback(captureOrganizationProfileContext()), undef
 
 // A future save reports scheduling, not immediate activation, through the real service result.
 reset();
-payloadOverride = {...rawConfiguration, effective_from: '2999-01-01'};
+payloadOverride = {...rawConfiguration, effective_from: '2999-01-01',effective_to:null};
 let scheduledEventFeedback;
 onScopeChanged = () => { scheduledEventFeedback = takeTerminologyFeedback(captureOrganizationProfileContext(), false); };
 const scheduled = await adminService.saveTerminologyConfiguration({...editable, effectiveFrom: '2999-01-01'});
@@ -399,6 +432,7 @@ setUser({...originalUser, id: 'worker-synthetic-terms-new-owner'});
 setScope(nextScope);
 values.set(tokenKey, 'synthetic-terminology-session-new-owner');
 businessGate = null;
+payloadOverride = {...rawConfiguration,organization_id:nextScope.organizationId};
 await adminService.saveTerminologyConfiguration(editable);
 const newOwner = captureOrganizationProfileContext();
 const newFeedback = takeTerminologyFeedback(newOwner, false);

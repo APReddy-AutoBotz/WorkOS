@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { validInvoiceActionTemplate } from '../../shared/invoice-action-required.mjs';
+import { INVOICE_ACTION_TRIGGERS, validInvoiceActionTemplate } from '../../shared/invoice-action-required.mjs';
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
@@ -18,6 +18,9 @@ const env = {
   legalEntityId: id,
   serverDate: date,
 };
+const triggerKind = z.enum(INVOICE_ACTION_TRIGGERS);
+const matchesAssessmentCount = (kind: z.infer<typeof triggerKind>, count: number) =>
+  kind === 'EMPTY_DRAFT_ASSESSMENT' ? count === 0 : count > 0;
 const template = z
   .object({
     id: uuid,
@@ -41,12 +44,16 @@ const source = z
     state: z.enum(['Draft', 'Under Review', 'Approved', 'Exported', 'Billed/Confirmed', 'Cancelled']),
     ownerCurrent: z.boolean(),
     lineCount: z.number().int().nonnegative(),
-    lineageHash: hash,
+    lineageHash: hash.nullable(),
+    triggerKind: triggerKind.nullable(),
     templateId: uuid.nullable(),
     ownerUserId: uuid,
     preparerUserId: uuid,
   })
-  .strict();
+  .strict()
+  .refine((x) => !x.triggerKind || (
+    x.state === 'Draft' && x.lineageHash !== null && matchesAssessmentCount(x.triggerKind, x.lineCount)
+  ));
 const event = z
   .object({
     id: uuid,
@@ -54,16 +61,18 @@ const event = z
     templateId: uuid,
     eventKey: z.literal('invoice_batch.action_required'),
     policyClass: z.literal('ACTION_REQUIRED'),
-    triggerKind: z.literal('EMPTY_DRAFT_ASSESSMENT'),
+    triggerKind,
     lineageHash: hash,
-    lineCount: z.literal(0),
+    lineCount: z.number().int().nonnegative(),
     actorId: uuid,
     activeRole: id,
     requestId: uuid,
     reason,
     createdAt: instant,
   })
-  .strict();
+  .strict()
+  .refine((x) => matchesAssessmentCount(x.triggerKind, x.lineCount));
+export type InvoiceActionTrigger = z.infer<typeof triggerKind>;
 export type InvoiceActionSource = z.infer<typeof source>;
 export type InvoiceActionTemplate = z.infer<typeof template>;
 export type InvoiceActionOperation =
@@ -79,7 +88,10 @@ export type InvoiceActionOperation =
     }
   | {
       type: 'assessment';
-      data: { requestId: string; batchId: string; templateId: string; lineageHash: string; reason: string };
+      data: {
+        requestId: string; batchId: string; templateId: string; lineageHash: string;
+        expectedTrigger?: InvoiceActionTrigger; reason: string;
+      };
     };
 const operation = z.discriminatedUnion('type', [
   z
@@ -100,7 +112,7 @@ const operation = z.discriminatedUnion('type', [
     .object({
       type: z.literal('assessment'),
       data: z
-        .object({ requestId: uuid, batchId: uuid, templateId: uuid, lineageHash: hash, reason })
+        .object({ requestId: uuid, batchId: uuid, templateId: uuid, lineageHash: hash, expectedTrigger: triggerKind.optional(), reason })
         .strict(),
     })
     .strict(),
@@ -179,6 +191,20 @@ export const invoiceActionNotice = {
     if (!x.success || x.data.templates.some((t) => t.engagementId !== engagementId)) return bad();
     return x.data.templates;
   },
+  sources: async (engagementId: string, c: RateContext | null, after?: string) => {
+    if (!id.safeParse(engagementId).success || (after && !uuid.safeParse(after).success)) return bad();
+    const query = new URLSearchParams({ engagementId });
+    if (after) query.set('after', after);
+    const x = z
+      .object({ ...env, batchIds: z.array(uuid).max(20), nextAfter: uuid.nullable() })
+      .strict()
+      .safeParse(await call('GET', '/sources?' + query, c, 'prepare'));
+    if (!x.success ||
+      x.data.batchIds.some((batchId, index, ids) => batchId <= (ids[index - 1] ?? after ?? '')) ||
+      (x.data.nextAfter !== null && (x.data.batchIds.length !== 20 || x.data.nextAfter !== x.data.batchIds.at(-1)))
+    ) return bad();
+    return x.data;
+  },
   source: async (batchId: string, c: RateContext | null) => {
     if (!uuid.safeParse(batchId).success) return bad();
     const x = z
@@ -234,6 +260,7 @@ export const invoiceActionNotice = {
       x.data.event.batchId !== op.data.batchId ||
       x.data.event.templateId !== op.data.templateId ||
       x.data.event.lineageHash !== op.data.lineageHash ||
+      x.data.event.triggerKind !== (op.data.expectedTrigger ?? 'EMPTY_DRAFT_ASSESSMENT') ||
       x.data.event.reason !== op.data.reason
     )
       return bad();

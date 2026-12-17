@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { createContext, useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { applyPersistedTerminology, applyRuntimeBrand } from './productConfig';
 import {applyModuleReleases, type ReleaseState} from './featureFlags';
@@ -44,9 +44,11 @@ export const loadRuntimeTerminology = async (
   return true;
 };
 
+export const TerminologyRevision = createContext(0);
+
 export const RuntimeTerminology = ({ children }: { children: ReactNode }) => {
   const location = useLocation();
-  const [revision, setRevision] = useState(0);
+  const [version, setVersion] = useState(() => ({owner: runtimeContext(), session: 0, revision: 0}));
 
   useEffect(() => {
     let active = true;
@@ -54,7 +56,11 @@ export const RuntimeTerminology = ({ children }: { children: ReactNode }) => {
     const load = () => {
       const request = ++generation;
       void loadRuntimeTerminology(undefined, undefined, () => active && request === generation).then(applied => {
-        if (applied && active && request === generation) setRevision(value => value + 1);
+        if (!applied || !active || request !== generation) return;
+        const owner = runtimeContext();
+        setVersion(previous => ({
+          owner, session: previous.session + Number(previous.owner !== owner), revision: previous.revision + 1,
+        }));
       });
     };
     load();
@@ -66,5 +72,6 @@ export const RuntimeTerminology = ({ children }: { children: ReactNode }) => {
     };
   }, [location.pathname]);
 
-  return <div key={revision} className="contents">{children}</div>;
+  // Keep shell focus during a brand refresh. A different session or scope still resets the whole subtree.
+  return <TerminologyRevision.Provider key={version.session} value={version.revision}>{children}</TerminologyRevision.Provider>;
 };

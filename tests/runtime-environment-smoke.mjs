@@ -23,6 +23,14 @@ const productionEnvironment = {
 };
 
 const validated = validateRuntimeEnvironment(productionEnvironment);
+assert.equal(validated.unbatchedMaxAgeDays, undefined);
+for (const limit of ['0', '21']) assert.equal(validateRuntimeEnvironment({
+  ...productionEnvironment, WORKOS_UNBATCHED_MAX_AGE_DAYS: limit,
+}).unbatchedMaxAgeDays, Number(limit));
+for (const invalid of ['-1', '1.5', 'invalid', '36501']) assert.throws(
+  () => validateRuntimeEnvironment({...productionEnvironment, WORKOS_UNBATCHED_MAX_AGE_DAYS: invalid}),
+  /WORKOS_UNBATCHED_MAX_AGE_DAYS/,
+);
 assert.equal(validated.production, true);
 assert.equal(validated.port, 4000);
 assert.equal(validated.sessionTtlMs, 8 * 3_600_000);

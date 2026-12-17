@@ -1,3 +1,7 @@
+import {
+  allocationRegisterScope,matchesAllocationRegister,operationalRegisterCsv,operationalRegisterData,
+} from '../../shared/operational-registers.mjs';
+import {useOperationalRegisterExport} from '../services/operationalRegisterExport';
 import {AssignmentOverlapPolicy} from '../components/AssignmentOverlapPolicy';
 import {AssignmentVersions} from '../components/AssignmentVersions';
 import {captureAssignmentContext} from '../services/assignmentVersions';
@@ -23,7 +27,6 @@ import {
   Target
 } from 'lucide-react';
 import { cn } from '../lib/utils';
-import { downloadCsv } from '../lib/csv';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { AllocationForm } from '../components/forms/AllocationForm';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -76,42 +79,22 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
   const [utilFilter, setUtilFilter] = useState<UtilFilter>('Any');
 
   const loadScopedData = async () => {
+    const markExportReady = beginRead();
     try {
       const user = currentUser;
-      let [alcData, empData, prjData, cdData] = await Promise.all([
+      const [alcData, empData, prjData, cdData] = await Promise.all([
         allocationService.getAll(),
         employeeService.getAll(),
         projectService.getAll(),
         adminService.getCountryDirectors(),
       ]);
 
-      if (user?.role === 'ProjectManager') {
-        const managedProjectIds = new Set(prjData
-          .filter(project => project.managerId === user.id || project.managerId === user.employeeId || project.managerName === user.name)
-          .map(project => project.id));
-        alcData = alcData.filter(allocation => managedProjectIds.has(allocation.projectId));
-        prjData = prjData.filter(project => managedProjectIds.has(project.id));
-        const visibleEmployeeIds = new Set(alcData.map(allocation => allocation.employeeId));
-        empData = empData.filter(employee => visibleEmployeeIds.has(employee.id));
-      }
-
-      if (user?.role === 'CountryDirector' && user.cdId) {
-        const scopedEmployeeIds = new Set(empData
-          .filter(employee =>
-            employee.primaryCountryDirectorId === user.cdId ||
-            employee.mappedCountryDirectorIds.includes(user.cdId!)
-          )
-          .map(employee => employee.id));
-        alcData = alcData.filter(allocation => scopedEmployeeIds.has(allocation.employeeId));
-        empData = empData.filter(employee => scopedEmployeeIds.has(employee.id));
-        const visibleProjectIds = new Set(alcData.map(allocation => allocation.projectId));
-        prjData = prjData.filter(project => visibleProjectIds.has(project.id) || project.status !== 'Completed');
-      }
-
-      setAllocations(alcData);
-      setEmployees(empData);
-      setProjects(prjData);
+      const scoped = allocationRegisterScope(user,empData,prjData,alcData);
+      setAllocations(scoped.allocations);
+      setEmployees(scoped.employees);
+      setProjects(scoped.projects);
       setCds(cdData);
+      markExportReady();
     } catch (error) {
       console.error('Failed to fetch allocations', error);
     } finally {
@@ -207,32 +190,16 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
     }
   };
 
-  const filteredAllocations = useMemo(() => {
-    return allocations.filter(alc => {
-      const emp = employees.find(e => e.id === alc.employeeId);
-      const prj = projects.find(p => p.id === alc.projectId);
-
-      if (!emp || !prj) return false;
-
-      const matchesSearch =
-        emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        prj.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        prj.client.toLowerCase().includes(searchQuery.toLowerCase());
-
-      const matchesDept = deptFilter === 'All Departments' || emp.department === deptFilter;
-
-      const matchesCd = cdFilter === 'All Directors' ||
-        emp.primaryCountryDirectorId === cdFilter ||
-        emp.mappedCountryDirectorIds.includes(cdFilter);
-
-      let matchesUtil = true;
-      if (utilFilter === 'Over 100%') matchesUtil = emp.plannedUtilization > 100;
-      else if (utilFilter === '80-100%') matchesUtil = emp.plannedUtilization >= 80 && emp.plannedUtilization <= 100;
-      else if (utilFilter === 'Under 80%') matchesUtil = emp.plannedUtilization < 80;
-
-      return matchesSearch && matchesDept && matchesCd && matchesUtil;
-    });
-  }, [allocations, employees, projects, searchQuery, deptFilter, cdFilter, utilFilter]);
+  const exportDate = new Date().toISOString().slice(0,10);
+  const registerData = useMemo(() => operationalRegisterData({
+    employees,projects,allocations,directors:cds,date:exportDate,
+  }),[employees,projects,allocations,cds,exportDate]);
+  const exportFilters = useMemo(() => ({
+    search:searchQuery,department:deptFilter === 'All Departments' ? null : deptFilter,
+    director:cdFilter === 'All Directors' ? null : cdFilter, utilization:utilFilter,
+  }),[searchQuery,deptFilter,cdFilter,utilFilter]);
+  const filteredAllocations = useMemo(() => allocations.filter(allocation =>
+    matchesAllocationRegister(allocation,exportFilters,registerData)),[allocations,exportFilters,registerData]);
 
   // Aggregate by View
   const viewData = useMemo(() => {
@@ -297,29 +264,9 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
     refreshData();
   };
 
-  const handleExport = () => {
-    downloadCsv('allocation-control-export.csv', filteredAllocations.map(allocation => {
-      const employee = employees.find(item => item.id === allocation.employeeId);
-      const project = projects.find(item => item.id === allocation.projectId);
-      return {
-        employeeId: employee?.employeeId || allocation.employeeId,
-        employeeName: employee?.name || allocation.employeeId,
-        department: employee?.department || '',
-        primaryCountryDirector: employee ? getCDName(employee.primaryCountryDirectorId) : '',
-        projectCode: project?.projectCode || allocation.projectId,
-        projectName: allocation.projectName,
-        client: project?.client || '',
-        projectManager: allocation.projectManager,
-        roleOnProject: allocation.roleOnProject || '',
-        percentage: allocation.percentage,
-        startDate: allocation.startDate,
-        endDate: allocation.endDate,
-        billable: allocation.billable ? 'Yes' : 'No',
-        status: allocation.status,
-      };
-    }));
-    adminService.logAction('Export', 'Allocation Control', `Exported ${filteredAllocations.length} allocation rows from current filter scope`);
-  };
+  const {beginRead,runExport,canExport,exportNotice} = useOperationalRegisterExport(
+    'allocation-control',exportDate,exportFilters,filteredAllocations.map(allocation => allocation.id));
+  const handleExport = () => void runExport(() => operationalRegisterCsv('allocation-control',filteredAllocations,registerData));
 
   const viewToggle = (
     <div className="flex bg-white border border-border-light rounded-lg p-1 shadow-sm">
@@ -436,9 +383,10 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
             >
               <Filter size={14} /> Filters
             </button>
-            <button onClick={handleExport} className="btn-secondary py-2.5 px-4 flex items-center gap-2">
+            <button onClick={handleExport} disabled={!canExport} className="btn-secondary py-2.5 px-4 flex items-center gap-2">
                <Download size={14} /> Export Plan
             </button>
+            {exportNotice && <p role="alert" className="text-sm text-danger">{exportNotice}</p>}
             {canEditAllocations && (
               <button
                 onClick={() => {

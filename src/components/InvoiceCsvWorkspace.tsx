@@ -1,7 +1,10 @@
 import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
-import { invoiceDraftTotal } from '../../shared/invoice-batch-draft.mjs';
-import { useEffect, useRef, useState } from 'react';
+import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { InvoiceBatchSummary, InvoiceLineSummary, VerifiedInvoiceFile } from './InvoiceExportEvidence';
+import { termTitle } from '../config/terminology';
 import { InvoiceLineReversal } from './InvoiceLineReversal';
+import { ProviderDeliveryReview } from './ProviderDeliveryReview';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -15,42 +18,42 @@ import {
   type InvoiceCsvArtifact,
   type InvoiceCsvOperation,
 } from '../services/invoiceCsv';
-import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
+import { canViewInvoiceWorkspace, invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
 type Verified = { artifact: InvoiceCsvArtifact; bytes: Uint8Array };
-export const InvoiceCsvWorkspace = ({ choices }: { choices: Choice[] }) => {
+export const InvoiceCsvWorkspace = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [engagement, setEngagement] = useState(''),
     [locked, setLocked] = useState(false),
-    canRead = [
-      'commercial.contracts.view',
-      'commercial.tm_billing.view',
-      'commercial.invoice_drafts.view',
-      'commercial.invoice_export.view',
-      'employees.view',
-      'notifications.view',
-    ].every(hasRatePermission);
+    canRead = canViewInvoiceWorkspace('export');
   return (
-    <section aria-label="Invoice CSV export" className="my-4 space-y-3 rounded-xl border p-4">
-      <h2>Invoice CSV export</h2>
-      <p>
-        Export only an approved batch with an explicitly configured invoice notification policy and alert
-        route. The versioned CSV encodes arbitrary identifiers and billing evidence in reversible Base64
-        columns; consumers must decode those fields.
-      </p>
+    <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Invoice CSV export" className="invoice-export my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-lg">Invoice CSV export</h2>
+          <p className="mt-1 text-slate-600">Review an approved batch or retrieve a file already exported.</p>
+        </div>
+        <details className="max-w-xl">
+          <summary className="cursor-pointer py-3 font-semibold text-heading">Export requirements</summary>
+          <p>Configure the invoice notification policy and alert route before exporting.
+            Decode the Base64 columns to read identifiers and billing evidence in the versioned file.</p>
+        </details>
+      </header>
       {!canRead ? (
         <p role="status">Scoped invoice export access is required.</p>
+      ) : choices.length===0 ? (
+        <p role="status">No {termTitle('engagement').toLowerCase()} is available for export in this scope.</p>
       ) : (
         <>
-          <label>
-            Invoice export engagement
+          <label className="block max-w-2xl">
+            {termTitle('engagement')}
             <select
-              aria-label="Invoice export engagement"
+              aria-label={'Invoice export '+termTitle('engagement').toLowerCase()}
               value={engagement}
               disabled={locked}
               onChange={(e) => setEngagement(e.target.value)}
             >
-              <option value="">Choose an engagement</option>
+              <option value="">Select {termTitle('engagement').toLowerCase()}</option>
               {choices.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.label}
@@ -82,7 +85,8 @@ const InvoiceCsvEngagement = ({
     [version, setVersion] = useState(''),
     [confirmed, setConfirmed] = useState(false),
     [reason, setReason] = useState(''),
-    [pending, setPending] = useState<InvoiceCsvOperation | null>(null),
+    [pendingCsv, setPending] = useState<InvoiceCsvOperation | null>(null),
+    [reservationCheck, setReservationCheck] = useState<{batch:InvoiceCsvSource; requestId:string} | null>(null),
     [verified, setVerified] = useState<Verified | null>(null),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
@@ -92,9 +96,9 @@ const InvoiceCsvEngagement = ({
   const [creditCursor,setCreditCursor] = useState<string|null>(null);
   const [evidence,setEvidence]=useState<CorrectionEvidence|null>(null);
   const [chosen,setChosen] = useState<IssuedCredit[]>([]);
-  const [creditReason,setCreditReason] = useState('');
   const [corrections,setCorrections]=useState<{id:string;currency:string;state:string}[]>([]);
   const [correctionNext,setCorrectionNext]=useState<string|null>(null);
+  const pending = pendingCsv ?? reservationCheck;
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
@@ -103,12 +107,26 @@ const InvoiceCsvEngagement = ({
     onLockChange(busy || !!pending);
     return () => onLockChange(false);
   }, [busy, pending, onLockChange]);
+  const render=Symbol();
+  const latest=useRef(render);
+  useLayoutEffect(()=>{latest.current=render;});
+  const active=()=>mounted.current && latest.current===render && !inFlight.current;
+  // Clear the previous inspection before an asynchronous refresh. Its confirmation,
+  // reason, schema and download must never authorize actions for the next result.
+  const retireInspection=()=>{
+    setSource(null);
+    setVersion('');
+    setConfirmed(false);
+    setReason('');
+    setVerified(null);
+    setLastRequestId('');
+    setNotificationStatus('');
+  };
   const clear = (message: string) => {
     ++generation.current;
     context.current = null;
     inFlight.current = false;
     setChosen([]);
-    setCreditReason('');
     setEvidence(null);
     setCredits(null);
     setCreditCursor(null);
@@ -116,14 +134,9 @@ const InvoiceCsvEngagement = ({
     setNext(null);
     setLoaded(false);
     setSelected('');
-    setSource(null);
-    setVersion('');
-    setConfirmed(false);
-    setReason('');
+    retireInspection();
     setPending(null);
-    setVerified(null);
-    setLastRequestId('');
-    setNotificationStatus('');
+    setReservationCheck(null);
     setBusy(false);
     setNotice(message);
   };
@@ -148,7 +161,7 @@ const InvoiceCsvEngagement = ({
     };
   }, [engagementId]);
   const run = async (fn: (c: RateContext) => Promise<void>) => {
-    if (inFlight.current) return;
+    if (!active()) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
       return;
@@ -172,14 +185,16 @@ const InvoiceCsvEngagement = ({
         );
     } finally {
       if (mounted.current && generation.current === n) {
-        inFlight.current = false;
-        setBusy(false);
+        if (!isRateContextCurrent(c)) clear('Account, role or scope changed. Reload.');
+        else {
+          inFlight.current = false;
+          setBusy(false);
+        }
       }
     }
   };
   const loadCredits = (after:string|null) => void run(async c => {
     setChosen([]);
-    setCreditReason('');
     setEvidence(null);
     setCredits(null);
     setCreditCursor(null);
@@ -187,16 +202,18 @@ const InvoiceCsvEngagement = ({
     setCredits(result.credits);
     setCreditCursor(result.nextAfter);
   });
-  const changeReservation = (originalId:string,selection:string[]|string,expectedState:'Draft'|'Under Review'|'Approved'='Draft',expectedReviewId?:string) => void run(async c=>{
-    const why=creditReason.trim();
+  const changeReservation = ({originalId, reason, currency, total, itemIds, release}: BatchCommand) => void run(async c=>{
     setChosen([]);
     setEvidence(null);
     setCredits(null);
-    setCreditReason('');
     setCreditCursor(null);
-    const receipt=await invoiceCsv.correctionDraft(originalId,crypto.randomUUID(),why,selection,c,expectedState,expectedReviewId);
-    if(Array.isArray(selection) && (receipt.currency!==chosen[0]?.currency || receipt.total!== '-'+invoiceDraftTotal(chosen.map(x=>x.amount.slice(1))).amount)) {
-      throw Error('Correction total changed');
+    const receipt=await invoiceCsv.correctionDraft(originalId,crypto.randomUUID(),reason,
+      release?.batchId ?? itemIds,c,release?.state,release?.reviewId);
+    const expectedItems = [...itemIds].sort();
+    const receivedItems = [...receipt.itemIds].sort();
+    if (receipt.currency !== currency || receipt.total !== total || receivedItems.length !== expectedItems.length ||
+        receivedItems.some((id,index) => id !== expectedItems[index])) {
+      throw Error('Correction receipt differs from reviewed credits');
     }
     const result=await invoiceCsv.issuedCredits(engagementId,null,c);
     setCredits(result.credits);
@@ -205,16 +222,25 @@ const InvoiceCsvEngagement = ({
   });
   const load = () =>
     void run(async (c) => {
+      retireInspection();
+      setSelected('');
+      setLoaded(false);
+      setDrafts([]);
+      setNext(null);
+      setCorrections([]);
+      setCorrectionNext(null);
       const x = await invoiceDrafts.list(c);
-      setDrafts(x.batches);setCorrections([]);setCorrectionNext(null);
+      setDrafts(x.batches);
       setNext(x.nextAfter);
       setLoaded(true);
-      setSelected('');
-      setSource(null);
-      setVerified(null);
-      setConfirmed(false);
     });
   const findCorrections=(after:string|null)=>void run(async c=>{
+    if (!after) {
+      retireInspection();
+      setSelected('');
+      setCorrections([]);
+      setCorrectionNext(null);
+    }
     const page=await invoiceCsv.correctionBatches(engagementId,after,c);
     setCorrections(old=>after?[...old,...page.batches]:page.batches);
     setCorrectionNext(page.nextAfter);
@@ -231,11 +257,10 @@ const InvoiceCsvEngagement = ({
   const inspect = () => {
     if (selected)
       void run(async (c) => {
+        retireInspection();
         const x = await invoiceCsv.source(selected, c);
         if (x.engagementId !== engagementId) throw Error('Engagement changed');
         setSource(x);
-        setConfirmed(false);
-        setVerified(null);
       });
   };
   const perform = (op: InvoiceCsvOperation) => {
@@ -246,6 +271,7 @@ const InvoiceCsvEngagement = ({
       setNotificationStatus('');
       try {
         const x = await invoiceCsv.run(op, c);
+        if (!isRateContextCurrent(c)) return;
         setPending(null);
         setLoaded(false);
         setSource(null);
@@ -269,9 +295,10 @@ const InvoiceCsvEngagement = ({
     });
   };
   const reconcile = () => {
-    if (pending)
+    if (pendingCsv)
       void run(async (c) => {
-        const x = await invoiceCsv.run(pending, c, true);
+        const x = await invoiceCsv.run(pendingCsv, c, true);
+        if (!isRateContextCurrent(c)) return;
         setPending(null);
         setLoaded(false);
         setSource(null);
@@ -287,15 +314,37 @@ const InvoiceCsvEngagement = ({
   const retrieve = () => {
     if (source?.artifactId)
       void run(async (c) => {
-        const x = await invoiceCsv.artifact(source.artifactId!, c);
-        if (x.artifact.batchId !== source.id) throw Error('Batch changed');
-        setVerified(x);
-        setNotice('The retained artifact bytes and checksum were verified.');
+        setVerified(null);
+        try {
+          const x = await invoiceCsv.retainedArtifact(source,c);
+          if (!isRateContextCurrent(c)) return;
+          setVerified(x);
+          setNotice('The retained artifact bytes and checksum were verified.');
+        } catch {
+          if (isRateContextCurrent(c))
+            setNotice('The retained CSV could not be verified against this batch. Inspect the batch again before downloading.');
+        }
       });
   };
+  const checkReservation = () => reservationCheck && void run(async c => {
+    try {
+      const batch=await invoiceCsv.providerReservation(reservationCheck.batch,c);
+      if (!isRateContextCurrent(c)) return;
+      setReservationCheck(null);
+      setSource(batch);
+      setNotice('Reservation found on the approved batch. Review its current status before delivery.');
+    } catch {
+      if (isRateContextCurrent(c))
+        setNotice('The provider reservation is still unverified. Check again before delivery.');
+    }
+  });
   const deliverProvider = () => source && void run(async c => {
     try {
       const result=await invoiceCsv.deliverProvider(source,c);
+      if (!isRateContextCurrent(c)) {
+        if (c.isCurrent()) clear('Account, role or scope changed. Inspect the reservation again.');
+        return;
+      }
       setSource({...source,provider:{...source.provider!,status:result.status},
         ...(result.verified ? {state:'Exported',artifactId:result.verified.artifact.id} : {})});
       if (result.verified) setVerified(result.verified);
@@ -303,22 +352,23 @@ const InvoiceCsvEngagement = ({
         result.status==='unconfirmed' ? 'Provider delivery is unconfirmed. Retry the same reservation.' :
         'Provider permanently rejected the export. Finance can cancel the batch.');
     } catch (e) {
+      if (!isRateContextCurrent(c)) {
+        if (c.isCurrent()) clear('Account, role or scope changed. Inspect the reservation again.');
+        return;
+      }
       if (!(e instanceof ApiClientError) || e.code!=='INVOICE_PROVIDER_PENDING') throw e;
       setNotice('Provider receipt is still pending. Retry the same reservation.');
     }
   });
+  const readyToExport=!!source && source.id===selected && source.state==='Approved' && !source.providerReserved &&
+    source.sourceCurrent && !!source.approvalId && !!source.finalTransitionId && !!source.lineageHash &&
+    !!source.control && version===invoiceSchemaFor(source) && confirmed && reason.trim().length>=3 && reason.trim().length<=1000;
   const create = (provider=false) => {
     if (
       !source ||
-      source.state !== 'Approved' ||
-      !source.sourceCurrent ||
-      !source.approvalId ||
-      !source.finalTransitionId ||
-      !source.lineageHash ||
-      !source.control ||
-      version !== invoiceSchemaFor(source) ||
-      !confirmed ||
-      reason.trim().length < 3
+      !readyToExport ||
+      !active() || !!pending ||
+      !source.approvalId || !source.finalTransitionId || !source.lineageHash || !source.control
     )
       return;
     const op: InvoiceCsvOperation = {
@@ -333,20 +383,29 @@ const InvoiceCsvEngagement = ({
       reason: reason.trim(),
     };
     if (provider) void run(async c => {
-      let exportId;
+      let receiptId;
       try {
-        exportId=await invoiceCsv.reserveProvider(op,c);
+        receiptId=await invoiceCsv.reserveProvider(op,c);
+        const batch=await invoiceCsv.providerReservation(source,c,receiptId);
+        if (!isRateContextCurrent(c)) return;
+        retireInspection();
+        setSource(batch);
+        setNotice('Provider reservation verified against the approved batch.');
       } catch (e) {
-        if (!(e instanceof ApiClientError) || e.code!=='INVOICE_NOTICE_POLICY') throw e;
-        setNotice('Configure the invoice notification policy before reserving provider delivery.');
-        return;
+        if (!isRateContextCurrent(c)) return;
+        if (!receiptId && e instanceof ApiClientError && e.code==='INVOICE_NOTICE_POLICY') {
+          setNotice('Configure the invoice notification policy before reserving provider delivery.');
+          return;
+        }
+        retireInspection();
+        setReservationCheck({batch:source,requestId:op.requestId});
+        setNotice('The provider reservation could not be verified. Check the original batch before delivery.');
       }
-      setSource({...source,providerReserved:true,provider:{exportId,status:null,available:true}});
-      setNotice('Provider export reserved.');
     });
     else perform(op);
   };
   const download = () => {
+    if (!active() || pending) return;
     if (!verified || !context.current || !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
       return;
@@ -362,29 +421,37 @@ const InvoiceCsvEngagement = ({
   const checkNotification = () => {
     if (lastRequestId)
       void run(async (c) => {
+        setNotificationStatus('');
         const x = await invoiceCsv.notificationStatus(lastRequestId, c);
-        setNotificationStatus(
-          x.state === 'Recorded'
-            ? 'Notification event recorded.'
-            : x.state === 'DeliveryIncomplete'
-              ? 'Notification delivery needs recovery.'
-              : 'Notification event needs recovery.',
-        );
-        if (x.alertOutbox === 'Pending')
-          setNotificationStatus(
-            (t) => t + ' Internal alert route is pending; no external delivery was performed.',
-          );
+        const notification = {
+          Recorded: 'Notification event recorded.',
+          DeliveryIncomplete: 'Notification delivery needs recovery.',
+          EventUnavailable: 'Notification event needs recovery.',
+        }[x.state];
+        const alert = x.alertOutbox ? {
+          Pending: 'Operational alert is queued.',
+          Accepted: 'The operational receiver accepted the alert.',
+          Unconfirmed: 'The operational alert is awaiting receiver confirmation.',
+          RouteUnavailable: 'The configured alert route is unavailable.',
+        }[x.alertOutbox] : '';
+        setNotificationStatus(alert ? `${notification} ${alert}` : notification);
       });
   };
   const canCreate = hasRatePermission('commercial.invoice_export.create');
+  const eligibleDrafts=drafts.filter(x=>x.engagementId===engagementId &&
+    ['Approved','Exported','Billed/Confirmed'].includes(x.state));
+  const inspectedCredit = evidence && credits?.find(row => row.correctionBatchId === evidence.header.batchId);
   return (
-    <div className="space-y-3">
-      <button type="button" disabled={busy || !!pending} onClick={load}>
-        Load invoice export batches
-      </button>
-      {hasRatePermission('commercial.invoice_drafts.prepare') && <section aria-label="Issued billing credits">
-        <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(null)}>View issued credits</button>
-        {credits && (credits.length ? <table>
+    <div className="min-w-0 space-y-4" aria-busy={busy}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" disabled={busy || !!pending} onClick={load}>Load invoice export batches</button>
+        {hasRatePermission('commercial.invoice_drafts.prepare') &&
+          <button type="button" className="export-secondary" disabled={busy || !!pending} onClick={()=>loadCredits(null)}>View issued credits</button>}
+        {busy && <span role="status" className="text-sm text-slate-600">Checking export records…</span>}
+      </div>
+      {hasRatePermission('commercial.invoice_drafts.prepare') && credits && <section aria-label="Issued billing credits" className="space-y-3">
+        {credits && (credits.length ? <div className="overflow-x-auto rounded-xl border border-border-light">
+        <table className="w-full text-left text-sm [&_td]:p-3 [&_td]:align-top [&_th]:p-3 [&_tr]:border-b [&_tr]:border-border-light">
           <caption>Issued credits for this engagement</caption>
           <thead><tr><th>Eligibility date</th><th>Credit</th><th>Original batch</th><th>Original line</th><th>Register item</th><th>Correction batch</th></tr></thead>
           <tbody>{credits.map(row=><tr key={row.itemId}><td>{row.eligibleOn}</td><td>{row.kind} {row.currency} {row.amount}</td>
@@ -395,17 +462,20 @@ const InvoiceCsvEngagement = ({
                 <dt>Final credit decision</dt><dd>{row.decisionId}</dd>
               </dl></details></td><td>{row.correctionBatchId ? <>{row.correctionState} · {row.correctionBatchId}
               <button type="button" disabled={busy || !!pending} onClick={()=>void run(async c=>{
+                setChosen([]);
                 setEvidence(null);
                 setEvidence(await invoiceCsv.correctionEvidence(row,engagementId,c));
               })}>Inspect correction draft</button>
-              {(row.correctionState==='Draft' || row.correctionState==='Approved' || (row.correctionState==='Under Review' && row.correctionReviewId)) && hasRatePermission('commercial.invoice_drafts.cancel') && <button type="button" disabled={busy || !!pending || creditReason.trim().length<3}
-                onClick={()=>changeReservation(row.batchId,row.correctionBatchId!,row.correctionState==='Approved'?'Approved':row.correctionState==='Under Review'?'Under Review':'Draft',row.correctionReviewId??undefined)}>Cancel correction batch</button>}</>
+              </>
               : hasRatePermission('commercial.invoice_drafts.own') ? <label><input type="checkbox" checked={chosen.some(x=>x.itemId===row.itemId)}
-                disabled={busy || !!pending || (chosen.length>0 && chosen[0].batchId!==row.batchId)}
-                onChange={e=>setChosen(e.target.checked?[...chosen,row]:chosen.filter(x=>x.itemId!==row.itemId))}/>Select credit {row.itemId}</label> : 'Available'}
+                disabled={busy || !!pending || (chosen.length>0 && (chosen[0].batchId!==row.batchId || chosen[0].currency!==row.currency))}
+                onChange={e=>{
+                  setEvidence(null);
+                  setChosen(e.target.checked?[...chosen,row]:chosen.filter(x=>x.itemId!==row.itemId));
+                }}/>Select credit {row.itemId}</label> : 'Available'}
             </td></tr>)}</tbody>
-        </table> : <p>No issued credits on this page.</p>)}
-        {evidence && <section aria-label="Correction draft evidence">
+        </table></div> : <p>No issued credits on this page.</p>)}
+        {evidence && <section aria-label="Correction draft evidence" className="space-y-3 [overflow-wrap:anywhere]">
           <h3>Correction draft {evidence.header.batchId}</h3>
           <p>{evidence.header.state} · {evidence.header.currency} {evidence.header.total} · eligible {evidence.header.periodStart} to {evidence.header.periodEnd}</p>
           <p>{evidence.header.ownerCurrent ? 'Current owner' : 'Owner unavailable'} · {evidence.header.ownerRole} · {evidence.header.ownerId}</p>
@@ -413,26 +483,41 @@ const InvoiceCsvEngagement = ({
           <p>Correction line checksum {evidence.header.lineageHash}</p>
           <ol>{evidence.lines.map(x=><li key={x.lineId}>{x.currency} {x.amount} · {x.reserved?'Reserved':'Released'} · original line {x.originalLineId}
             {' · credit item '}{x.itemId} v{x.itemVersion} · eligibility event {x.eventId} v{x.eventVersion} · decision {x.decisionId}</li>)}</ol>
+          {inspectedCredit && hasRatePermission('commercial.invoice_drafts.cancel') &&
+            <CancelCorrectionBatch key={evidence.header.batchId} row={inspectedCredit} evidence={evidence}
+              disabled={busy || !!pending} onConfirm={changeReservation} />}
         </section>}
-        {!!credits?.length && (hasRatePermission('commercial.invoice_drafts.own') || hasRatePermission('commercial.invoice_drafts.cancel')) && <label>
-          Correction batch reason <input disabled={busy || !!pending} maxLength={1000} value={creditReason} onChange={e=>setCreditReason(e.target.value)}/></label>}
-        {chosen.length>0 && <p>Selected credits · {chosen[0].currency} -{invoiceDraftTotal(chosen.map(row=>row.amount.slice(1))).amount} · original batch {chosen[0].batchId}</p>}
-        {chosen.length>0 && <button type="button" disabled={busy || !!pending || creditReason.trim().length<3}
-          onClick={()=>changeReservation(chosen[0].batchId,chosen.map(row=>row.itemId))}>Reserve selected credits</button>}
+        {chosen.length>0 && hasRatePermission('commercial.invoice_drafts.own') &&
+          <ReserveCredits key={chosen.map(row=>row.itemId).join(',')} chosen={chosen}
+            disabled={busy || !!pending} onConfirm={changeReservation} />}
         {creditCursor && <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(creditCursor)}>Next credit page</button>}
       </section>}
 
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status" className="rounded-lg border border-border-light bg-slate-50 p-3 text-heading">{notice}</p>}
       {lastRequestId && !pending && (
         <button type="button" disabled={busy} onClick={checkNotification}>
           Check invoice notification status
         </button>
       )}
-      {notificationStatus && <p role="status">{notificationStatus}</p>}
-      {pending && (
-        <div>
+      {notificationStatus && <p role="status" className="rounded-lg bg-slate-50 p-3">{notificationStatus}</p>}
+      {reservationCheck && (
+        <section aria-label="Verify provider reservation" className="rounded-xl border border-border-light p-4 space-y-3 [overflow-wrap:anywhere]">
+          <h3 className="font-semibold">Verify provider reservation</h3>
+          <p>Batch {reservationCheck.batch.id} · {reservationCheck.batch.currency} {reservationCheck.batch.control?.total}</p>
+          <p className="text-sm">Request {reservationCheck.requestId}. Checking reads the batch without reserving or sending it.
+            If the reservation stays unavailable, reconcile this request with Finance before starting again.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={checkReservation}>Check provider reservation</button>
+            <button type="button" disabled={busy} onClick={()=>{
+              if (active()) clear('Inspection closed. Check the original batch with Finance before making a new request.');
+            }}>Close inspection</button>
+          </div>
+        </section>
+      )}
+      {pendingCsv && (
+        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
           <p>
-            Original export request {pending.requestId} may still be in flight; no write is retried
+            Original export request {pendingCsv.requestId} may still be in flight; no write is retried
             automatically.
           </p>
           <button type="button" disabled={busy} onClick={reconcile}>
@@ -440,74 +525,53 @@ const InvoiceCsvEngagement = ({
           </button>
         </div>
       )}
-      {verified && (
-        <section aria-label="Verified invoice CSV">
-          <p>
-            Artifact {verified.artifact.id} · schema {verified.artifact.schemaVersion} · SHA-256{' '}
-            {verified.artifact.sha256} · {verified.artifact.lineCount} lines · {verified.artifact.currency}{' '}
-            {verified.artifact.total}.
-          </p>
-          <button type="button" disabled={busy || !!pending} onClick={download}>
-            Download verified invoice CSV
-          </button>
-        </section>
-      )}
+      {verified && <VerifiedInvoiceFile artifact={verified.artifact} disabled={busy || !!pending} onDownload={download} />}
       {loaded && (
         <>
-          <label>
-            Batch
+          <div className="flex min-w-0 flex-wrap items-end gap-2 border-t border-border-light pt-4">
+          <label className="block min-w-0 flex-[1_1_20rem]">
+            Invoice batch
             <select
               aria-label="Invoice export batch"
               value={selected}
               disabled={busy || !!pending}
               onChange={(e) => {
+                if (!active() || pending) return;
+                retireInspection();
+                setNotice('');
                 setSelected(e.target.value);
-                setSource(null);
-                setVerified(null);
               }}
             >
               <option value="">Choose a batch</option>
-              {corrections.map(x=><option value={x.id} key={x.id}>{x.state} credit · {x.id} · {x.currency}</option>)}
-              {drafts
-                .filter(
-                  (x) =>
-                    x.engagementId === engagementId &&
-                    ['Approved', 'Exported', 'Billed/Confirmed'].includes(x.state),
-                )
-                .map((x) => (
+              {corrections.map(x=><option value={x.id} key={x.id}>{x.state} credit · {x.currency} · {x.id}</option>)}
+              {eligibleDrafts.map((x) => (
                   <option key={x.id} value={x.id}>
-                    {x.state} · {x.id} · {x.currency}
+                    {x.state} · {x.currency} · {x.id}
                   </option>
                 ))}
             </select>
           </label>
-          <button type="button" disabled={busy || !!pending} onClick={()=>findCorrections(null)}>Find credit exports</button>
-          {correctionNext && <button type="button" disabled={busy || !!pending} onClick={()=>findCorrections(correctionNext)}>More credit exports</button>}
-          {next && (
-            <button type="button" disabled={busy || !!pending} onClick={more}>
-              More invoice export batches
-            </button>
-          )}
           <button type="button" disabled={busy || !!pending || !selected} onClick={inspect}>
             Inspect invoice export source
           </button>
+          <button type="button" className="export-secondary" disabled={busy || !!pending} onClick={()=>findCorrections(null)}>Find credit exports</button>
+          {correctionNext && <button type="button" disabled={busy || !!pending} onClick={()=>findCorrections(correctionNext)}>More credit exports</button>}
+          {next && <button type="button" disabled={busy || !!pending} onClick={more}>More invoice export batches</button>}
+          </div>
+          {selected && !source && !pending && (
+            <p className="text-xs text-slate-600">Selected batch <code>{selected}</code></p>
+          )}
+          {!busy && !eligibleDrafts.length && !corrections.length && (
+            <p role="status">No approved or exported batches on the loaded pages.{next && ' Load more batches to continue.'}</p>
+          )}
           {source && (
-            <section aria-label="Inspected invoice export source">
-              <p>
-                {source.state} · client {source.clientId} · contract {source.contractId} · {source.currency} ·
-                period {source.periodStart} to {source.periodEnd} ({source.periodBasis}) · source current{' '}
-                {String(source.sourceCurrent)}.
-              </p>
-              <p>
-                Final approval {source.approvalId} · decision {source.finalTransitionId} · lineage{' '}
-                {source.lineageHash}.
-              </p>
-              <ul>
+            <section aria-label="Inspected invoice export source" className="min-w-0 space-y-4">
+              <InvoiceBatchSummary batch={source} />
+              <h3 className="text-base">Invoice lines</h3>
+              <ul className="divide-y divide-border-light rounded-xl border border-border-light">
                 {source.lines.map((x) => (
-                  <li key={x.lineId}>
-                    Line {x.lineId} · item {x.itemId} · event {x.eventId} ·{' '}
-                    {'sourceType' in x && x.sourceType==='FULL_LINE_REVERSAL' ? `credit against original line ${x.originalLineId} · artifact ${x.originalArtifactId}` : 'sourceType' in x && x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.installment} due ${x.dueOn}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed-period review ${x.reviewId}` : 'sourceType' in x && x.sourceType==='MANAGED_SERVICE_UNIT' ? `service receipt ${x.evidenceId} · review ${x.reviewId}` : 'sourceType' in x && x.sourceType==='RETAINER_PERIOD' ? `retainer statement ${x.statementId} · review ${x.reviewId}` : 'sourceType' in x ? `milestone ${x.milestoneId}` : `snapshot ${x.snapshotId}`} ·{' '}
-                    {x.currency} {x.amount}
+                  <li key={x.lineId} className="space-y-3 p-4">
+                    <InvoiceLineSummary line={x} />
                     {(!('sourceType' in x) || (x.sourceType==='MILESTONE_ACCEPTANCE' && hasRatePermission('commercial.milestone_billing.view')) ||
                       (x.sourceType==='FIXED_FEE_INSTALLMENT' && hasRatePermission('commercial.fixed_fee_eligibility.issue'))) && canAssignPurchaseOrder() && <LinePurchaseOrder
                       batchId={source.id} lineId={x.lineId} approved={source.state==='Approved'} disabled={busy || !!pending} run={run}/>}
@@ -516,12 +580,6 @@ const InvoiceCsvEngagement = ({
                   </li>
                 ))}
               </ul>
-              {source.control && (
-                <p>
-                  Control total {source.control.lineCount} lines · {source.control.currency}{' '}
-                  {source.control.total}.
-                </p>
-              )}
               {['Exported', 'Billed/Confirmed'].includes(source.state) && source.artifactId && (
                 <button type="button" disabled={busy || !!pending} onClick={retrieve}>
                   Retrieve retained invoice CSV
@@ -529,25 +587,27 @@ const InvoiceCsvEngagement = ({
               )}
               {source.sourceType!=='FULL_LINE_REVERSAL' && verified && source.artifactId === verified.artifact.id && source.id === verified.artifact.batchId &&
                 (source.state === 'Exported' || source.state === 'Billed/Confirmed') && hasRatePermission('commercial.invoice_drafts.prepare') && (
-                  <InvoiceLineReversal key={source.id + source.state} source={source} state={source.state} artifact={verified.artifact}
+                  <InvoiceLineReversal key={source.id + source.state + verified.artifact.id} source={source} state={source.state} artifact={verified.artifact}
                     run={run} disabled={busy || !!pending} />
                 )}
               {source.sourceType!=='FULL_LINE_REVERSAL' && source.artifactId && <ExportedCredits key={source.artifactId} original={source} run={run} disabled={busy || !!pending}/>}
               {source.providerReserved && !source.provider && source.state==='Approved' &&
                 <p>Reserved for finance provider delivery. A finance operator can reconcile this batch.</p>}
               {canCreate && hasRatePermission('commercial.invoice_export.deliver') && source.provider?.exportId &&
-                <section aria-label="Finance provider delivery">
+                <section aria-label="Finance provider delivery" className="space-y-3 rounded-xl border border-border-light p-4">
+                  <h3 className="text-base">Finance provider delivery</h3>
                   <p>Provider reservation {source.provider.exportId} · {source.provider.status ?? 'reserved'}</p>
                   {source.provider.status==='permanently_rejected' && source.state==='Approved' && <p>The provider permanently rejected this export. Finance can cancel the batch.</p>}
                   {!source.provider.available && source.provider.status!=='permanently_rejected' && source.state==='Approved' && <p>The original finance provider is unavailable. Restore its configuration to reconcile this reservation.</p>}
                   {source.provider.available && source.state==='Approved' && source.provider.status!=='permanently_rejected' &&
-                    <button type="button" disabled={busy || !!pending} onClick={deliverProvider}>
-                      {source.provider.status==='unconfirmed' ? 'Retry provider delivery' : 'Deliver to finance provider'}
-                    </button>}
+                    <ProviderDeliveryReview batch={source} context={context.current} disabled={busy || !!pending}
+                      invalidate={() => clear('Account, role or scope changed. Inspect the reservation again.')}
+                      deliver={deliverProvider} />}
                 </section>}
               {canCreate && source.state === 'Approved' && !source.providerReserved && (
-                <fieldset disabled={busy || !!pending}>
-                  <legend>Accept approved CSV artifact</legend>
+                <fieldset disabled={busy || !!pending} className="min-w-0 space-y-4 rounded-xl bg-slate-50 p-4">
+                  <legend className="float-left mb-3 w-full text-base font-bold text-heading">Accept approved CSV artifact</legend>
+                  <div className="clear-both grid gap-3 md:grid-cols-2">
                   <label>
                     CSV schema
                     <select
@@ -566,27 +626,33 @@ const InvoiceCsvEngagement = ({
                     </select>
                   </label>
                   <label>
+                    Export reason
                     <input
-                      type="checkbox"
+                      aria-label="Invoice CSV reason" maxLength={1000}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  </div>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox" className="size-5 shrink-0 accent-heading"
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
                     I inspected the final approval, retained lineage and control total
                   </label>
-                  <label>
-                    Export reason
-                    <input
-                      aria-label="Invoice CSV reason"
-                      value={reason}
-                      onChange={(e) => setReason(e.target.value)}
-                    />
-                  </label>
-                  <button type="button" onClick={()=>create()}>
+                  <p className="text-sm text-slate-600">{source.sourceCurrent?
+                    'Choose the schema, confirm the inspection and enter a reason of at least three characters.':
+                    'The source is no longer current. Inspect the batch again before exporting.'}</p>
+                  <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={!readyToExport} onClick={()=>create()}>
                     Accept invoice CSV artifact
                   </button>
                   {source.provider && hasRatePermission('commercial.invoice_export.deliver') &&
-                    <button type="button" disabled={!source.sourceCurrent || !confirmed || !version || reason.trim().length<3}
+                    <button type="button" disabled={!readyToExport}
                       onClick={()=>create(true)}>Reserve finance provider export</button>}
+                  </div>
                 </fieldset>
               )}
             </section>
@@ -631,7 +697,7 @@ function LinePurchaseOrder({batchId,lineId,approved,disabled,run}:{batchId:strin
   const [item,setItem]=useState<PoCommitment|null|undefined>(undefined);
   const [number,setNumber]=useState('');
   const [reason,setReason]=useState('');
-  return <fieldset disabled={disabled}><legend>Purchase order</legend>
+  return <fieldset disabled={disabled} className="min-w-0 space-y-2"><legend className="mb-2 text-sm font-semibold text-heading">Purchase order</legend>
     <button type="button" onClick={()=>void run(async c=>{setItem(undefined);setItem(await invoiceCsv.purchaseOrder(batchId,lineId,c));})}>Inspect order allocation</button>
     {item && <p>{item.number} · {item.currency} {item.amount} assigned · Order committed {item.committed} · Gross consumed {item.consumed} · Available {item.remaining}
       {item.warning && <> · Warning threshold reached ({item.warningPercent}%)</>}</p>}

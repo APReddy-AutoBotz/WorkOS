@@ -15,7 +15,6 @@ export const beginTrackedExport = () => {
 };
 
 const persistExportScopeSwitchNotice = () => {
-  if (activeExportCount === 0) return;
   try {
     sessionStorage.setItem(EXPORT_SCOPE_SWITCH_NOTICE_KEY, JSON.stringify({
       expiresAt: Date.now() + EXPORT_SCOPE_SWITCH_NOTICE_TTL_MS,
@@ -26,8 +25,20 @@ const persistExportScopeSwitchNotice = () => {
 };
 
 export const listenForExportScopeSwitch = () => {
-  window.addEventListener('workos:organization-scope-changed', persistExportScopeSwitchNotice);
-  return () => window.removeEventListener('workos:organization-scope-changed', persistExportScopeSwitchNotice);
+  // A response can settle during scope validation. It still belongs to the old
+  // scope, even if the in-flight count has returned to zero before the reload.
+  let pendingAtRequest = false;
+  const requested = () => { pendingAtRequest = activeExportCount > 0; };
+  const changed = () => {
+    if (pendingAtRequest || activeExportCount > 0) persistExportScopeSwitchNotice();
+    pendingAtRequest = false;
+  };
+  window.addEventListener('workos:organization-scope-switch-requested', requested);
+  window.addEventListener('workos:organization-scope-changed', changed);
+  return () => {
+    window.removeEventListener('workos:organization-scope-switch-requested', requested);
+    window.removeEventListener('workos:organization-scope-changed', changed);
+  };
 };
 
 export const consumeExportScopeSwitchNotice = () => {

@@ -1,20 +1,28 @@
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import {assertCommercialCancellationAudit,cancellationAuditRows,omitCancellationStates} from './support/commercial-cancellation-audit-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { runMigrations } from '../server/migration-runner.mjs';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
+  withCommercialMigrationsThrough,
   migrateCommercialDatabase,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
 import { seedCapacity } from './support/worker-capacity-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {assertCommercialPromptCurrent,assertCommercialPromptIntent,seedCommercialPromptEmailPolicy} from './support/commercial-prompt-channels-test.mjs';
 const root = '/api/v1/commercial-candidate-approvals',
   ok = (v, n = 200) => {
     assert.equal(v.status, n, JSON.stringify(v.body));
     return v.body;
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(144, (rootDir) => runMigrations({pool, rootDir, logger: {log() {}}}));
   const fx = await seedCapacity(pool),
     admin = fx.identities.manager,
     reviewer = fx.identities.denied;
@@ -38,6 +46,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await withCommercialApi(
     { databaseUrl, identities: fx.identities, onServerError: (s) => process.stderr.write(s) },
     async ({ request }) => {
+      const inboxPath = '/api/v1/work-approvals/inbox';
+      const promptCommand = ({reason: _reason, ...command}, overrides) => ({...command, requestId: randomUUID(), ...overrides});
+      const sendPrompt = (body, options = {}) => request(root + '/prompts', {method: 'POST', body, ...options});
+      const assertPromptAudit = async (response, command, locale, recipients) => {
+        const {prompt} = ok(response, 201);
+        const {rows: [audit, duplicateAudit]} = await pool.query(`select organization_id,legal_entity_id,
+          user_id,active_role,source,entity_type,operation_id,correlation_id,old_value,new_value
+          from audit_logs where module='Commercial Approval' and action='Send Commercial Approval Prompt' and entity_id=$1`,
+        [prompt.id]);
+        assert.equal(duplicateAudit, undefined);
+        assert.deepEqual(audit, {
+          organization_id:f.organizationId, legal_entity_id:f.legalEntityId, user_id:admin.id,
+          active_role:admin.role, source:'Web', entity_type:'CommercialApprovalPrompt',
+          operation_id:response.response.headers.get('x-operation-id'),
+          correlation_id:response.response.headers.get('x-correlation-id'), old_value:null,
+          new_value:{
+            eventId:prompt.id, eventKey:'commercial.approval_required', policyClass:'ACTION_REQUIRED',
+            candidateId:command.candidateId, ownerEventId:command.expectedOwnerEventId,
+            policyId:command.expectedPolicyId, locale, templateVersion:1, inAppDeliveryCount:recipients,
+            emailIntentCount:recipients, teamsIntentCount:0, suppressedIntentCount:0,
+          },
+        });
+        return prompt;
+      };
       const contract = ok(
         await request('/contracts', {
           method: 'POST',
@@ -132,8 +164,45 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         },
         req = ok(await request(root + '/requests', { method: 'POST', body: reqCmd }), 201).approval;
       assert.equal(req.state.status, 'Pending');
+      assert.equal(req.stageTiming, undefined);
       assert.equal(ok(await request(root + '/requests', { method: 'POST', body: reqCmd })).replayed, true);
-      assert.equal(ok(await request(root + '/receipts/request/' + reqCmd.requestId)).approval.id, req.id);
+      assert.deepEqual(ok(await request(root + '/receipts/request/' + reqCmd.requestId)).approval, req);
+      const promptMigration = '150_wos07_commercial_approval_prompts';
+      const priorMigrations = await withCommercialMigrationsThrough(149, (rootDir) => runMigrations({pool, rootDir, logger: {log() {}}}));
+      assert.deepEqual(priorMigrations.applied, expectedMigrationsFrom('145_wos05_commercial_candidate_stage_deadlines')
+        .slice(0, -expectedMigrationsFrom(promptMigration).length));
+      const promptCheckpoint = await withCommercialMigrationsThrough(promptMigration, (rootDir) => runMigrations({pool, rootDir, logger: {log() {}}}));
+      assert.deepEqual(promptCheckpoint.applied, [promptMigration]);
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied, expectedMigrationsFrom(promptMigration).slice(1));
+      assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
+      await seedApprovalCompletionPolicy(pool,fx.identities.manager.id);
+      assert.equal((await sendPrompt(promptCommand(reqCmd))).status, 409);
+      assert.deepEqual(ok(await request(root + '/instances/' + req.id)).approval, req);
+      assert.deepEqual(ok(await request(root + '/requests?' + new URLSearchParams({candidateId:rate.id,overdueOnly:'true'}))).approvals, []);
+      const deniedEscalation = await request(root+'/policies',{method:'POST',body:{...polCmd,requestId:randomUUID(),
+        expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),
+        definition:{...definition,stageDueMinutes:5,escalationUserId:fx.identities.reader.id}}});
+      assert.equal(deniedEscalation.status,403,JSON.stringify(deniedEscalation.body));
+      assert.equal(deniedEscalation.body.error.code,'COMMERCIAL_APPROVAL_AUTHORITY');
+      for (const [stageDueMinutes, valid] of [[1,true],[2147483647,true],[0,false],[1.5,false],[2147483648,false],['1',false],[null,false],[true,false]]) {
+        const checked = (await pool.query('select valid_commercial_approval_definition($1::jsonb) as valid',
+          [{...definition,stageDueMinutes}])).rows[0];
+        assert.equal(checked.valid, valid, String(stageDueMinutes));
+      }
+      await pool.query(`create function strip_synthetic_commercial_deadline_audit() returns trigger language plpgsql as $$
+        begin new.new_value:=new.new_value-'stageDueMinutes'; return new; end $$;
+        create trigger strip_synthetic_commercial_deadline_audit before insert on audit_logs
+        for each row when(new.action='Configure Candidate Approval') execute function strip_synthetic_commercial_deadline_audit()`);
+      try {
+        const refused = await request(root+'/policies', {method:'POST',body:{...polCmd,requestId:randomUUID(),
+          expectedLatestId:policy.id,effectiveFrom:shift(fx.today,1),definition:{...definition,stageDueMinutes:5}}});
+        assert.equal(refused.status,409,JSON.stringify(refused.body));
+        assert.equal(refused.body.error.code,'COMMERCIAL_APPROVAL_CONFLICT');
+        assert.equal((await pool.query('select count(*)::int n from commercial_candidate_approval_policies where candidate_id=$1',
+          [rate.id])).rows[0].n,1);
+      } finally {
+        await pool.query('drop trigger strip_synthetic_commercial_deadline_audit on audit_logs; drop function strip_synthetic_commercial_deadline_audit()');
+      }
       const inbox = ok(await request('/api/v1/work-approvals/inbox', { identity: reviewer })),
         notice = inbox.notifications.find(
           (n) => n.kind === 'commercial-candidate-approval' && n.instanceId === req.id,
@@ -197,6 +266,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).approval;
       assert.equal(result.state.status, 'Rejected');
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req.id },
+        [[admin, 'Pending'], [reviewer, 'Rejected', 'Rejected']], { legacyRequest: true });
       assert.equal(
         ok(
           await request(root + '/instances/' + req.id + '/decisions', {
@@ -217,6 +288,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       assert(rejectedNotice);
       assert.deepEqual(rejectedNotice.reasons, ['commercial_change_owner', 'requester']);
       assert(!JSON.stringify(rejectedNotice).includes('42.0001'));
+      assert.equal((await sendPrompt(promptCommand(reqCmd))).status, 409);
+      assert(!managerInbox.notifications.some(n => n.kind === 'commercial-approval-prompt' && n.candidateId === rate.id));
       const rows = (
         await pool.query(
           'select reasons from commercial_candidate_approval_recipients r join commercial_candidate_approval_events e on e.id=r.event_id where e.instance_id=$1 and e.event_key=$2',
@@ -327,16 +400,44 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).approval;
       assert.deepEqual(mid.state, { status: 'Pending', sequence: 1, currentStage: 1 });
       const actor2 = ok(await request(root + '/instances/' + req2.id, { identity: fx.identities.reader })),
-        dec2 = { ...dec1, expectedOwnerKey: actor2.ownerKey, requestId: randomUUID(), expectedSequence: 1 },
-        final = ok(
-          await request(root + '/instances/' + req2.id + '/decisions', {
+        dec2 = { ...dec1, expectedOwnerKey: actor2.ownerKey, requestId: randomUUID(), expectedSequence: 1 };
+      const finishRateReview = () => request(root + '/instances/' + req2.id + '/decisions', {
             method: 'POST',
             body: dec2,
             identity: fx.identities.reader,
-          }),
-          201,
-        ).approval;
+      });
+      assert.equal((await withIncompleteCommercialReviewAudit(pool, finishRateReview)).status, 409);
+      const stillPending = ok(await request(root + '/instances/' + req2.id, { identity: fx.identities.reader }));
+      assert.deepEqual(stillPending.approval.state, mid.state);
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req2.id },
+        [[admin, 'Pending'], [reviewer, 'Pending', 'Approved']]);
+      const final = ok(await finishRateReview(), 201).approval;
       assert.equal(final.state.status, 'Approved');
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: req2.id },
+        [[admin, 'Pending'], [reviewer, 'Pending', 'Approved'], [fx.identities.reader, 'Approved', 'Approved']]);
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'CommercialCandidateApproval', policy: pol2, date: fx.today, actor: admin,
+        legacyAfter: { approvalEventId: pol2.id, instanceId: pol2.id },
+      });
+      const reviseRatePolicy = {
+        ...polCmd, requestId: randomUUID(), expectedLatestId: pol2.id, effectiveFrom: shift(fx.today, 1),
+        definition: { ...def2, stageDueMinutes: 5, templates: def2.templates.map(t => ({
+          ...t, subject: 'Synthetic next stage {{stageNumber}}',
+        })) },
+      };
+      const publishRatePolicy = (body) => request(root + '/policies', { method: 'POST', body });
+      await assertIncompletePolicyRejected(pool, 'CommercialCandidateApproval', reviseRatePolicy.requestId,
+        () => publishRatePolicy(reviseRatePolicy));
+      const revisedRatePolicy = ok(await publishRatePolicy(reviseRatePolicy), 201).policy;
+      assert.equal((await publishRatePolicy({ ...reviseRatePolicy, requestId: randomUUID() })).status, 409);
+      assert.equal(ok(await publishRatePolicy(reviseRatePolicy)).replayed, true);
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'CommercialCandidateApproval', policy: revisedRatePolicy, date: reviseRatePolicy.effectiveFrom,
+        actor: admin, prior: pol2, priorDate: fx.today, changedRules: ['templates', 'stageDueMinutes'],
+        legacyBefore: { approvalEventId: pol2.id, stageDueMinutes: null },
+        legacyAfter: { approvalEventId: revisedRatePolicy.id, instanceId: revisedRatePolicy.id, stageDueMinutes: 5 },
+      });
+      await assertApprovalCompletionProjection(pool,'CommercialCandidate',req2.id);
       assert.equal(
         (await pool.query('select status from approval_records where entity_id=$1', [req2.id])).rows[0]
           .status,
@@ -425,7 +526,43 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           }),
           201,
         ).policy,
-        costReq = ok(
+        costCommand = promptCommand(reqCmd, {candidateId:cost.id, expectedOwnerEventId:costOwn.id, expectedPolicyId:costPolicy.id});
+      const costOwner = {id: costOwnerId, username: 'synthetic-cost-owner', role: 'Admin'};
+      const ownerInbox = () => request(inboxPath, {identity: costOwner});
+      await seedCommercialPromptEmailPolicy(pool,admin.id);
+      await pool.query('update user_organization_scopes set active=false where user_id=$1', [costOwnerId]);
+      assert.equal((await sendPrompt(costCommand)).status, 403);
+      assert.equal((await request(root + '/receipts/prompt/' + costCommand.requestId)).status, 404);
+      await pool.query('update user_organization_scopes set active=true where user_id=$1', [costOwnerId]);
+      const costPrompt = await assertPromptAudit(await sendPrompt(costCommand), costCommand, 'en', 2);
+      for (const [identity, relationship] of [[admin, 'requester'], [costOwner, 'commercial_change_owner']]) {
+        const inbox = ok(await request(inboxPath, {identity}));
+        const card = inbox.notifications.find(n => n.eventId === costPrompt.id);
+        assert(card);
+        assert.deepEqual(card.reasons, [relationship]);
+        assert.equal(card.candidateId, cost.id);
+        assert.equal(card.templateVersion, 1);
+        assert.equal(card.eventKey, 'commercial.approval_required');
+        assert.equal(card.policyClass, 'ACTION_REQUIRED');
+        assert.equal(card.channelDecision, 'Required');
+        assert(!JSON.stringify(card).includes('73.0007'));
+        const confirm = () => request(`${inboxPath}/${card.id}/read`, {method:'POST', identity, body:{expectedOwnerKey: inbox.ownerKey}});
+        const read = ok(await confirm()).notification;
+        assert(read.readAt);
+        assert.equal(ok(await confirm()).notification.readAt, read.readAt);
+      }
+      const ownerCard = ok(await ownerInbox()).notifications.find(n => n.eventId === costPrompt.id);
+      const costIntent = await assertCommercialPromptIntent(pool,ownerCard,costOwnerId,'CommercialPrompt');
+      for (const identity of [costApprover, fx.identities.reader]) {
+        const inbox = ok(await request(inboxPath, {identity}));
+        assert(!inbox.notifications.some(n => n.eventId === costPrompt.id));
+        assert.equal((await request(`${inboxPath}/${ownerCard.id}/read`, {method:'POST', identity, body:{expectedOwnerKey:inbox.ownerKey}})).status, 404);
+      }
+      assert.equal((await request(root + '/receipts/prompt/' + costCommand.requestId, {identity: costOwner})).status, 404);
+      await pool.query('update user_organization_scopes set active=false where user_id=$1', [costOwnerId]);
+      assert.equal((await ownerInbox()).status, 403);
+      await pool.query('update user_organization_scopes set active=true where user_id=$1', [costOwnerId]);
+      const costReq = ok(
           await request(root + '/requests', {
             method: 'POST',
             body: {
@@ -438,6 +575,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           }),
           201,
         ).approval;
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'CommercialCandidateApproval', policy: costPolicy, date: fx.today, actor: admin,
+        legacyAfter: { approvalEventId: costPolicy.id, instanceId: costPolicy.id },
+      });
+      await assertCommercialPromptCurrent(pool,costIntent,false);
+      assert.equal((await sendPrompt({...costCommand, requestId:randomUUID()})).status, 409);
+      assert.deepEqual(ok(await sendPrompt(costCommand)).prompt, costPrompt);
+      assert.deepEqual(ok(await request(root + '/receipts/prompt/' + costCommand.requestId)).prompt, costPrompt);
       assert.equal(
         (await request(root + '/instances/' + costReq.id, { identity: fx.identities.reader })).status,
         403,
@@ -484,6 +629,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).approval.state.status,
         'Rejected',
       );
+      await assertCommercialReviewStates(pool, 'CommercialCandidateApproval', { instanceId: costReq.id },
+        [[admin, 'Pending'], [costApprover, 'Rejected', 'Rejected']]);
       const workerInbox = ok(
           await request('/api/v1/work-approvals/inbox', { identity: fx.identities.reader }),
         ),
@@ -644,6 +791,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await relationshipLock.query('rollback').catch(() => {});
         relationshipLock.release();
       }
+      const cancelCost = await request(root + '/instances/' + scopedRequest.id + '/cancellations', {
+        method:'POST',
+        body:{requestId:randomUUID(), expectedOwnerKey:ownerResponse.ownerKey, expectedSequence:0,
+          reason:'Synthetic cost review cancellation'},
+      });
+      const costCancellation = ok(cancelCost,201).approval;
+      assert.equal(costCancellation.state.status,'Cancelled');
+      await assertCommercialCancellationAudit(pool,{approval:costCancellation,response:cancelCost,actor:admin,
+        entityType:'CommercialCandidateApproval',reason:'Protected commercial approval cancellation retained.'});
       // The same scoped witness lock must also protect the country-map and
       // managed-project relationships used by other existing roles.
       await pool.query(
@@ -711,7 +867,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         "update projects set manager_id=null where id='" + f.projectId + "'",
         'lock_commercial_candidate_worker_witness',
       );
-      const createReview = async (suffix, stages = definition.stages) => {
+      const createReview = async (suffix, stages = definition.stages, timing = {}) => {
         const candidate = ok(
             await request('/api/v1/rate-candidates/candidates', {
               method: 'POST',
@@ -753,7 +909,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               body: {
                 ...polCmd,
                 requestId: randomUUID(),
-                definition: { ...definition, stages, candidateId: candidate.id },
+                definition: { ...definition, ...timing, stages, candidateId: candidate.id },
               },
             }),
             201,
@@ -767,11 +923,85 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           };
         return { candidate, owner, policy, command };
       };
-      const loss = await createReview('owner-loss'),
+      const draft = await createReview('pre-submission', definition.stages, {locale: 'es-MX'});
+      const billingPromptCommand = promptCommand(draft.command);
+      assert.equal((await sendPrompt({...billingPromptCommand, recipient:reviewer.id})).status, 400);
+      assert.equal((await sendPrompt({...billingPromptCommand, expectedOwnerEventId:randomUUID()})).status, 409);
+      assert.equal((await sendPrompt({...billingPromptCommand, expectedPolicyId:randomUUID()})).status, 409);
+      assert.equal((await sendPrompt({...billingPromptCommand, expectedOwnerKey:'0'.repeat(64)})).status, 409);
+      const otherManager = ok(await request(inboxPath, {identity: costApprover}));
+      assert.equal((await sendPrompt({...billingPromptCommand, expectedOwnerKey:otherManager.ownerKey}, {identity: costApprover})).status, 403);
+      await pool.query(`create function synthetic_prompt_refusal() returns trigger language plpgsql as $$begin
+        raise exception 'Synthetic prompt persistence failure'; end $$;
+        create trigger synthetic_prompt_refusal before insert on commercial_approval_prompt_recipients
+        for each row execute function synthetic_prompt_refusal()`);
+      assert.equal((await sendPrompt(billingPromptCommand)).status, 503);
+      assert.equal((await request(root + '/receipts/prompt/' + billingPromptCommand.requestId)).status, 404);
+      await pool.query('drop trigger synthetic_prompt_refusal on commercial_approval_prompt_recipients; drop function synthetic_prompt_refusal()');
+      const promptCounts = async () => (await pool.query(`select
+        (select count(*)::int from commercial_approval_prompts) as prompts,
+        (select count(*)::int from commercial_approval_prompt_recipients) as recipients,
+        (select count(*)::int from commercial_prompt_channel_deliveries) as deliveries,
+        (select count(*)::int from audit_logs where action='Send Commercial Approval Prompt') as audits`)).rows[0];
+      const beforeAuditFailure = await promptCounts();
+      await pool.query(`create function synthetic_prompt_audit_mismatch() returns trigger language plpgsql as $$
+        begin
+          if new.action='Send Commercial Approval Prompt' then
+            new.new_value := new.new_value - 'inAppDeliveryCount';
+          end if;
+          return new;
+        end $$;
+        create trigger synthetic_prompt_audit_mismatch before insert on audit_logs
+        for each row execute function synthetic_prompt_audit_mismatch()`);
+      try {
+        const rejected = await sendPrompt(billingPromptCommand);
+        assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+        assert.equal(rejected.body.error.code, 'COMMERCIAL_APPROVAL_CONFLICT');
+        assert.equal((await request(root + '/receipts/prompt/' + billingPromptCommand.requestId)).status, 404);
+        assert.deepEqual(await promptCounts(), beforeAuditFailure);
+      } finally {
+        await pool.query('drop trigger synthetic_prompt_audit_mismatch on audit_logs; drop function synthetic_prompt_audit_mismatch()');
+      }
+      const duplicate = await Promise.all([sendPrompt(billingPromptCommand), sendPrompt(billingPromptCommand)]);
+      assert.deepEqual(duplicate.map(r => r.status).sort(), [200, 201]);
+      assert.deepEqual(duplicate[0].body.prompt, duplicate[1].body.prompt);
+      const draftPrompt = await assertPromptAudit(duplicate.find(response => response.status === 201),
+        billingPromptCommand, 'es', 1);
+      assert.deepEqual(await promptCounts(), {
+        prompts:beforeAuditFailure.prompts+1, recipients:beforeAuditFailure.recipients+1,
+        deliveries:beforeAuditFailure.deliveries+1, audits:beforeAuditFailure.audits+1,
+      });
+      const card = ok(await request(inboxPath)).notifications.find(n => n.eventId === draftPrompt.id);
+      assert(card);
+      assert.deepEqual(card.reasons, ['commercial_change_owner', 'requester']);
+      assert.equal(card.locale, 'es');
+      assert.equal(card.title, 'Se requiere aprobación comercial');
+      const retainedIntent=await assertCommercialPromptIntent(pool,card,admin.id,'CommercialPrompt');
+      assert.equal((await sendPrompt({...billingPromptCommand, requestId:randomUUID()})).status, 409);
+      assert.equal((await sendPrompt({...billingPromptCommand, expectedPolicyId:randomUUID()})).status, 409);
+      ok(await request(root + '/requests', {method:'POST', body:draft.command}), 201);
+      await assertCommercialPromptCurrent(pool,retainedIntent,false);
+      const simultaneous = await createReview('submit-or-prompt');
+      const [submission, prompt] = await Promise.all([
+        request(root + '/requests', {method: 'POST', body: simultaneous.command}),
+        sendPrompt(promptCommand(simultaneous.command)),
+      ]);
+      const submitted = ok(submission, 201).approval;
+      assert([201, 409].includes(prompt.status), JSON.stringify(prompt.body));
+      const eventTime = (await pool.query(`select p.created_at < e.created_at as before_stage
+        from commercial_candidate_approval_events e left join commercial_approval_prompts p on p.candidate_id=$2
+        where e.instance_id=$1 and e.event_key='approval.action_required'`, [submitted.id, simultaneous.candidate.id])).rows;
+      assert.deepEqual(eventTime, [{before_stage:prompt.status === 201 ? true : null}]);
+      assert.equal((await sendPrompt(promptCommand(simultaneous.command))).status, 409);
+      const loss = await createReview('owner-loss', definition.stages, {stageDueMinutes:5}),
         lossReq = ok(await request(root + '/requests', { method: 'POST', body: loss.command }), 201).approval,
         lossView = ok(await request(root + '/instances/' + lossReq.id, { identity: reviewer }));
+      assert.equal(lossView.approval.stageTiming.overdue,false);
       await pool.query("update users set status='Inactive' where id=$1", [admin.id]);
       try {
+        const stale = ok(await request(root + '/instances/' + lossReq.id, {identity:reviewer})).approval;
+        assert.equal(stale.current,false);
+        assert.equal(stale.stageTiming,undefined);
         const denied = await request(root + '/instances/' + lossReq.id + '/decisions', {
           method: 'POST',
           identity: reviewer,
@@ -952,13 +1182,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(refused.body.error.code, 'COMMERCIAL_APPROVAL_STAGE_CHANGED');
       }
       const command = { ...baseCancel, expectedSequence: 1 };
-      const recorded = ok(await cancelStage(command), 201).approval;
+      const invalidAudit = await omitCancellationStates(pool, () => cancelStage(command));
+      assert.equal(invalidAudit.status,409,JSON.stringify(invalidAudit.body));
+      assert.equal(invalidAudit.body.error.code,'COMMERCIAL_APPROVAL_CONFLICT');
+      assert.deepEqual(await cancellationAuditRows(pool,ra.body.approval.id),[]);
+      assert.equal(ok(await request(root + '/instances/' + ra.body.approval.id)).approval.state.status,'Pending');
+      const cancelResponse = await cancelStage(command);
+      const recorded = ok(cancelResponse, 201).approval;
       assert.equal(recorded.state.status, 'Cancelled');
       assert.equal(recorded.state.sequence, 1);
       assert.equal(ok(await cancelStage(command)).replayed, true);
       assert.equal((await cancelStage({ ...command, expectedSequence: 0 })).status, 409);
       const original = ok(await request(root + '/receipts/cancellation/' + command.requestId));
       assert.equal(original.approval.cancellation.id, recorded.cancellation.id);
+      await assertCommercialCancellationAudit(pool,{approval:recorded,response:cancelResponse,actor:admin,
+        entityType:'CommercialCandidateApproval',reason:'Protected commercial approval cancellation retained.'});
       const stale = await createReview('stale'),
         oldRequest = ok(
           await request(root + '/requests', { method: 'POST', body: stale.command }),

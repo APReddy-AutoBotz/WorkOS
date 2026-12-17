@@ -1,7 +1,6 @@
 // Controlled timing fixture: real MyTimesheet, synthetic service promises.
 import React, {useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import {BrowserRouter} from 'react-router-dom';
+import {renderRoutedFixture} from './renderRoutedFixture';
 import {MyTimesheet} from '../../src/pages/MyTimesheet';
 import {authService} from '../../src/services/authService';
 import {workCaptureWorkspaceService} from '../../src/services/workCaptureModes';
@@ -38,5 +37,5 @@ workCaptureWorkspaceService.save = input => new Promise(resolve => saves.push({r
   },
   releaseSave(index: number, sequence: number) {saves[index].resolve({writeToken:crypto.randomUUID(),workAssurance:assurance(sequence)});},
 };
-const Fixture=()=>{const [revision,setRevision]=useState(0);return <BrowserRouter><button onClick={()=>{identity=identity==='synthetic-worker-a'?'synthetic-worker-b':'synthetic-worker-a';setRevision(revision+1);}}>Replace identity</button><MyTimesheet /></BrowserRouter>;};
-createRoot(document.getElementById('root')!).render(<Fixture />);
+const Fixture=()=>{const [revision,setRevision]=useState(0);return <><button onClick={()=>{identity=identity==='synthetic-worker-a'?'synthetic-worker-b':'synthetic-worker-a';setRevision(revision+1);}}>Replace identity</button><MyTimesheet /></>;};
+renderRoutedFixture(<Fixture />);

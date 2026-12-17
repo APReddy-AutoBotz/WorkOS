@@ -106,6 +106,52 @@ for (const bad of [
   raw = bad;
   await assert.rejects(s.confirmationSource(batchId, capture()), { status: 503 });
 }
+const beforeReads = calls.length;
+const confirmedSource = { ...source, state: 'Billed/Confirmed' };
+raw = { ...base, source, confirmation: null };
+assert.deepEqual(await s.reconcileConfirmation(op, capture()), {state:'pending'});
+raw = { ...base, source: {...source,artifactId:randomUUID()}, confirmation:null };
+await assert.rejects(s.reconcileConfirmation(op,capture()), {status:503});
+raw = { ...base, source:confirmedSource, confirmation };
+assert.deepEqual(await s.reconcileConfirmation(op,capture()), {state:'matched',receipt:confirmation});
+const other = {...confirmation, requestId:randomUUID(), actorId:randomUUID()};
+raw = { ...base, source:confirmedSource, confirmation:other };
+assert.deepEqual(await s.reconcileConfirmation(op,capture()),{state:'different',receipt:other});
+for(const patch of [{actorId:randomUUID()}, {activeRole:'Employee'}, {reason:'Unrelated reason'}, {reference:'Other reference'}]) {
+  raw = { ...base, source:confirmedSource, confirmation:{...confirmation,...patch} };
+  await assert.rejects(s.reconcileConfirmation(op,capture()), {status:503});
+}
+raw = { ...base, source:confirmedSource, confirmation };
+for(const patch of [{total:'13'}, {currency:'EUR'}, {artifactSha256:'b'.repeat(64)}, {sourceType:'FULL_LINE_REVERSAL'}]) {
+  await assert.rejects(s.reconcileConfirmation({...op,...patch},capture()),{status:503});
+}
+const status = {requestId,batchId,eventId:randomUUID(),eventKey:'invoice_batch.exported_or_billed_confirmed',
+  state:'Recorded',alertOutbox:null};
+for (const accepted of [status,{...status,state:'DeliveryIncomplete'},
+    {...status,state:'EventUnavailable',eventId:null,eventKey:null}]) {
+  raw = {...base,status:accepted};
+  assert.deepEqual(await s.confirmationNotificationStatus(confirmation,capture()),accepted);
+}
+for (const patch of [{batchId:randomUUID()},{requestId:randomUUID()},{eventKey:null},{eventId:null},
+    {eventKey:null,eventId:null},{state:'DeliveryIncomplete',eventKey:null},{state:'EventUnavailable'}]) {
+  raw = {...base,status:{...status,...patch}};
+  await assert.rejects(s.confirmationNotificationStatus(confirmation,capture()),{status:503});
+}
+raw = {...base,status};
+for (const patch of [{actorId:randomUUID()},{activeRole:'Employee'}]) {
+  await assert.rejects(s.confirmationNotificationStatus({...confirmation,...patch},capture()),{status:503});
+}
+mutate = () => store.set('workos_api_token','changed');
+raw = { ...base, source:confirmedSource, confirmation };
+await assert.rejects(s.reconcileConfirmation(op,capture()),{status:403});
+reset();
+mutate = () => {};
+for(const {url,init} of calls.slice(beforeReads)) {
+  assert.equal(init.method,'GET');
+  assert.ok(['/api/v1/invoice-csv/confirmation-sources/'+batchId,
+    '/api/v1/invoice-csv/confirmation-notification-status/'+requestId].includes(url));
+}
+console.log('Read-only billing reconciliation and receipt-bound notification checks passed.');
 raw = { ...base, confirmation, replayed: false };
 assert.equal((await s.confirm(op, capture())).id, confirmation.id);
 raw = { ...base, confirmation: { ...confirmation, method: 'PROVIDER_VERIFIED' }, replayed: false };

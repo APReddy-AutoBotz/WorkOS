@@ -1,10 +1,29 @@
 import {readOutstandingInstallments} from './closure-installments.mjs';
-import {readClosureWorkforce} from './closure-workforce.mjs';
+import {readUnregisteredApprovedRetainerPeriods} from './closure-retainer-periods.mjs';
+import {readUnregisteredApprovedServicePeriods} from './closure-service-periods.mjs';
+import {readUnregisteredServiceUnitCharges} from './closure-service-units.mjs';
+import {readClosureWorkforce,readClosureWorkforceDependencies} from './closure-workforce.mjs';
 import {resolveAmendedTerms,applyAmendedSnapshot} from './amendment-terms.mjs';
 import {readClosureBillingCounts} from './closure-billing.mjs';
+import {readClosureBillingRegisterDependencies} from './closure-billing-preflight.mjs';
+import {readApprovedTmWorkDependencies} from '../commercial-tm/approved-work.mjs';
+import {readClosureContractRegistrationDependencies} from './closure-contract-registration.mjs';
+import {readApprovedCreditsAwaitingRegistration,readClosureApprovedCreditDependencies} from './closure-approved-credits.mjs';
+import {readPendingFinanceReviews,readClosureFinanceApprovalDependencies} from './closure-finance-reviews.mjs';
+import {readMilestoneSettlement,readClosureMilestoneDependencies} from './closure-milestone-settlement.mjs';
+import {readBillingEligibilityReviews,readClosureBillingEligibilityDependencies} from './closure-eligibility-reviews.mjs';
+import {readClosurePurchaseOrders,readClosurePurchaseOrderDependencies} from './closure-purchase-orders.mjs';
+import {readClosureOwnershipDependencies} from './closure-ownership.mjs';
+import {readClosureCommercialApprovalDependencies,readClosureCommercialReviews} from './closure-commercial-reviews.mjs';
+import {readClosureRetainerCapacity} from './closure-retainer-capacity.mjs';
+import {readClosureServiceDecisions} from './closure-service-decisions.mjs';
+import {readClosureFixedFeeExpenses} from './closure-fixed-fee-expenses.mjs';
+import {readClosureRateApprovalDependencies} from './closure-rate-approvals.mjs';
+import {readClosureDescendantLifecycle} from './closure-hierarchy.mjs';
+import {closureDecision,readOtherClosureDependencies} from './closure-decision.mjs';
 import {randomUUID} from 'node:crypto';
 import {fail,COMMERCIAL_PAGE_SIZE} from './contracts.mjs';
-import {getContract,validateEngagementReferences} from './service.mjs';
+import {assertCommercialAuthority,getContract,validateEngagementReferences} from './service.mjs';
 import {lockCommercialLifecycle} from './project-mutation.mjs';
 
 const scope=req=>[req.organizationScope.organizationId,req.organizationScope.legalEntityId];
@@ -15,8 +34,9 @@ const lifecycleDto=row=>row?({id:row.id,sequence:row.sequence,state:row.state,ef
   actorId:row.actor_id,activeRole:row.active_role,correlationId:row.correlation_id,operationId:row.operation_id}):null;
 export const getLifecycle=async(client,req,type,id)=>lifecycleDto((await client.query(`select *,effective_on::text from commercial_lifecycle_events where ${where} and entity_type=$3 and entity_id=$4 order by sequence desc limit 1`,[...scope(req),type,id])).rows[0]);
 const scopedEntity=async(client,req,type,id,{lock=true}={})=>{
-  const table={Contract:'commercial_contracts',Engagement:'commercial_engagements',Project:'commercial_project_bindings'}[type];
-  if(!table)fail(404,'COMMERCIAL_NOT_FOUND','The scoped lifecycle record was not found.');
+  const tables={Contract:'commercial_contracts',Engagement:'commercial_engagements',Project:'commercial_project_bindings'};
+  if(!Object.hasOwn(tables,type))fail(404,'COMMERCIAL_NOT_FOUND','The scoped lifecycle record was not found.');
+  const table=tables[type];
   const row=(await client.query(`select *,${type==='Contract'?'created_at::text':'starts_on::text,ends_on::text'} from ${table} where ${where} and ${type==='Project'?'project_id':'id'}=$3${lock?' for update':''}`,[...scope(req),id])).rows[0];
   if(!row || row.origin==='legacy-neutral')fail(404,'COMMERCIAL_NOT_FOUND','The scoped lifecycle record was not found.');
   return row;
@@ -63,13 +83,17 @@ const assertNoActiveChildren=async(client,req,type,id)=>{
 const auditPointer=async(audit,client,req,type,id,event,before)=>audit(client,req,{module:'Commercial Lifecycle',action:'Append Lifecycle',entityType:type,entityId:id,
   oldValue:before?{commercialEventId:event.id,snapshot:'before'}:null,newValue:{commercialEventId:event.id,snapshot:'after'},
   reason:'Commercial lifecycle operation; protected evidence retained.',source:'Web',details:'Opaque lifecycle pointer only. Commercial access is required for material evidence.'});
-const append=async(client,req,type,id,root,input,before,audit)=>{
+const append=async(client,req,type,id,root,input,before,audit,closure)=>{
   const eventId=`lifecycle-${randomUUID()}`;
   const after={entityId:id,state:input.state,sequence:(before?.sequence||0)+1,effectiveOn:await today(client),contractVersionId:input.contractVersionId};
+  if (closure) await client.query("select set_config('workos.lifecycle_close',$1,true)",[JSON.stringify({
+    eventId,organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,
+    actorId:req.user.sub,activeRole:req.user.activeRole,operationId:req.operationId,
+  })]);
   const row=(await client.query(`insert into commercial_lifecycle_events(id,organization_id,legal_entity_id,entity_type,entity_id,sequence,state,contract_id,contract_version_id,before_value,after_value,reason,approval_reference,actor_id,active_role,correlation_id,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12,$13,$14,$15,$16,$17) returning *,effective_on::text`,
     [eventId,...scope(req),type,id,after.sequence,input.state,type==='Contract'?id:root.contract_id,input.contractVersionId,
-      before?JSON.stringify(before):null,JSON.stringify({lifecycle:after,snapshot:root}),input.reason,input.approvalReference,req.user.sub,req.user.activeRole,req.correlationId,req.operationId])).rows[0];
+      before?JSON.stringify(before):null,JSON.stringify({lifecycle:after,snapshot:root,...(closure?{closure}:{})}),input.reason,input.approvalReference,req.user.sub,req.user.activeRole,req.correlationId,req.operationId])).rows[0];
   await auditPointer(audit,client,req,type,id,row,before);return lifecycleDto(row);
 };
 export const transitionLifecycle=async(client,req,type,id,input,audit)=>{
@@ -77,6 +101,7 @@ export const transitionLifecycle=async(client,req,type,id,input,audit)=>{
   const activationRoot=await scopedEntity(client,req,type,id);
   const root=type==='Contract'?activationRoot:await applyAmendedSnapshot(client,req,type,id,activationRoot);
   const before=await getLifecycle(client,req,type,id);
+  if(before?.state==='Closed')fail(409,'COMMERCIAL_LIFECYCLE_CLOSED','A closed lifecycle is terminal.');
   if(input.expectedSequence!==(before?.sequence||0))fail(409,'COMMERCIAL_LIFECYCLE_CONFLICT','Lifecycle changed. Reload before acting.');
   if(before?.state===input.state || (!before && input.state!=='Active'))fail(409,'COMMERCIAL_INVALID_TRANSITION','First activate the draft; subsequent transitions alternate Active and On Hold.');
   if(before && input.contractVersionId!==before.contractVersionId)fail(409,'COMMERCIAL_PIN_CONFLICT','Lifecycle transitions cannot replace immutable pinned terms. A separately governed amendment is required.');
@@ -187,8 +212,106 @@ export const getLifecycleWorkspace=async(client,req)=>{
   const byId=new Map(events.map(x=>[`${x.entity_type}:${x.entity_id}`,lifecycleDto(x)]));
   for(const [type,rows] of [['Contract',contracts],['Engagement',engagements],['Project',projects]])for(const row of rows)row.lifecycle=byId.get(`${type}:${row.id}`)||null;
   return {asOf:await today(client),contracts,engagements,projects,choices:{legacyProjects,owners},limits:{pageSize:COMMERCIAL_PAGE_SIZE,truncated},
-    closure:{available:false,unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption','milestone settlement'],message:'Terminal close/delete is not available. Missing evidence is unknown, never assumed zero.'}};
+    closure:{available:false,unavailableEvidence:['complete approved-unbilled balance including work awaiting registration','commercial balances and PO consumption','milestone settlement'],message:'Check closure for an individual governed record. Missing evidence is unknown, never assumed zero.'}};
 };
+
+async function closureDescendants(client,req,type,id,root) {
+  let engagementIds;
+  if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
+  else engagementIds=[type==='Engagement'?id:root.engagement_id];
+  const projectIds=type==='Project'?[id]:(await client.query(`select project_id from commercial_project_bindings where ${where} and engagement_id=any($3::text[])`,[...scope(req),engagementIds])).rows.map(x=>x.project_id);
+  return {engagementIds,projectIds};
+}
+
+const preflightWorkforcePermissions=['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view'];
+
+// Use the existing transaction. With repeatable read the caller must take the
+// lifecycle lock before starting the snapshot, as the HTTP adapter does.
+export async function getClosurePreflight(client,req,type,id,visibility) {
+  await lockCommercialLifecycle(client,req.organizationScope);
+  await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
+  const workerCoverage={};
+  visibility.buildEmployeeScopeWhere(req,[],'e',workerCoverage);
+  const permissions=await visibility.getEffectivePermissionsForUser(client,req.user.sub,req.user.activeRole);
+  if (!workerCoverage.entityWide || !visibility.isGlobalRole(req) || !preflightWorkforcePermissions.every(key=>permissions.includes(key)))
+    fail(403,'COMMERCIAL_PREFLIGHT_SCOPE_REQUIRED','Full worker, project, assignment, timesheet and approval access is required in the selected legal entity.');
+
+  const root=await scopedEntity(client,req,type,id,{lock:false});
+  const checkedOn=await today(client);
+  const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
+  const descendantLifecycleBlockers=await readClosureDescendantLifecycle(client,req.organizationScope,{type,engagementIds,projectIds});
+  const dependencies=await readClosureWorkforceDependencies(client,req.organizationScope,projectIds);
+  const projectId=type==='Project'?id:null;
+  const contractId=type==='Contract'?id:root.contract_id;
+  const billingRegisterBlockers=contractId?await readClosureBillingRegisterDependencies(client,req,engagementIds,projectId):[];
+  const approvedTmWorkBlockers=await readApprovedTmWorkDependencies(client,req,engagementIds,projectId);
+  const contractRegistration=await readClosureContractRegistrationDependencies(client,req,{
+    contractId,model:type==='Contract'?null:root.model,engagementIds,checkedOn,
+  },visibility.buildEmployeeScopeWhere);
+  const milestoneBlockers=contractId?await readClosureMilestoneDependencies(client,req,engagementIds):[];
+  const approvedCreditBlockers=contractId?await readClosureApprovedCreditDependencies(client,req,engagementIds,projectId):[];
+  const purchaseOrderDependencies=await readClosurePurchaseOrderDependencies(client,req,contractId);
+  const ownershipBlockers=await readClosureOwnershipDependencies(client,req,{contractId,engagementIds,projectIds,checkedOn});
+  const financeApprovalBlockers=contractId?await readClosureFinanceApprovalDependencies(client,req,engagementIds,projectId):[];
+  const billingEligibilityApprovalBlockers=await readClosureBillingEligibilityDependencies(client,req,engagementIds,projectId);
+  const commercialChangeApprovalBlockers=await readClosureCommercialApprovalDependencies(client,req,{contractId,engagementIds,projectIds});
+  const rateApprovalBlockers=await readClosureRateApprovalDependencies(client,req,{contractId,engagementIds,checkedOn});
+  const model=type==='Contract'?null:root.model;
+  const {findings:retainerCapacityFindings,hourlyOveragePeriods}=await readClosureRetainerCapacity(client,req,{contractId,model,checkedOn});
+  const serviceDecisionBlockers=await readClosureServiceDecisions(client,req,{contractId,model,engagementIds,checkedOn,hourlyOveragePeriods});
+  const fixedFeeExpenses=await readClosureFixedFeeExpenses(client,req,{engagementIds,projectId,checkedOn});
+  const unresolvedChecks=[...contractRegistration.unresolvedChecks];
+  if (fixedFeeExpenses.approvalBlockers===null) unresolvedChecks.unshift('projectCostApprovals');
+  if (fixedFeeExpenses.budgetFindings===null) unresolvedChecks.unshift('fixedFeeExpenseBalances');
+  if (Object.values(serviceDecisionBlockers).includes(null)) unresolvedChecks.unshift('serviceDecisions');
+  if (retainerCapacityFindings===null) unresolvedChecks.unshift('retainerCapacity');
+  if (rateApprovalBlockers===null) unresolvedChecks.unshift('rateApprovals');
+  if (Object.values(commercialChangeApprovalBlockers).includes(null)) unresolvedChecks.unshift('commercialChangeApprovals');
+  if (billingEligibilityApprovalBlockers.tm===null) unresolvedChecks.unshift('tmBillingApprovals');
+  if (billingEligibilityApprovalBlockers.milestone===null) unresolvedChecks.unshift('milestoneBillingApprovals');
+  if (financeApprovalBlockers===null) unresolvedChecks.unshift('invoiceAndCreditApprovals');
+  if (purchaseOrderDependencies===null) unresolvedChecks.unshift('purchaseOrders');
+  if (approvedCreditBlockers===null) unresolvedChecks.unshift('approvedCreditRegistration');
+  if (milestoneBlockers===null) unresolvedChecks.unshift('milestoneSettlement');
+  if (approvedTmWorkBlockers===null) unresolvedChecks.unshift('approvedTmWorkBeforeRegistration');
+  if (billingRegisterBlockers===null) unresolvedChecks.unshift('registeredBilling');
+  const evidence={entityType:type,entityId:id,checkedOn,
+    descendantLifecycleBlockers,
+    workforceBlockers:Object.keys(dependencies).filter(key=>dependencies[key]),
+    billingRegisterBlockers,approvedTmWorkBlockers,contractRegistrationBlockers:contractRegistration.blockers,
+    milestoneBlockers,approvedCreditBlockers,purchaseOrderDependencies,ownershipBlockers,financeApprovalBlockers,
+    billingEligibilityApprovalBlockers,commercialChangeApprovalBlockers,rateApprovalBlockers,retainerCapacityFindings,serviceDecisionBlockers,fixedFeeExpenses,unresolvedChecks};
+  const source=await readOtherClosureDependencies(client,req.organizationScope,{type,id,engagementIds,projectIds,contractId,checkedOn,model});
+  const decision=closureDecision(evidence,source);
+  const current=await getLifecycle(client,req,type,id);
+  const state=current?.state??null;
+  if (current?.sequence>=200 && state!=='Closed') decision.blockers.push('lifecycleHistoryLimit');
+  return {...evidence,state,sequence:current?.sequence??0,terminalBlockers:decision.blockers,
+    available:decision.ready && current?.sequence<200 && (state==='Active' || state==='On Hold')};
+}
+
+export async function closeLifecycle(client,req,type,id,input,visibility,audit) {
+  await lockCommercialLifecycle(client,req.organizationScope);
+  await client.query('select lock_commercial_candidate_identity($1,$2,$3::uuid,$4)',[...scope(req),req.user.sub,req.user.activeRole]);
+  await assertCommercialAuthority(client,req,'commercial.lifecycle.manage');
+  const activationRoot=await scopedEntity(client,req,type,id);
+  const before=await getLifecycle(client,req,type,id);
+  const {rows:[prior]}=await client.query(`select *, effective_on::text from commercial_lifecycle_events where ${where}
+    and state='Closed' and actor_id=$3 and after_value->'closure'->>'requestId'=$4`,[...scope(req),req.user.sub,input.requestId]);
+  if (prior) {
+    if (prior.entity_type!==type || prior.entity_id!==id || prior.active_role!==req.user.activeRole
+      || prior.sequence!==input.expectedSequence+1 || prior.reason!==input.reason)
+      fail(409,'COMMERCIAL_CLOSURE_KEY_CONFLICT','The original closure request differs.');
+    return lifecycleDto(prior);
+  }
+  if (!before || before.state==='Closed' || before.sequence!==input.expectedSequence)
+    fail(409,'COMMERCIAL_LIFECYCLE_CONFLICT','Reload the current active or held lifecycle before closing.');
+  const evidence=await getClosurePreflight(client,req,type,id,visibility);
+  if (!evidence.available) fail(409,'COMMERCIAL_CLOSURE_BLOCKED','Resolve the current closure blockers and unavailable checks before closing.');
+  const root=type==='Contract'?activationRoot:await applyAmendedSnapshot(client,req,type,id,activationRoot);
+  return append(client,req,type,id,root,{state:'Closed',contractVersionId:before.contractVersionId,
+    reason:input.reason,approvalReference:null},before,audit,{requestId:input.requestId,evidence});
+}
 
 // Informative only, never a close decision. Actual existing evidence is counted;
 // planned billing/settlement domains remain explicitly unavailable, not zero.
@@ -196,10 +319,8 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
   const entity=await scopedEntity(client,req,type,id,{lock:false});
   const checkedOn=await today(client);
   const root=type==='Contract'?entity:await applyAmendedSnapshot(client,req,type,id,entity,checkedOn);
-  let engagementIds=[];let projectIds=[];
-  if(type==='Contract')engagementIds=(await client.query(`select id from commercial_engagements where ${where} and contract_id=$3`,[...scope(req),id])).rows.map(x=>x.id);
-  else engagementIds=[type==='Engagement'?id:root.engagement_id];
-  projectIds=type==='Project'?[id]:(await client.query(`select project_id from commercial_project_bindings where ${where} and engagement_id=any($3::text[])`,[...scope(req),engagementIds])).rows.map(x=>x.project_id);
+  const contractId=type==='Contract'?id:root.contract_id;
+  const {engagementIds,projectIds}=await closureDescendants(client,req,type,id,root);
   const workforce=await readClosureWorkforce(client,req,projectIds,visibility);
   const result=(await client.query(`select
     case when milestone_billing_actor_valid($1,$2,$5::uuid,$6,'viewer') then (
@@ -214,30 +335,56 @@ export const getClosureReadiness=async(client,req,type,id,visibility)=>{
             and i.organization_id=m.organization_id and i.legal_entity_id=m.legal_entity_id
         )
     ) end "unacceptedMilestones",
-    case when invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.contracts.manage')
-          and invoice_notice_actor_has($1,$2,$5::uuid,$6,'commercial.purchase_orders.release') then (
-      select jsonb_build_object(
-        'committedOrders',coalesce(sum(t.committed_orders),0),
-        'balances',coalesce(jsonb_agg(jsonb_build_object('currency',t.currency,
-          'committed',t.committed::text,'consumed',t.consumed::text,'remaining',t.remaining::text)
-          order by t.currency),'[]'::jsonb))
-      from (select po.currency,count(*) filter(where balance.committed<>0) as committed_orders,
-        sum(balance.committed) committed,sum(balance.consumed) consumed,sum(balance.remaining) remaining
-        from commercial_purchase_orders po
-        join commercial_purchase_order_releases rel on rel.purchase_order_id=po.id
-        cross join lateral commercial_po_balance(po.id) balance
-        where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4
-        group by po.currency) t
-    ) end as purchase_orders,
     (select count(*)::int from commercial_purchase_orders po where po.organization_id=$1 and po.legal_entity_id=$2 and po.contract_id=$4 and not exists (select 1 from commercial_purchase_order_releases rel where rel.purchase_order_id=po.id)) "draftPurchaseOrders"`,
-    [...scope(req),engagementIds,type==='Contract'?id:root.contract_id,req.user.sub,req.user.activeRole])).rows[0];
+    [...scope(req),engagementIds,contractId,req.user.sub,req.user.activeRole])).rows[0];
   const ownerId=type==='Contract'?null:(type==='Engagement'?root.owner_id:root.manager_id);
   const ownerActive=ownerId?Boolean((await client.query(`select 1 from employees where ${where} and id=$3 and status='Active' and (joining_date is null or joining_date<=$4) and (exit_date is null or exit_date>=$5)`,[...scope(req),ownerId,root.starts_on,root.ends_on])).rowCount):null;
-  const billing = await readClosureBillingCounts(client,req,engagementIds,type==='Project'?id:null,visibility.buildEmployeeScopeWhere);
-  const contractSchedule=type==='Contract' ? {outstandingInstallments:await readOutstandingInstallments(client,req,id,checkedOn)} : {};
-  const {purchase_orders, ...dependencies}=result;
-  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...dependencies,...billing,...contractSchedule,ownerActive,
-    ordersWithCommittedBalance:purchase_orders?.committedOrders ?? null,purchaseOrderBalances:purchase_orders?.balances ?? null},
-    unavailableEvidence:['complete approved-unbilled balance including work awaiting registration',purchase_orders?'other commercial balances':'commercial balances and PO consumption',result.unacceptedMilestones===null?'milestone acceptance and settlement':'milestone settlement'],
-    message:'Terminal close/delete is unavailable even when existing counts are zero. Missing domains are unknown, not zero; counts do not authorize closure.'};
+  const projectId=type==='Project'?id:null;
+  const billing=await readClosureBillingCounts(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
+  const milestoneSettlement=result.unacceptedMilestones===null||billing.unconfirmedMilestoneItems===null
+    ? null : await readMilestoneSettlement(client,req,engagementIds);
+  const unregisteredApprovedCredits=await readApprovedCreditsAwaitingRegistration(client,req,engagementIds,projectId);
+  const financeReviews=await readPendingFinanceReviews(client,req,engagementIds,projectId);
+  const commercialSourceReviews=await readClosureCommercialReviews(client,req,{contractId,engagementIds,projectIds});
+  const billingEligibilityReviews=await readBillingEligibilityReviews(client,req,engagementIds,projectId,visibility.buildEmployeeScopeWhere);
+  const purchaseOrders=await readClosurePurchaseOrders(client,req,contractId);
+  const parentRegistrationModel=type!=='Contract' && contractId &&
+    ['fixed_fee','retainer','managed_service'].includes(root.model) ? root.model : null;
+  const showFixedFee=type==='Contract'||parentRegistrationModel==='fixed_fee';
+  const showRetainer=type==='Contract'||parentRegistrationModel==='retainer';
+  const showManagedService=type==='Contract'||parentRegistrationModel==='managed_service';
+  const retainerPeriods=showRetainer
+    ? await readUnregisteredApprovedRetainerPeriods(client,req,contractId,visibility.buildEmployeeScopeWhere) : null;
+  const managedPeriods=showManagedService ? await readUnregisteredApprovedServicePeriods(client,req,contractId) : null;
+  const periodExceptions={
+    retainer:retainerPeriods?.exceptions ?? null,
+    managedService:managedPeriods?.exceptions ?? null,
+  };
+  const hasPeriodExceptions=Object.values(periodExceptions).some(exceptions=>exceptions?.length);
+  const contractSchedules={
+    ...(parentRegistrationModel ? {parentRegistrationModel} : {}),
+    ...(showFixedFee ? {outstandingInstallments:await readOutstandingInstallments(client,req,contractId,checkedOn)} : {}),
+    ...(showRetainer ? {unregisteredApprovedRetainerPeriods:retainerPeriods?.totals ?? null,
+      overlappingApprovedRetainerPeriods:retainerPeriods?.overlappingPeriods ?? false} : {}),
+    ...(showManagedService ? {unregisteredApprovedServicePeriods:managedPeriods?.totals ?? null} : {}),
+    ...(hasPeriodExceptions ? {approvedPeriodRegistrationExceptions:periodExceptions} : {}),
+  };
+  const serviceUnits=showManagedService ? {
+    unregisteredServiceUnitCharges:await readUnregisteredServiceUnitCharges(client,req,contractId,engagementIds),
+  } : {};
+  const unavailableEvidence=['complete approved-unbilled balance including work awaiting registration',
+    purchaseOrders?'other commercial balances':'commercial balances and PO consumption'];
+  if (commercialSourceReviews===null) unavailableEvidence.push('commercial review dependencies');
+  if (hasPeriodExceptions||retainerPeriods?.overlappingPeriods) unavailableEvidence.push('approved period registration reconciliation');
+  if (purchaseOrders?.balances.some(balance=>balance.confirmationExceptions.count>0))
+    unavailableEvidence.push('complete purchase order consumption');
+  if (Object.values(billing.billingByContractVersion).some(terms=>terms?.some(term=>term.contractVersionId===null)))
+    unavailableEvidence.push('complete retained contract terms for billing');
+  if (result.unacceptedMilestones===null) unavailableEvidence.push('milestone acceptance and settlement');
+  else if (!milestoneSettlement||milestoneSettlement.unverifiedCount>0) unavailableEvidence.push('complete milestone settlement');
+  return {entityType:type,entityId:id,available:false,checkedOn,evidence:{...workforce,...result,...billing,...contractSchedules,...serviceUnits,ownerActive,
+    unregisteredApprovedCredits,...financeReviews,milestoneSettlement,billingEligibilityReviews,commercialSourceReviews,
+    ordersWithCommittedBalance:purchaseOrders?.committedOrders ?? null,purchaseOrderBalances:purchaseOrders?.balances ?? null},
+    unavailableEvidence,
+    message:'Use the separate closure check for a decision. This inspection shows available evidence for your access; missing evidence remains unknown.'};
 };

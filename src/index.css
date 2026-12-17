@@ -4,8 +4,13 @@
   --font-sans: "Open Sans", "Helvetica", "Arial", "Verdana", sans-serif;
   --font-poppins: "Poppins", "Helvetica", "Arial", sans-serif;
 
-  --color-primary: #EF7D00;
-  --color-heading: #003761;
+  --color-default-primary: #ad4700;
+  --color-default-heading: #003761;
+  --color-primary: var(--color-default-primary);
+  --color-heading: var(--color-default-heading);
+  --color-primary-strong: color-mix(in srgb, var(--color-primary) 82%, black);
+  --color-primary-soft: color-mix(in srgb, var(--color-primary) 7%, white);
+  --color-primary-on-dark: color-mix(in srgb, var(--color-primary) 35%, white);
   --color-slate-dark: #003761;
   --color-sidebar-border: #002240;
   --color-sidebar-label: #002240;
@@ -34,6 +39,600 @@
 }
 
 @layer components {
+  .delegation-controls {
+    overflow-wrap: anywhere;
+  }
+
+  .delegation-controls label {
+    @apply block min-w-0 font-semibold text-heading;
+  }
+
+  .delegation-controls :is(select, input, textarea) {
+    @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .delegation-controls > button, .delegation-controls fieldset button, .delegation-controls section button {
+    @apply me-2 min-h-11 max-w-full rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold text-heading disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .delegation-controls button[type="submit"] {
+    @apply m-0 self-end border-heading bg-heading text-white;
+  }
+
+  .delegation-controls article {
+    @apply space-y-2 border-t border-slate-200 py-4;
+  }
+
+  .delegation-controls article fieldset {
+    @apply flex min-w-0 flex-wrap items-end gap-2;
+  }
+
+  .delegation-controls article label {
+    @apply grow;
+  }
+
+  .delegation-controls :focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices, .invoice-export) {
+    overflow-wrap: anywhere;
+  }
+
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices, .invoice-export) :is(label, dt) {
+    @apply min-w-0 text-sm font-semibold text-heading;
+  }
+
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices, .invoice-export) :is(select, textarea, input:not([type="checkbox"])) {
+    @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices, .invoice-export) button {
+    @apply min-h-11 max-w-full cursor-pointer rounded-lg bg-heading px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600;
+  }
+
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices, .invoice-export) :is(button, input, select, textarea, summary):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  :is(.invoice-confirmation, .invoice-adjustments, .invoice-notices, .invoice-export) [role="alert"] {
+    @apply text-red-800;
+  }
+
+  .invoice-export summary {
+    @apply min-h-11 cursor-pointer py-3 text-sm font-semibold text-heading;
+  }
+
+  .invoice-export :is(button, summary):hover:not(:disabled) {
+    @apply underline underline-offset-4;
+  }
+
+  .invoice-export button.export-secondary:enabled {
+    @apply border border-slate-300 bg-white text-heading;
+  }
+
+  @media (max-width: 40rem) {
+    .invoice-export button {
+      @apply w-full;
+    }
+  }
+
+  .period-controls :is(label, dt) {
+    @apply min-w-0 text-sm font-semibold text-heading;
+  }
+
+  .period-controls :is(select, input) {
+    @apply mt-1 block min-h-11 w-full rounded-lg border border-slate-300 px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .period-controls button {
+    @apply min-h-11 cursor-pointer rounded-lg border border-heading bg-heading px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .period-controls button.period-cancel {
+    @apply border-slate-300 bg-white text-heading;
+  }
+
+  .period-controls button.period-close {
+    @apply border-red-700 bg-white text-red-800;
+  }
+
+  .period-controls dialog .period-close {
+    @apply bg-red-800 text-white;
+  }
+
+  .admin-workspace {
+    overflow-wrap: anywhere;
+  }
+
+  .admin-workspace :is(section[id], div[id]) {
+    scroll-margin-top: 6rem;
+  }
+
+  .admin-workspace :is(input, select, textarea, button) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .admin-workspace :is(input, select, button, a, [tabindex]):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  .admin-tools, .admin-readiness, .admin-rules {
+    @apply min-w-0 rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-6;
+  }
+
+  .admin-workspace > nav a, .admin-tools a {
+    @apply flex min-h-11 items-center gap-3 rounded-lg text-sm font-semibold text-heading hover:bg-primary-soft;
+  }
+
+  .admin-workspace > nav:not(.admin-tools) a {
+    @apply border border-border-light bg-white px-3 hover:border-heading;
+  }
+
+  .admin-tools a {
+    @apply border-b border-border-light px-1 last:border-0;
+  }
+
+  .admin-tools a::after {
+    content: "";
+    @apply mr-1 ml-auto size-2 shrink-0 -rotate-45 border-r-2 border-b-2 border-slate-400;
+  }
+
+  .admin-workspace > nav svg, .admin-tools svg, .admin-readiness svg {
+    @apply size-4 shrink-0;
+  }
+
+  .admin-readiness progress {
+    @apply my-2 block h-2 w-full overflow-hidden rounded-full bg-slate-100 accent-heading;
+  }
+
+  .admin-readiness progress::-webkit-progress-bar { @apply bg-slate-100; }
+  .admin-readiness progress::-webkit-progress-value { @apply rounded-full bg-heading; }
+
+  .billing-review {
+    overflow-wrap: anywhere;
+  }
+
+  .billing-review :is(legend, h3) {
+    @apply text-base font-bold text-heading;
+  }
+
+  .billing-review legend {
+    @apply mb-3;
+  }
+
+  .billing-fields, .billing-totals {
+    @apply grid items-end gap-3;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  }
+
+  .billing-actions {
+    @apply flex flex-wrap items-end gap-3;
+  }
+
+  .billing-actions label {
+    @apply min-w-0 flex-[1_1_18rem];
+  }
+
+  .billing-review label {
+    @apply min-w-0 font-semibold text-heading;
+  }
+
+  .billing-review :is(select, input:not([type="checkbox"])) {
+    @apply mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .billing-review button {
+    @apply min-h-11 max-w-full cursor-pointer rounded-lg bg-heading px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600;
+  }
+
+  .billing-review button:enabled:hover {
+    @apply bg-primary-strong;
+  }
+
+  .billing-review :is(input, select, button, [tabindex="0"]):focus-visible {
+    @apply outline-2 outline-offset-2 outline-heading;
+  }
+
+  .billing-review table {
+    @apply w-full min-w-[36rem] text-left tabular-nums;
+    overflow-wrap: normal;
+  }
+
+  .billing-review caption {
+    @apply px-3 py-3 text-left font-semibold text-heading;
+  }
+
+  .billing-review :is(td, th) {
+    @apply border-t border-border-light px-3 py-2 align-top;
+  }
+
+  .billing-review thead {
+    @apply bg-bg-secondary text-xs text-heading;
+  }
+
+  .billing-review tbody tr:hover {
+    @apply bg-primary-soft;
+  }
+
+  .billing-review .billing-status, .billing-review .billing-issues {
+    @apply rounded-lg border-l-4 border-heading bg-bg-secondary p-3 font-medium text-heading;
+  }
+
+  .billing-review .billing-issues {
+    @apply border-warning bg-warning-bg text-amber-950;
+  }
+
+  .billing-totals > li, .billing-lineage > li {
+    @apply h-full rounded-lg border border-border-light p-3 tabular-nums;
+  }
+
+  .billing-lineage > li {
+    @apply mb-2 space-y-2 bg-bg-secondary;
+  }
+
+  .billing-totals strong {
+    @apply block text-base text-heading;
+  }
+
+  .billing-lineage dl {
+    @apply grid gap-3 border-t border-border-light pt-3;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  }
+
+  .operations-dashboard :is(a, button) {
+    @apply min-h-11;
+  }
+
+  .operations-dashboard :is([aria-label="Weekly missing timesheets"], [aria-label="Client planned hours"]) {
+    @apply min-w-0 text-sm;
+  }
+
+  .operations-dashboard :is([aria-label="Weekly missing timesheets"], [aria-label="Client planned hours"]) > label {
+    @apply mr-2 inline-flex max-w-full flex-wrap items-center gap-2 font-medium text-heading;
+  }
+
+  .operations-dashboard input[type="date"] {
+    @apply min-h-11 min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-heading sm:text-sm;
+  }
+
+  .operations-dashboard :is([aria-label="Weekly missing timesheets"], [aria-label="Client planned hours"]) > button {
+    @apply m-0 rounded-lg px-2 font-semibold text-heading underline-offset-4 hover:bg-bg-secondary;
+  }
+
+  .operations-dashboard table {
+    @apply mt-3 min-w-[36rem] tabular-nums;
+  }
+
+  .operations-dashboard :is(th, td) {
+    @apply border-b border-border-light px-3 py-2 text-right;
+  }
+
+  .operations-dashboard th:first-child {
+    @apply text-left;
+  }
+
+  .operations-dashboard thead {
+    @apply bg-bg-secondary text-heading;
+  }
+
+  .operations-dashboard tbody a {
+    @apply inline-flex items-center text-heading underline underline-offset-4;
+  }
+
+  .work-entry {
+    container-type: inline-size;
+  }
+
+  .entry-period-actions {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  @container (width < 28rem) {
+    .entry-period-actions {
+      @apply grid w-full grid-cols-2;
+    }
+    .entry-period-actions > button {
+      @apply justify-center px-1;
+    }
+    .entry-period-actions > :is(.entry-submit, :only-child) {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .entry-weekly-hours {
+    @apply grid gap-px overflow-hidden rounded-b-2xl border-t border-border-light bg-border-light;
+  }
+
+  .entry-weekly-hours > div {
+    @apply flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 bg-bg-secondary px-3 py-2;
+  }
+
+  .entry-weekly-hours > div:first-child {
+    @apply bg-primary-soft;
+  }
+
+  .entry-weekly-hours dt {
+    @apply text-xs font-medium;
+  }
+
+  .entry-weekly-hours > div:first-child dt {
+    @apply font-semibold text-heading;
+  }
+
+  .entry-weekly-hours dd {
+    @apply min-w-0 text-base font-semibold tabular-nums text-heading;
+    margin-inline-start: auto;
+  }
+
+  @container (width < 22rem) {
+    .entry-weekly-hours dd,
+    .work-entry .entry-total {
+      font-size: 0.875rem;
+    }
+  }
+
+  @container (min-width: 32rem) {
+    .entry-weekly-hours {
+      @apply grid-cols-2;
+    }
+    .entry-weekly-hours > div {
+      @apply block px-4 py-3;
+    }
+    .entry-weekly-hours dd {
+      @apply mt-1 text-lg;
+    }
+  }
+
+  @container (min-width: 60rem) {
+    .entry-weekly-hours {
+      @apply grid-cols-4;
+    }
+  }
+
+  .entry-control {
+    @apply block min-h-11 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .entry-add {
+    @apply inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-light bg-white px-3 text-sm font-semibold text-heading hover:bg-bg-secondary;
+  }
+
+  .entry-submit {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-slate-dark px-4 text-sm font-semibold text-white shadow-sm hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .work-entry [aria-label="Submission timing preview"] {
+    @apply flex flex-wrap items-center justify-between gap-x-3 text-sm;
+  }
+
+  .work-entry [aria-label="Submission timing preview"] button {
+    @apply min-h-11 text-sm font-medium text-heading underline underline-offset-4;
+  }
+
+  .entry-total {
+    @apply text-lg;
+  }
+
+  .entry-label,
+  .entry-total::before {
+    @apply mb-1.5 block text-xs font-medium text-body;
+  }
+
+  .entry-total::before {
+    content: "Row hours";
+  }
+
+  .entry-row {
+    @apply grid grid-cols-1 gap-3;
+  }
+
+  .entry-row td {
+    @apply min-w-0;
+  }
+
+  .entry-day {
+    @apply border-t border-border-light pt-3;
+  }
+
+  .entry-day select {
+    @apply mt-1 min-h-11 min-w-0 rounded-lg border-border-light bg-white text-sm text-heading;
+  }
+
+  @container (min-width: 32rem) {
+    .entry-row {
+      grid-template-columns: repeat(10, minmax(0, 1fr));
+    }
+    .entry-kind {
+      grid-column: span 4;
+    }
+    .entry-context {
+      grid-column: span 6;
+    }
+    .entry-day {
+      grid-column: 1 / -1;
+      @apply grid grid-cols-2 items-start gap-x-4 gap-y-2;
+    }
+    .entry-day > .entry-label {
+      @apply col-span-2 mb-0;
+    }
+  }
+
+  @container (width < 68rem) {
+    .entry-total {
+      grid-area: auto / 1 / auto / -1;
+      @apply flex flex-wrap items-baseline justify-between gap-x-3 border-t border-border-light pt-2;
+    }
+    .entry-total::before {
+      @apply mb-0;
+    }
+  }
+
+  @container (min-width: 68rem) {
+    .entry-kind {
+      grid-column: span 3;
+    }
+    .entry-context {
+      grid-column: span 5;
+    }
+    .entry-total {
+      grid-area: 1 / 9 / 2 / 11;
+    }
+  }
+
+  @container (min-width: 50rem) {
+    .entry-day:not(.entry-single-day) {
+      @apply col-span-2 block;
+    }
+    .entry-day:not(.entry-single-day) > .entry-label {
+      @apply mb-1.5;
+    }
+  }
+
+  .report-filter {
+    @apply mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-base font-normal text-heading sm:text-sm;
+  }
+
+  .report-roster :is(th, td) {
+    @apply px-4 py-3 align-middle [overflow-wrap:anywhere];
+  }
+
+  .forecast-roster :is(th, td) {
+    @apply px-1.5;
+  }
+
+  @container (min-width: 42rem) {
+    .forecast-roster :is(th, td):first-child {
+      @apply pl-4;
+    }
+  }
+
+  @container (min-width: 57rem) {
+    .forecast-roster :is(th, td) {
+      @apply px-2.5;
+    }
+  }
+
+  .report-label {
+    display: none;
+  }
+
+  @container (width < 42rem) {
+    .report-roster thead {
+      @apply sr-only;
+    }
+
+    .report-roster tbody {
+      display: block;
+    }
+
+    .report-roster tbody tr {
+      @apply grid grid-cols-2 gap-3 p-4;
+    }
+
+    .report-roster tbody td {
+      @apply min-w-0 p-0 align-top;
+    }
+
+    .report-roster tbody td:first-child,
+    .report-roster tbody td:nth-child(2) {
+      @apply col-span-2;
+    }
+
+    .report-roster td[data-label]::before {
+      content: attr(data-label);
+      @apply mb-1 block text-xs font-medium text-body;
+    }
+
+    .report-label {
+      @apply mb-1 block text-xs font-medium;
+    }
+  }
+
+  .approval-filter {
+    @apply block min-h-11 w-full min-w-0 rounded-lg border border-border-light bg-white px-3 text-base font-normal text-heading disabled:opacity-60 sm:text-sm;
+  }
+
+  @media (min-width: 80rem) and (min-height: 40rem) {
+    .approval-detail {
+      @apply sticky top-0 flex max-h-[calc(100dvh-9rem)] flex-col;
+    }
+
+    .approval-evidence {
+      @apply overflow-y-auto pr-2;
+    }
+  }
+
+  .approval-queue {
+    container-type: inline-size;
+  }
+
+  .approval-queue :is(th, td) {
+    @apply px-3 py-3 align-middle;
+  }
+
+  .approval-field-label {
+    display: none;
+  }
+
+  /* Use the space left beside the audit panel, even on a wide screen. */
+  @container (width < 39rem) {
+    .approval-queue thead {
+      @apply sr-only;
+    }
+
+    .approval-queue :is(table, tbody) {
+      display: block;
+    }
+
+    .approval-queue tbody tr {
+      @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 border-t border-border-light p-4;
+    }
+
+    .approval-queue td {
+      @apply p-0;
+    }
+
+    .approval-queue td:first-child {
+      @apply col-span-2;
+    }
+
+    .approval-queue td:nth-child(3), .approval-queue td:last-child {
+      @apply text-right;
+    }
+
+    .approval-field-label {
+      @apply block text-xs font-medium;
+    }
+  }
+
+  .shell-action {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors;
+  }
+
+  .workspace-shell :where(a, button, input, select, textarea, [tabindex="0"]):focus-visible {
+    outline: 2px solid var(--color-heading);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--color-bg-primary);
+  }
+
+  .workspace-navigation :where(a, button):focus-visible {
+    outline-color: var(--color-bg-primary);
+    box-shadow: none;
+  }
+
+  .workspace-navigation nav {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 35%) transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .workspace-navigation *, .shell-action {
+      transition: none;
+    }
+  }
+
   .dashboard-card {
     @apply bg-white border border-border-light rounded-lg shadow-sm overflow-hidden;
   }
@@ -43,15 +642,23 @@
   }
 
   .btn-primary {
-    @apply bg-primary hover:bg-orange-600 text-white font-medium px-4 py-2 rounded-md transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply bg-primary hover:bg-primary-strong text-white font-semibold px-4 py-2 rounded-lg transition-colors motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-secondary {
     @apply bg-white border border-border-light hover:bg-bg-secondary text-slate-dark font-medium px-4 py-2 rounded-md transition-all duration-200;
   }
 
+  .page-actions > * {
+    @apply min-w-0 max-w-full;
+  }
+
+  .page-actions :where(button, a) {
+    @apply min-h-11;
+  }
+
   .status-badge {
-    @apply px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider;
+    @apply max-w-full rounded-full px-2.5 py-0.5 text-xs font-semibold [overflow-wrap:anywhere];
   }
 
   .bg-slate-dark h1,

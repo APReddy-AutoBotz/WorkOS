@@ -8,11 +8,11 @@ export const releaseSchema = z.object({
   reason: z.string().trim().min(3).max(1000),
 }).strict();
 
-export async function purchaseOrderRelease(client, req, command, audit) {
+export async function purchaseOrderRelease(client, req, command, audit, reviewId=null) {
   const args = [req.params.id, req.organizationScope.organizationId, req.organizationScope.legalEntityId];
   const {rows:[order]} = await client.query(
     `select p.contract_version_id as "contractVersionId", r.actor_id as "actorId", r.active_role as role,
-      r.approval_reference as reference, r.reason, r.created_at as "releasedAt"
+      r.approval_reference as reference, r.reason, r.created_at as "releasedAt", to_jsonb(r)->>'release_review_id' as "reviewId"
      from commercial_purchase_orders p left join commercial_purchase_order_releases r
        on r.purchase_order_id=p.id and r.organization_id=p.organization_id and r.legal_entity_id=p.legal_entity_id
      where p.id=$1 and p.organization_id=$2 and p.legal_entity_id=$3`, args);
@@ -20,24 +20,32 @@ export async function purchaseOrderRelease(client, req, command, audit) {
   const response = {orderId:req.params.id, contractVersionId:order.contractVersionId,
     release:order.actorId ? {actorId:order.actorId, activeRole:order.role, approvalReference:order.reference,
       reason:order.reason, releasedAt:order.releasedAt} : null};
-  if (!command) return response;
+  if (!command) {
+    if (!response.release && (await client.query("select to_regclass('public.budget_approval_policies') is not null ready")).rows[0]?.ready) {
+      const {rows:[policy]}=await client.query("select budget_approval_current_policy($2,$3,'PurchaseOrder',$1) id",args);
+      if (policy.id) return {...response,reviewRequired:true};
+    }
+    return response;
+  }
   await assertCommercialAuthority(client,req,'commercial.contracts.manage');
   if (command.contractVersionId !== order.contractVersionId)
     fail(409,'COMMERCIAL_TERMS_MISMATCH','Reload the purchase order and verify its terms.');
   if (response.release) {
     if (order.actorId === req.user.sub && order.role === req.user.activeRole &&
-        order.reason === command.reason && order.reference === command.approvalReference) return response;
+        order.reason === command.reason && order.reference === command.approvalReference &&
+        (order.reviewId??null)===reviewId) return response;
     fail(409,'COMMERCIAL_ALREADY_RELEASED','This purchase order already has a release.');
   }
   await client.query("select set_config('workos.po_release_operation',$1,true)",[req.operationId]);
   try {
+    const releaseArgs=[...args,req.user.sub,req.user.activeRole,command.approvalReference,command.reason,req.operationId];
     await client.query(`insert into commercial_purchase_order_releases
-      (purchase_order_id,organization_id,legal_entity_id,actor_id,active_role,approval_reference,reason,operation_id)
-      values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [...args, req.user.sub,req.user.activeRole,command.approvalReference,command.reason,req.operationId]);
+      (purchase_order_id,organization_id,legal_entity_id,actor_id,active_role,approval_reference,reason,operation_id${reviewId?',release_review_id':''})
+      values ($1,$2,$3,$4,$5,$6,$7,$8${reviewId?',$9':''})`,reviewId?[...releaseArgs,reviewId]:releaseArgs);
   } catch (error) {
     if (error.code==='POR02') fail(403,'COMMERCIAL_RELEASE_DENIED','Independent purchase order release authority is required.');
     if (error.code==='POR01') fail(409,'COMMERCIAL_RELEASE_UNAVAILABLE','The order must have positive value and cover today under the active contract terms.');
+    if (error.code==='POR04') fail(409,'PURCHASE_ORDER_REVIEW_REQUIRED','Release the order through its completed, current review.');
     throw error;
   }
   await audit(client,req,{module:'Commercial Drafting',action:'Release',entityType:'Purchase Order',

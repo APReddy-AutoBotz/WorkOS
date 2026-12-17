@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {fail} from './contracts.mjs';
@@ -27,7 +28,7 @@ export async function reviewServiceUnits(client,req,input,audit) {
     (organization_id,legal_entity_id,evidence_id,id,actor_id,active_role,operation_id,decision,reason)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning ${reviewFields}`,
     [organizationId,legalEntityId,evidenceId,id,req.user.sub,req.user.activeRole,req.operationId,input.decision,input.reason]);
-  await audit(client,req,{module:'Commercial Drafting',action:input.decision,entityType:'Managed Service Review',entityId:id,
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:input.decision,entityType:'Managed Service Review',entityId:id,
     oldValue:{status:'Pending'},newValue:{evidenceId,decision:input.decision,reason:input.reason},source:'Web',details:'Independent decision on delivered service units.'});
   return record;
 }

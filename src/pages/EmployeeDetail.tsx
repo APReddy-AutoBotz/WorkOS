@@ -269,7 +269,7 @@ export const EmployeeDetail = () => {
                 type="button"
                 onClick={handlePasswordReset}
                 disabled={isResettingPassword}
-                className="rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-200 transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                className="rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-primary/15 transition-colors hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isResettingPassword ? 'Resetting...' : 'Reset Password'}
               </button>

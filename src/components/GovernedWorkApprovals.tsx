@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { APPROVAL_EVENT_KEYS, validWorkApprovalPolicy, approvalUuid } from '../../shared/work-approval.mjs';
 import { compareCapabilityIds, validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { ApiClientError } from '../services/apiClient';
-import { workApprovals, captureWorkApprovalContext, isWorkApprovalContextCurrent, type WorkApprovalContext, type WorkApprovalDefinition, type WorkPolicy, type WorkApprovalInstance, type WorkApprovalPage, type WorkDecisionReceipt, type CanonicalWorkNotice } from '../services/workApprovals';
+import { approvedWorkAggregateLabels, approvedWorkReferenceLabels, hasApprovedWorkCorrectionInspection, hasWorkReassignmentManagement, currentWorkReassignment, workReviewStages, workApprovals, captureWorkApprovalContext, isWorkApprovalContextCurrent, type WorkApprovalContext, type WorkApprovalDefinition, type WorkPolicy, type WorkApprovalInstance, type WorkApprovalPage, type ApprovedWorkCorrectionEvidence, type ApprovedWorkReopenBasis, type WorkReopenPolicy, type WorkReopenReceipt, type WorkReassignmentInspection, type WorkDecisionReceipt, type CanonicalWorkNotice } from '../services/workApprovals';
 export const useApprovalLease = (reset: () => void) => {
     const generation = useRef(0), mounted = useRef(false), busy = useRef(false), owner = useRef<WorkApprovalContext | null>(null), resetRef = useRef(reset), [phase, setPhase] = useState<'idle' | 'loading' | 'saving' | 'ready' | 'blocked' | 'uncertain'>('idle'), [notice, setNotice] = useState('');
     resetRef.current = reset;
@@ -67,7 +67,7 @@ export const WorkApprovalPolicyEditor = () => {
     const copy = (p: WorkPolicy) => { setWorkerIds(p.definition.workerIds); setStages(p.definition.stages.map(s => ({ ...s }))); setReminderLeadMinutes(String(p.definition.reminderLeadMinutes ?? '')); setStageDueMinutes(String(p.definition.stageDueMinutes ?? '')); setEscalationUserId(p.definition.escalationUserId ?? ''); setDueSubject(p.definition.overdueTemplate?.subject ?? ''); setDueBody(p.definition.overdueTemplate?.body ?? ''); setLocale(p.definition.locale); setTemplates(p.definition.templates.map(t => ({ ...t }))); setCompletion(p.definition.completionInApp ? 'enabled' : 'disabled'); setEffective(''); setEmptyConfirmed(false); };
     if (!captureWorkApprovalContext('configure'))
         return null;
-    return <section aria-label="Staged work approval policy" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Explicit work approval routing</h2><p>No routing is adopted until an authorized configuration is saved. Each stage names one existing account and role; it grants no decision rights. Empty future worker selection matches no new submissions. Existing instances keep their stages. External delivery, delegation, SLA and reopen are unavailable here.</p><button disabled={lease.waiting} onClick={() => void load()}>Load approval policy configuration</button>{choices?.nextWorker && <button disabled={lease.waiting} onClick={() => void moreChoices('worker')}>More policy workers</button>}{choices?.nextUser && <button disabled={lease.waiting} onClick={() => void moreChoices('user')}>More stage accounts</button>}{lease.notice && <p role="status">{lease.notice}</p>}{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording explicit approval policy…' : 'Loading scoped approval configuration…'}</p>}
+    return <section aria-label="Staged work approval policy" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Explicit work approval routing</h2><p>No routing is adopted until an authorized configuration is saved. Each stage names one existing account and role; it grants no decision rights. Empty future worker selection matches no new submissions. Existing instances keep their stages.</p><button disabled={lease.waiting} onClick={() => void load()}>Load approval policy configuration</button>{choices?.nextWorker && <button disabled={lease.waiting} onClick={() => void moreChoices('worker')}>More policy workers</button>}{choices?.nextUser && <button disabled={lease.waiting} onClick={() => void moreChoices('user')}>More stage accounts</button>}{lease.notice && <p role="status">{lease.notice}</p>}{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording explicit approval policy…' : 'Loading scoped approval configuration…'}</p>}
  <form onSubmit={e => { e.preventDefault(); if (valid)
         void save(); }}><fieldset disabled={lease.waiting || !choices} className="space-y-3"><label className="block">Policy effective date<input aria-label="Policy effective date" type="date" value={effective} onChange={e => setEffective(e.target.value)}/></label><label className="block">Policy workers<select aria-label="Policy workers" multiple value={workerIds} onChange={e => { setWorkerIds(Array.from(e.currentTarget.selectedOptions, (o: HTMLOptionElement) => o.value)); setEmptyConfirmed(false); }}>{choices?.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>{workerIds.length === 0 && <label><input type="checkbox" checked={emptyConfirmed} onChange={e => setEmptyConfirmed(e.target.checked)}/>Confirm no future workers match this version</label>}
  {stages.map((stage, i) => <fieldset key={i} className="rounded border p-2"><legend>Stage {i + 1}</legend><label>Stage {i + 1} account<select aria-label={`Stage ${i + 1} account`} value={stage.userId} onChange={e => setStages(v => v.map((s, n) => n === i ? { userId: e.target.value, role: '' } : s))}><option value="">Select existing account</option>{choices?.users.filter(u => u.roles.length > 0).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label><label>Stage {i + 1} role<select aria-label={`Stage ${i + 1} role`} value={stage.role} onChange={e => setStages(v => v.map((s, n) => n === i ? { ...s, role: e.target.value } : s))}><option value="">Select held decision role</option>{choices?.users.find(u => u.id === stage.userId)?.roles.map(role => <option key={role}>{role}</option>)}</select></label>{stages.length > 1 && <button type="button" onClick={() => setStages(v => v.filter((_, n) => n !== i))}>Remove stage {i + 1}</button>}</fieldset>)}<button type="button" disabled={stages.length >= 10} onClick={() => setStages(v => [...v, { userId: '', role: '' }])}>Add approval stage</button>
@@ -82,32 +82,275 @@ export const WorkApprovalPolicyEditor = () => {
 export const WorkSource = ({ instance: v }: {
     instance: WorkApprovalInstance;
 }) => v.source ? <section aria-label="Retained work for this approval"><h3 className="font-semibold">Retained work · Period ending {v.source.weekEnding}</h3><p>{v.source.totalHoursExact}h total · {v.source.billableHoursExact}h marked billable in the source. Billability is not financial treatment.</p><p>Current header: {v.source.currentHeaderStatus} · {v.source.isCurrentSubmission ? 'This is the current submitted version.' : 'This is an earlier retained version.'}</p><table className="w-full text-left"><caption>Exact retained entries for inspection before deciding</caption><thead><tr><th>Date</th><th>Work and context</th><th>Hours</th><th>Recorded notes and references</th></tr></thead><tbody>{v.source.entries.map(e => <tr key={e.id}><td>{e.date}</td><td>{e.workType} · {e.category ?? 'Legacy category'}{e.projectId && ' · Project ' + e.projectId}{e.clientName && ' · ' + e.clientName}</td><td>{e.hoursExact}h · {e.billable ? 'Billable in source' : 'Non-billable'}</td><td>{e.remark ?? 'No note'}{e.evidenceUrl && <> · <a href={e.evidenceUrl} target="_blank" rel="noopener noreferrer">Evidence reference</a></>}{e.workReference && ' · ' + e.workReference}</td></tr>)}</tbody></table></section> : null;
+function TimesheetWithdrawalControl({page,disabled,onWithdraw}:{
+    key?:string;
+    page:WorkApprovalPage;
+    disabled:boolean;
+    onWithdraw:(reason:string)=>void;
+}) {
+    const [reason,setReason] = useState('');
+    const {instance} = page;
+    if (instance.withdrawal) {
+        const w = instance.withdrawal;
+        return <section aria-label="Timesheet withdrawal receipt">
+            <p>Timesheet approval withdrawn · {w.activeRole} · {w.createdAt}</p><p>{w.reason}</p>
+        </section>;
+    }
+    if (!instance.canWithdraw || instance.requesterUserId!==page.actorUserId) return null;
+    return <fieldset disabled={disabled} className="space-y-2">
+        <legend>Withdraw pending timesheet approval</legend>
+        <p>Return the timesheet to correction and preserve the submitted entries and stage history. Resubmitting starts a fresh review under the current policy.</p>
+        <label>Reason for timesheet withdrawal<input maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        <button type="button" disabled={!reason.trim()} onClick={()=>onWithdraw(reason)}>Withdraw timesheet approval</button>
+    </fieldset>;
+}
+export function MyTimesheetApprovalRecovery({timesheetId,reloadWork}:{key?:string;timesheetId:string;reloadWork:()=>void}) {
+    const [page,setPage] = useState<WorkApprovalPage|null>(null);
+    const lease = useApprovalLease(()=>setPage(null));
+    if (!captureWorkApprovalContext('read')) return null;
+    const inspect = () => lease.run('read',false,async(c,live)=>{
+        setPage(null);
+        const result = await workApprovals.current(timesheetId,c);
+        if (!live()) return;
+        setPage(result);
+        if (!result) lease.setNotice('This timesheet has no governed approval to withdraw.');
+        else if (!result.instance.canWithdraw && !result.instance.withdrawal)
+            lease.setNotice('This approval cannot be withdrawn by the current account and role.');
+    });
+    const withdraw = (reason:string) => {
+        if (!page || !lease.isOwned()) return;
+        const captured = page;
+        void lease.run('read',true,async(c,live)=>{
+            setPage(null);
+            try {
+                const result = await workApprovals.withdraw(captured,reason,crypto.randomUUID(),c);
+                if (live()) setPage(result);
+            } catch (e) {
+                if (!live() || !(e instanceof ApiClientError) || e.code!=='REPORTING_PERIOD_CLOSED') throw e;
+                lease.setNotice('The work period must be open for withdrawal. Check the approval again after the period changes.');
+            }
+        });
+    };
+    return <section aria-label="Timesheet approval recovery" className="my-4 rounded-xl border p-4 space-y-2">
+        <button type="button" disabled={lease.waiting} onClick={()=>void inspect()}>Check timesheet approval</button>
+        {lease.waiting && <p role="status">Checking timesheet approval…</p>}
+        {lease.notice && <p role="status">{lease.notice}</p>}
+        {page && <TimesheetWithdrawalControl key={page.instance.id+':'+page.instance.state.sequence} page={page} disabled={lease.waiting} onWithdraw={withdraw}/>}
+        {page?.instance.withdrawal && <button type="button" onClick={reloadWork}>Reload timesheet to edit</button>}
+    </section>;
+}
+const WorkReopenPolicyEditor = () => {
+    const [policy,setPolicy]=useState<WorkReopenPolicy|null|undefined>(undefined);
+    const [enabled,setEnabled]=useState(''),[reason,setReason]=useState('');
+    const reset=()=>{setPolicy(undefined);setEnabled('');setReason('');};
+    const lease=useApprovalLease(reset);
+    if (!captureWorkApprovalContext('reopen-policy')) return null;
+    const load=()=>lease.run('reopen-policy',false,async(c,live)=>{
+        reset();
+        const observed=await workApprovals.reopenPolicy(c);
+        if (live()) setPolicy(observed);
+    });
+    const save=()=>lease.run('reopen-policy',true,async(c,live)=>{
+        if (policy===undefined || !enabled) return;
+        const saved=await workApprovals.adoptReopenPolicy(policy?.id??null,enabled==='enabled',reason,c);
+        if (live()) {
+            setPolicy(saved);
+            setEnabled('');
+            setReason('');
+            lease.setNotice('Timesheet reopen policy recorded.');
+        }
+    });
+    return <section aria-label="Approved timesheet reopen policy" className="my-4 rounded-xl border p-4 space-y-3">
+        <h2 className="font-semibold">Approved timesheet reopen policy</h2>
+        <button type="button" disabled={lease.waiting} onClick={()=>void load()}>Load timesheet reopen policy</button>
+        {lease.notice && <p role="status">{lease.notice}</p>}
+        {policy!==undefined && <form onSubmit={e=>{e.preventDefault();void save();}}>
+            <p>{policy ? `Version ${policy.sequence} · ${policy.enabled?'Enabled':'Disabled'}` : 'No policy adopted'}</p>
+            <fieldset disabled={lease.waiting||lease.phase==='uncertain'} className="space-y-2">
+                <label>Approved timesheet reopening
+                    <select aria-label="Approved timesheet reopening" value={enabled} onChange={e=>setEnabled(e.target.value)}>
+                        <option value="">Choose a setting</option><option value="enabled">Enable approved timesheet reopening</option>
+                        <option value="disabled">Disable approved timesheet reopening</option>
+                    </select>
+                </label>
+                <label>Reopen policy reason<input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
+                <button disabled={!enabled||reason.trim().length<3}>Save timesheet reopen policy</button>
+            </fieldset>
+        </form>}
+    </section>;
+};
+const reopenStatus:Record<ApprovedWorkReopenBasis['eligibility'],string> = {
+    disabled:'The legal entity reopen policy is disabled.',
+    period:'Every applicable reporting period must be open.',
+    downstream:'Resolve the retained commercial references before correction.',
+    unverified:'The retained work falls outside this policy or its source evidence is unresolved.',
+    actor:'Choose an independent administrator to reopen this timesheet.',
+    eligible:'This timesheet can be returned to an editable draft.',
+};
+
+function WorkStageReassignmentControl({page,reload}:{key?:string;page:WorkApprovalPage;reload:()=>void}) {
+    const [inspection,setInspection]=useState<WorkReassignmentInspection|null>(null);
+    const [reviewer,setReviewer]=useState(''),[reason,setReason]=useState('');
+    const reset=()=>{setInspection(null);setReviewer('');setReason('');};
+    const lease=useApprovalLease(reset);
+    if (!hasWorkReassignmentManagement()) return null;
+    const load=(after:string|null=null)=>lease.run('read',false,async(c,live)=>{
+        if (!after) reset();
+        const observed=await workApprovals.inspectReassignment(page,after,c);
+        if (!live()) return;
+        setInspection(prior=>after && prior && prior.priorId===observed.priorId ?
+            {...observed,candidates:[...prior.candidates,...observed.candidates]} : observed);
+    });
+    const save=()=>lease.run('read',true,async(c,live)=>{
+        if (!inspection?.canReassign || !reviewer || reason.trim().length<3) return;
+        await workApprovals.reassign(inspection,reviewer,reason,crypto.randomUUID(),c);
+        if (live()) reload();
+    });
+    return <section aria-label="Pending stage reviewer reassignment" className="space-y-2">
+        <button type="button" disabled={lease.waiting} onClick={()=>void load()}>Inspect pending stage reviewer</button>
+        {lease.notice && <p role="status">{lease.notice}</p>}
+        {inspection && <p>{inspection.reviewerAvailable ? 'The named reviewer has current authority.' :
+            inspection.canReassign ? 'The current reviewer lost decision authority.' : 'A scoped administrator must reassign this stage.'}</p>}
+        {inspection?.canReassign && <fieldset disabled={lease.waiting||lease.phase==='uncertain'} className="space-y-2">
+            <legend>Replace the current reviewer</legend>
+            <label>Replacement reviewer<select aria-label="Replacement reviewer" value={reviewer} onChange={e=>setReviewer(e.target.value)}>
+                <option value="">Choose an eligible reviewer</option>
+                {inspection.candidates.map(candidate=><option key={candidate.id} value={candidate.id}>{candidate.username}</option>)}
+            </select></label>
+            {inspection.nextAfter && <button type="button" onClick={()=>void load(inspection.nextAfter)}>More eligible reviewers</button>}
+            <label>Reassignment reason<input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
+            <button type="button" disabled={!reviewer||reason.trim().length<3} onClick={()=>void save()}>Reassign pending stage</button>
+        </fieldset>}
+    </section>;
+}
+
 export const GovernedWorkApprovalInbox = () => {
     const [rows, setRows] = useState<WorkApprovalInstance[]>([]), [next, setNext] = useState<string | null>(null), [selected, setSelected] = useState(''), [page, setPage] = useState<WorkApprovalPage | null>(null), [reason, setReason] = useState(''), [receipt, setReceipt] = useState<WorkDecisionReceipt | null>(null);
-    const lease = useApprovalLease(() => { setRows([]); setNext(null); setSelected(''); setPage(null); setReason(''); setReceipt(null); });
-    const list = (after: string | null = null) => lease.run('read', false, async (c, live) => { setPage(null); setReceipt(null); const out = await workApprovals.list(after, c); if (live()) {
+    const [correctionEvidence, setCorrectionEvidence] = useState<ApprovedWorkCorrectionEvidence | null>(null);
+    const [reopenReason,setReopenReason]=useState(''),[reopenReceipt,setReopenReceipt]=useState<WorkReopenReceipt|null>(null);
+    const [pendingReopen,setPendingReopen]=useState<{id:string;basis:ApprovedWorkReopenBasis;requestId:string;reason:string}|null>(null);
+    const [retryReopen,setRetryReopen]=useState(false);
+    const clearCorrection=()=>{
+        setCorrectionEvidence(null);setReopenReason('');setReopenReceipt(null);setPendingReopen(null);setRetryReopen(false);
+    };
+    const lease = useApprovalLease(() => { setRows([]); setNext(null); setSelected(''); setPage(null); setReason(''); setReceipt(null); clearCorrection(); });
+    const list = (after: string | null = null) => lease.run('read', false, async (c, live) => { setPage(null); setReceipt(null); clearCorrection(); const out = await workApprovals.list(after, c); if (live()) {
         setRows(v => after ? [...v, ...out.instances] : out.instances);
         setNext(out.nextAfter);
     } });
-    const load = (id = selected) => lease.run('read', false, async (c, live) => { setPage(null); setReceipt(null); const out = await workApprovals.instance(id, c); if (live()) {
+    const load = (id = selected) => lease.run('read', false, async (c, live) => { setPage(null); setReceipt(null); clearCorrection(); const out = await workApprovals.instance(id, c); if (live()) {
         setSelected(id);
         setPage(out);
     } });
+    const inspectCorrection = () => {
+        if (!page || !lease.isOwned()) return;
+        const captured = page;
+        void lease.run('read',false,async (c,live) => {
+            setCorrectionEvidence(null);
+            const observed = await workApprovals.correctionEvidence(captured,c);
+            if (live()) setCorrectionEvidence(observed);
+        });
+    };
+    const readReopen = () => {
+        if (!page || !lease.isOwned()) return;
+        const id=page.instance.id;
+        void lease.run('read',false,async(c,live)=>{
+            const found=await workApprovals.reopenReceipt(id,c);
+            if (!live()) return;
+            setReopenReceipt(found);
+            setRetryReopen(!found && pendingReopen?.id===id);
+            if (!found) {
+                lease.setNotice('No reopen receipt was found for this approval.');
+                return;
+            }
+            setPendingReopen(null);
+            setCorrectionEvidence(null);
+            const source=await workApprovals.instance(id,c);
+            if (live()) setPage(source);
+        });
+    };
+    const saveReopen = (retry=false) => {
+        if (!page || !lease.isOwned()) return;
+        const id=page.instance.id,basis=correctionEvidence?.reopen;
+        const command=retry ? pendingReopen : basis?.eligibility==='eligible' && reopenReason.trim().length>=3
+          ? {id,basis,requestId:crypto.randomUUID(),reason:reopenReason.trim()} : null;
+        if (!command || command.id!==id) return;
+        setPendingReopen(command);
+        setRetryReopen(false);
+        void lease.run('read',true,async(c,live)=>{
+            const saved=await workApprovals.reopen(id,command.basis,command.reason,command.requestId,c);
+            if (!live()) return;
+            setReopenReceipt(saved);
+            setPendingReopen(null);
+            setReopenReason('');
+            setCorrectionEvidence(null);
+            lease.setNotice('Timesheet returned to an editable draft.');
+            const source=await workApprovals.instance(id,c);
+            if (live()) setPage(source);
+        });
+    };
     const decide = (decision: 'Approved' | 'Rejected') => { if (!page || !lease.isOwned())
         return; const captured = page, key = crypto.randomUUID(); void lease.run('decide', true, async (c, live) => { setPage(null); setReceipt(null); const out = await workApprovals.decide(captured, decision, reason, key, c); if (live()) {
         setReceipt(out.receipt);
         setReason('');
         lease.setNotice('Decision receipt recorded. Reload the instance for its current stage.');
     } }); };
+    const withdraw = (reason:string) => {
+        if (!page || !lease.isOwned()) return;
+        const captured = page;
+        void lease.run('read',true,async(c,live)=>{
+            setPage(null);
+            const result = await workApprovals.withdraw(captured,reason,crypto.randomUUID(),c);
+            if (live()) {
+                setPage(result);
+                setRows(rows=>rows.map(row=>row.id===result.instance.id ? {...result.instance,source:null} : row));
+            }
+        });
+    };
     if (!captureWorkApprovalContext('read'))
         return null;
-    const v = page?.instance, stage = v?.state.currentStage == null ? null : v.policy.stages[v.state.currentStage], canDecide = Boolean(v?.state.status === 'Pending' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus === 'Submitted' && v&&canActAtStage(v.policy.stages,v.delegations,v.state.currentStage,page?.actorUserId,captureWorkApprovalContext('read')?.activeRole) && captureWorkApprovalContext('decide'));
-    return <section aria-label="Governed work approval inbox" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Governed submitted-work approvals</h2><p>Only explicitly adopted new submissions appear here. Inspect the retained work before deciding. Each stage preserves existing permission, direct relationship, source and period checks; intermediate approval leaves work Submitted. Approved work cannot be reopened here.</p><button disabled={lease.waiting} onClick={() => void list()}>Load governed work approvals</button>{next && <button disabled={lease.waiting} onClick={() => void list(next)}>More governed work approvals</button>}<label className="block">Approval instance reference<input aria-label="Approval instance reference" disabled={lease.waiting} value={selected} onChange={e => { setSelected(e.target.value); setPage(null); setReceipt(null); }}/></label><button disabled={lease.waiting || !approvalUuid(selected)} onClick={() => void load()}>Load current work approval</button>{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording current-stage decision…' : 'Loading retained work approval…'}</p>}{lease.notice && <p role="status">{lease.notice}</p>}
+    const v=page?.instance,stage=v?.state.currentStage==null ? null : workReviewStages(v)[v.state.currentStage];
+    const change=v && currentWorkReassignment(v), heldRole=captureWorkApprovalContext('read')?.activeRole;
+    const stageAuthority=v && (change ? change.reviewerId===page?.actorUserId && change.reviewerRole===heldRole :
+        canActAtStage(v.policy.stages,v.delegations,v.state.currentStage,page?.actorUserId,heldRole));
+    const canDecide=Boolean(v?.state.status==='Pending' && v.source?.isCurrentSubmission &&
+        v.source.currentHeaderStatus==='Submitted' && stageAuthority && captureWorkApprovalContext('decide'));
+    return <section aria-label="Governed work approval inbox" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Governed submitted-work approvals</h2><p>Only explicitly adopted new submissions appear here. Inspect the retained work before deciding. Each stage preserves existing permission, direct relationship, source and period checks; intermediate approval leaves work Submitted.</p><button disabled={lease.waiting} onClick={() => void list()}>Load governed work approvals</button>{next && <button disabled={lease.waiting} onClick={() => void list(next)}>More governed work approvals</button>}<label className="block">Approval instance reference<input aria-label="Approval instance reference" disabled={lease.waiting} value={selected} onChange={e => { setSelected(e.target.value); setPage(null); setReceipt(null); clearCorrection(); }}/></label><button disabled={lease.waiting || !approvalUuid(selected)} onClick={() => void load()}>Load current work approval</button>{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording current-stage decision…' : 'Loading retained work approval…'}</p>}{lease.notice && <p role="status">{lease.notice}</p>}
  <div>{rows.map(r => <article key={r.id} aria-label={`Approval source ${r.id}`} className="border-t p-2"><p>{r.worker.name} · {r.worker.code} · Submission {r.submissionSequence} · {r.state.status}{r.state.currentStage !== null && ` · Stage ${r.state.currentStage + 1} of ${r.policy.stages.length}`}</p><button disabled={lease.waiting} onClick={() => void load(r.id)}>Inspect work approval {r.id}</button></article>)}</div>
- {page && v && <article aria-label="Current governed work approval" className="rounded border p-3 space-y-3"><h3>{v.worker.name} · Submission {v.submissionSequence} · {v.state.status}</h3><p>Policy version {v.policy.sequence} from {v.policy.effectiveFrom}. {stage ? `Current stage ${v.state.currentStage! + 1} of ${v.policy.stages.length}, configured role ${stage.role}.` : 'The retained instance is terminal.'}</p><WorkSource instance={v}/>{v.stageReminders?.map(r=><p key={r.stage}>Stage {r.stage+1} reminder delivered {r.deliveredAt}{r.readAt ? ` � Read ${r.readAt}` : ''}</p>)}{v.overdueDeliveries?.map(d=><p key={d.stage}>Overdue stage {d.stage+1} · Due {d.dueAt} · {d.status} · Delivery attempts {d.attempts}</p>)}{canDecide && <fieldset disabled={lease.waiting || lease.phase === 'uncertain'}><legend>Decision for your named current stage</legend><label>Work approval decision reason<input aria-label="Work approval decision reason" maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!reason.trim()} onClick={() => decide('Approved')}>Approve current work stage</button><button disabled={!reason.trim()} onClick={() => decide('Rejected')}>Reject current work stage</button></fieldset>}<CanonicalDelegationEvidence bindings={v.delegations} transitions={v.transitions}/><section aria-label="Immutable work stage history">{v.transitions.map(t => <article key={t.id} aria-label={`Work stage decision ${t.sequence}`}><p>Stage {t.stage + 1} · {t.decision} · {t.activeRole} · {t.createdAt}</p><p>{t.reason} · Recorded outcome {t.outcome.status}</p></article>)}</section>{v.notificationFailures.map(f => <p key={f.sequence} role="status">Informational notification unavailable for decision {f.sequence}; the valid work outcome remains recorded. {f.code}</p>)}<details><summary>Audit references</summary><p>Instance {v.id} · Work {v.timesheetId} · Submission {v.submissionId} · Source {v.sourceToken} · Policy {v.policy.id}</p>{v.policy.stages.map((s, i) => <p key={i}>Stage {i + 1} · Named account {s.userId} · Role {s.role}</p>)}</details></article>}
+ {page && v && <article aria-label="Current governed work approval" className="rounded border p-3 space-y-3"><h3>{v.worker.name} · Submission {v.submissionSequence} · {v.state.status}</h3><p>Policy version {v.policy.sequence} from {v.policy.effectiveFrom}. {stage ? `Current stage ${v.state.currentStage! + 1} of ${v.policy.stages.length}, configured role ${stage.role}.` : 'The retained instance is terminal.'}</p><WorkSource instance={v}/>
+ {v.state.status==='Pending' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus==='Submitted' &&
+    <WorkStageReassignmentControl key={v.id+':'+v.state.sequence+':'+(change?.id??'original')} page={page} reload={()=>void load(v.id)}/>}
+ {v.reassignments?.length ? <section aria-label="Work stage reassignment history">{v.reassignments.map(change=><article key={change.id}>
+    <p>Stage {change.stage+1} · {change.reviewerRole} · {change.createdAt}</p><p>{change.reason}</p>
+    <p>Previous reviewer {change.previousReviewerId} · Replacement reviewer {change.reviewerId}</p>
+    <p>Recorded by {change.actorId} · Operation {change.operationId}</p>
+ </article>)}</section> : null}
+ {v.state.status==='Approved' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus==='Approved' &&
+    hasApprovedWorkCorrectionInspection() && <section aria-label="Approved-work correction evidence">
+        <button type="button" disabled={lease.waiting} onClick={inspectCorrection}>Inspect correction evidence</button>
+        {correctionEvidence?.instanceId===v.id && <>
+            <p>Reporting periods {correctionEvidence.periods} · Reopen policy {correctionEvidence.policyAuthority}</p>
+            <p>Exact retained references · {correctionEvidence.retainedReferences.map(key=>approvedWorkReferenceLabels[key]).join(', ') || 'None found in the inspected ledgers'}</p>
+            {correctionEvidence.overlappingAggregates.length>0 && <p>Aggregate records that may include this work · {correctionEvidence.overlappingAggregates.map(key=>approvedWorkAggregateLabels[key]).join(', ')}</p>}
+            {correctionEvidence.reopen && <p>{reopenStatus[correctionEvidence.reopen.eligibility]}</p>}
+            {correctionEvidence.reopen?.eligibility==='eligible' && !pendingReopen && <fieldset disabled={lease.waiting} className="space-y-2">
+                <label>Timesheet reopen reason<input value={reopenReason} maxLength={1000} onChange={e=>setReopenReason(e.target.value)}/></label>
+                <button type="button" onClick={()=>saveReopen()} disabled={reopenReason.trim().length<3}>Reopen approved timesheet</button>
+            </fieldset>}
+        </>}
+    </section>}
+    {v.state.status==='Approved' && hasApprovedWorkCorrectionInspection() && <section aria-label="Timesheet reopen history">
+        <button type="button" disabled={lease.waiting} onClick={readReopen}>Read timesheet reopen receipt</button>
+        {retryReopen && <button type="button" disabled={lease.waiting} onClick={()=>saveReopen(true)}>Retry the same timesheet reopen request</button>}
+        {reopenReceipt?.instanceId===v.id && <article aria-label="Recorded timesheet reopen receipt">
+            <p>Reopened · {reopenReceipt.activeRole} · {reopenReceipt.createdAt}</p><p>{reopenReceipt.reason}</p>
+            <p>Operation {reopenReceipt.operationId}</p>
+        </article>}
+    </section>}
+ <TimesheetWithdrawalControl key={v.id+':'+v.state.sequence} page={page} disabled={lease.waiting} onWithdraw={withdraw}/>{v.stageReminders?.map(r=><p key={r.stage}>Stage {r.stage+1} reminder delivered {r.deliveredAt}{r.readAt ? ` � Read ${r.readAt}` : ''}</p>)}{v.overdueDeliveries?.map(d=><p key={d.stage}>Overdue stage {d.stage+1} · Due {d.dueAt} · {d.status} · Delivery attempts {d.attempts}</p>)}{canDecide && <fieldset disabled={lease.waiting || lease.phase === 'uncertain'}><legend>Decision for your named current stage</legend><label>Work approval decision reason<input aria-label="Work approval decision reason" maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!reason.trim()} onClick={() => decide('Approved')}>Approve current work stage</button><button disabled={!reason.trim()} onClick={() => decide('Rejected')}>Reject current work stage</button></fieldset>}<CanonicalDelegationEvidence bindings={v.delegations} transitions={v.transitions}/><section aria-label="Immutable work stage history">{v.transitions.map(t => <article key={t.id} aria-label={`Work stage decision ${t.sequence}`}><p>Stage {t.stage + 1} · {t.decision} · {t.activeRole} · {t.createdAt}</p><p>{t.reason} · Recorded outcome {t.outcome.status}</p></article>)}</section>{v.notificationFailures.map(f => <p key={f.sequence} role="status">Informational notification unavailable for decision {f.sequence}; the valid work outcome remains recorded. {f.code}</p>)}<details><summary>Audit references</summary><p>Instance {v.id} · Work {v.timesheetId} · Submission {v.submissionId} · Source {v.sourceToken} · Policy {v.policy.id}</p>{v.policy.stages.map((s, i) => <p key={i}>Stage {i + 1} · Named account {s.userId} · Role {s.role}</p>)}</details></article>}
  {receipt && <article aria-label="Recorded work stage receipt" className="rounded border p-3"><p>Decision {receipt.sequence} · Stage {receipt.stage + 1} · {receipt.decision} · Recorded outcome {receipt.outcome.status}</p><p>{receipt.reason} · {receipt.createdAt}</p><p>This is a retained receipt; reload for current state.</p></article>}</section>;
 };
-export const GovernedWorkApprovals = () => <><WorkApprovalPolicyEditor /><GovernedWorkApprovalInbox /></>;
+export const GovernedWorkApprovals = () => <><WorkApprovalPolicyEditor /><WorkReopenPolicyEditor /><GovernedWorkApprovalInbox /></>;
 export const CanonicalApprovalInbox = () => {
     const [rows, setRows] = useState<CanonicalWorkNotice[]>([]), [next, setNext] = useState<string | null>(null), lease = useApprovalLease(() => { setRows([]); setNext(null); });
     const load = (after: string | null = null) => lease.run('inbox', false, async (c, live) => { const out = await workApprovals.inbox(after, c); if (live()) {
@@ -120,7 +363,7 @@ export const CanonicalApprovalInbox = () => {
     } });
     if (!captureWorkApprovalContext('inbox'))
         return null;
-    return <section aria-label="Canonical work approval notifications" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">My governed work notifications</h2><p>These are retained canonical in-app events addressed to your account in the current scope. A message is a retained observation; inspect the current work or approval source before acting. External delivery is not invoked.</p><button disabled={lease.waiting} onClick={() => void load()}>Load my governed notifications</button>{next && <button disabled={lease.waiting} onClick={() => void load(next)}>More governed notifications</button>}{lease.notice && <p role="status">{lease.notice}</p>}{rows.map(n => <article key={n.id} aria-label={`Governed notification ${n.id}`} className="rounded border p-3"><h3>{'reminder' in n && n.reminder ? 'Reminder - ' : ''}{n.title}</h3><p>{n.body}</p><p>{n.eventKey} · {n.policyClass} · {n.locale} · {n.createdAt}</p><p>Recipient reasons: {n.reasons.join(', ')} · In-app {n.channelDecision} · {n.readAt ? 'Read ' + n.readAt : 'Unread'}</p>{'kind'in n&&n.kind==='milestone-billing-eligibility'?<p>Milestone {n.milestoneId} · Approval instance {n.instanceId} · Delivery {n.deliveryStatus}</p>:'kind'in n&&n.kind==='invoice-action'?<p>Invoice batch {n.batchId} · Action required</p>:'kind'in n&&n.kind==='retainer-risk'?<p>Retainer version {n.versionId} · {n.startsOn} through {n.endsOn} · {n.metric}</p>:'kind'in n&&n.kind==='purchase-order-risk'?<p>Purchase order {n.orderId} · {n.metric}</p>:'kind'in n&&n.kind==='monthly-margin-risk'?<p>Engagement {n.engagementId} · {n.monthStart.slice(0,7)} · Margin below approved threshold</p>:'kind'in n&&n.kind==='fixed-fee-risk'?<p>Engagement {n.engagementId} · {n.metric==='effort'?'Delivery hours':'Labor cost'} warning</p>:'kind'in n&&n.kind==='invoice-export'?<p>Invoice batch {n.batchId} · Delivery {n.deliveryStatus}</p>:'kind'in n&&n.kind==='invoice-reversal-decision'&&n.reasons.every(reason=>reason==='affected_worker')?<p>Invoice correction review {n.instanceId}</p>:'kind'in n&&(n.kind==='invoice-reversal-review'||n.kind==='invoice-reversal-decision')?<ReversalDecisionPanel id={n.instanceId} batchId={n.batchId}/>:'kind'in n&&n.kind==='invoice-batch-approval'?<p>Invoice batch {n.batchId} · Approval instance {n.instanceId}</p>:'kind'in n&&n.kind==='tm-billing-eligibility'?<p>Billing eligibility · Snapshot {n.snapshotId}</p>:'kind'in n&&n.kind==='commercial-candidate-approval'?<p>Commercial candidate {n.candidateId} · Approval instance {n.instanceId}</p>:'kind'in n&&n.kind==='leave-approval'?<p>Leave {n.requestId} · Revision {n.revision} · Approval instance {n.instanceId} · Accepted in-app delivery {n.deliveryStatus}</p>:'kind'in n&&(n.kind==='assignment-approval'||n.kind==='assignment-creation-approval')?<p>{n.kind==='assignment-creation-approval'?'Creation request for reserved assignment':'Assignment'} {n.assignmentId} · Approval instance {n.instanceId} · Accepted in-app delivery {n.deliveryStatus}</p>:'kind'in n?<p>Work period {n.periodId} · Accepted in-app delivery {n.deliveryStatus}</p>:<p>Approval instance {n.instanceId}</p>}{!n.readAt && <button disabled={lease.waiting || lease.phase === 'uncertain'} onClick={() => void read(n)}>Mark governed notification read {n.id}</button>}</article>)}</section>;
+    return <section aria-label="Canonical work approval notifications" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">My governed work notifications</h2><p>These events are addressed to your account in the selected legal entity. Check the current source before acting. Marking a notice read records your acknowledgement.</p><button disabled={lease.waiting} onClick={() => void load()}>Load my governed notifications</button>{next && <button disabled={lease.waiting} onClick={() => void load(next)}>More governed notifications</button>}{lease.notice && <p role="status">{lease.notice}</p>}{rows.map(n => <article key={n.id} aria-label={`Governed notification ${n.id}`} className="rounded border p-3"><h3>{'reminder' in n && n.reminder ? 'Reminder - ' : ''}{n.title}</h3><p>{n.body}</p><p>{n.eventKey} · {n.policyClass} · {n.locale} · {n.createdAt}</p><p>Recipient reasons: {n.reasons.join(', ')} · In-app {n.channelDecision} · {n.readAt ? 'Read ' + n.readAt : 'Unread'}</p>{'kind'in n&&n.kind==='milestone-billing-eligibility'?<p>Milestone {n.milestoneId} · Approval instance {n.instanceId} · Delivery {n.deliveryStatus}</p>:'kind'in n&&(n.kind==='budget-approval'||n.kind==='purchase-order-review'||n.kind==='contract-term-review'||n.kind==='tm-valuation-policy-review')?<p>{n.sourceType==='PurchaseOrder'?'Purchase order':n.sourceType==='ContractTerms'?'Contract revision':n.sourceType==='TmValuationPolicy'?'Valuation policy':n.sourceType} {n.sourceId} &middot; {n.kind==='purchase-order-review'?'Release proposal':n.kind==='contract-term-review'?'Term proposal':n.kind==='tm-valuation-policy-review'?'Policy proposal':'Budget proposal'} {n.draftId}</p>:'kind'in n&&n.kind==='commercial-approval-prompt'?<p>Commercial proposal {n.candidateId} &middot; Pre-submission request</p>:'kind'in n&&n.kind==='integration-alert'?<p>Provider {n.provider === 'graph_email' ? 'Graph Email' : n.provider === 'graph_teams' ? 'Graph Teams' : 'HTTPS finance'} &middot; Incident {n.eventId}</p>:'kind'in n&&n.kind==='assignment-effective'?<p>Assignment {n.assignmentId} &middot; Accepted in-app delivery {n.deliveryStatus}</p>:'kind'in n&&n.kind==='invoice-action'?<p>Invoice batch {n.batchId} · Action required</p>:'kind'in n&&n.kind==='retainer-risk'?<p>Retainer version {n.versionId} · {n.startsOn} through {n.endsOn} · {n.metric}</p>:'kind'in n&&n.kind==='purchase-order-risk'?<p>Purchase order {n.orderId} · {n.metric}</p>:'kind'in n&&n.kind==='monthly-margin-risk'?<p>Engagement {n.engagementId} · {n.monthStart.slice(0,7)} · Margin below approved threshold</p>:'kind'in n&&n.kind==='fixed-fee-risk'?<p>Engagement {n.engagementId} · {n.metric==='effort'?'Delivery hours':'Labor cost'} warning</p>:'kind'in n&&n.kind==='invoice-export'?<p>Invoice batch {n.batchId} · Delivery {n.deliveryStatus}</p>:'kind'in n&&n.kind==='invoice-reversal-decision'&&n.reasons.every(reason=>reason==='affected_worker')?<p>Invoice correction review {n.instanceId}</p>:'kind'in n&&(n.kind==='invoice-reversal-review'||n.kind==='invoice-reversal-decision')?<ReversalDecisionPanel id={n.instanceId} batchId={n.batchId}/>:'kind'in n&&n.kind==='invoice-batch-approval'?<p>Invoice batch {n.batchId} · Approval instance {n.instanceId}</p>:'kind'in n&&n.kind==='tm-billing-eligibility'?<p>Billing eligibility · Snapshot {n.snapshotId}</p>:'kind'in n&&n.kind==='commercial-candidate-approval'?<p>Commercial candidate {n.candidateId} · Approval instance {n.instanceId}</p>:'kind'in n&&n.kind==='leave-approval'?<p>Leave {n.requestId} · Revision {n.revision} · Approval instance {n.instanceId} · Accepted in-app delivery {n.deliveryStatus}</p>:'kind'in n&&(n.kind==='assignment-approval'||n.kind==='assignment-creation-approval')?<p>{n.kind==='assignment-creation-approval'?'Creation request for reserved assignment':'Assignment'} {n.assignmentId} · Approval instance {n.instanceId} · Accepted in-app delivery {n.deliveryStatus}</p>:'kind'in n?<p>Work period {n.periodId} · Accepted in-app delivery {n.deliveryStatus}</p>:<p>Approval instance {n.instanceId}</p>}{!n.readAt && <button disabled={lease.waiting || lease.phase === 'uncertain'} onClick={() => void read(n)}>Mark governed notification read {n.id}</button>}</article>)}</section>;
 };
 
 

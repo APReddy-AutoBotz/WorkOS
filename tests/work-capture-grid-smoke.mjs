@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,captureCalendarDate} from '../src/services/workCaptureGrid.ts';
+import {currentFridayWorkWeek} from '../shared/own-work-actions.mjs';
 import {normalizeTimesheetSummary} from '../src/services/apiClient.ts';
 const common = {employeeId: 'worker-synthetic', workType: 'Project Work', projectId: 'project-synthetic',
   date: '2026-10-19', status: 'Draft', billable: false, weekEnding: '2026-10-23', hours: 0.25};
@@ -11,6 +12,11 @@ assert.equal(canonicalCaptureHourInput('24.0000000000000001'),null);
 const tiny='0.'+'0'.repeat(330)+'1';assert.equal(canonicalCaptureHourInput(tiny),tiny);
 assert.equal(parseCaptureHourInput('0.'),0);assert.equal(parseCaptureHourInput('.25'),0.25);assert.equal(parseCaptureHourInput(''),0);
 assert.equal(captureCalendarDate(new Date(2026,9,19)), '2026-10-19', 'local civil Monday must not become the previous UTC date');
+assert.equal(currentFridayWorkWeek('2026-12-04'), '2026-12-04');
+assert.equal(currentFridayWorkWeek('2026-12-05'), '2026-12-11');
+assert.equal(currentFridayWorkWeek('2026-12-06'), '2026-12-11');
+assert.equal(currentFridayWorkWeek('2026-12-31'), '2027-01-01');
+assert.throws(() => currentFridayWorkWeek('2026-02-30'));
 const entries = [{...common, id: 'entry-a', category: 'Category A', remark: 'Comment A'},
   {...common, id: 'entry-b', category: 'Category B', remark: 'Comment B'},
   {...common, id: 'entry-weekend', date: '2026-10-18', remark: 'Retained weekend'},

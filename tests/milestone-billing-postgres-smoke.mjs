@@ -1,3 +1,8 @@
+import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
+import {verifyDirectOwnerLossAudit} from './support/authority-projection-audit-test.mjs';
+import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
+import { assertCommercialReviewStates, withIncompleteCommercialReviewAudit } from './support/commercial-review-state-audit-test.mjs';
+import { assertCommercialPolicyPublication, assertIncompletePolicyRejected } from './support/commercial-policy-publication-audit-test.mjs';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -25,6 +30,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
   const fx = await seedWorkApproval(pool),
     ids = fx.identities;
+  await seedApprovalCompletionPolicy(pool,ids.manager.id);
   await grantAmendmentPermissions(pool);
   for (const permission of [
     'commercial.milestone_billing.view',
@@ -99,6 +105,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         }),
         201,
       ).policy;
+      await assertCommercialPolicyPublication(pool, {
+        entityType: 'MilestoneBillingPolicy', policy, date: fx.today, actor: ids.manager,
+        legacyAfter: { policyId: policy.id, engagementId: roots.engagement.id },
+      });
       const requesterKey = await readApprovalOwner(request, ids.requester),
         evidence = [
           {
@@ -165,6 +175,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         ).status,
         409,
       );
+      const incompleteRequest = await withIncompleteCommercialReviewAudit(pool, () => request(
+        route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody },
+      ));
+      assert.equal(incompleteRequest.status, 409);
+      assert.equal((await pool.query('select count(*)::int n from milestone_billing_instances where request_id=$1',
+        [requestBody.requestId])).rows[0].n, 0);
       const requestRace = await Promise.all([
         request(route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }),
         request(route + '/requests', { method: 'POST', identity: ids.requester, body: requestBody }),
@@ -216,8 +232,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           },
         });
       assert.equal((await decision(ids.requester, 0)).status, 409);
-      const firstKey = randomUUID(),
-        first = ok(await decision(ids.manager, 0, 'Approved', firstKey), 201);
+      const firstKey = randomUUID();
+      assert.equal((await withIncompleteCommercialReviewAudit(pool,
+        () => decision(ids.manager, 0, 'Approved', firstKey))).status, 409);
+      const reviewRefs = { instanceId: created.id, milestoneId: created.milestoneId };
+      await assertCommercialReviewStates(pool, 'MilestoneBillingEligibilityApproval', reviewRefs, [[ids.requester, 'Pending']]);
+      const first = ok(await decision(ids.manager, 0, 'Approved', firstKey), 201);
       assert.equal(first.approval.state.status, 'Pending');
       assert.equal(first.eventId, null);
       assert.equal(ok(await decision(ids.manager, 0, 'Approved', firstKey)).replayed, true);
@@ -245,7 +265,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       });
       let browser, finalKey, final;
       try {
-        browser = await chromium.launch();
+        browser = await chromium.launch({
+          ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath:process.env.WORKOS_CHROMIUM_PATH} : {}),
+        });
         const page = await browser.newPage();
         await page.addInitScript(
           ({ user, scope, token }) => {
@@ -302,11 +324,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .getByText(new RegExp(final.eventId))
           .waitFor();
         assert.equal(final.approval.state.status, 'Approved');
+        await assertCommercialReviewStates(pool, 'MilestoneBillingEligibilityApproval', reviewRefs,
+          [[ids.requester, 'Pending'], [ids.manager, 'Pending', 'Approved'], [ids.second, 'Approved', 'Approved']]);
+        await assertApprovalCompletionProjection(pool,'Milestone');
         assert(final.eventId && final.itemId);
         assert.equal(await readUnaccepted(), 0);
         await pool.query("update reporting_periods set status='Closed' where id='synthetic-eligibility-fiscal'");
         assert.equal(ok(await decision(ids.second, 1, 'Approved', finalKey)).itemId, final.itemId);
         await pool.query("delete from reporting_periods where id='synthetic-eligibility-fiscal'");
+        const duplicateDecisionKey = randomUUID();
+        await assertBillingEligibilityConflict(pool,f,'MILESTONE_ACCEPTANCE',()=>
+          decision(ids.second,1,'Approved',duplicateDecisionKey));
+        const duplicateRequest = {...requestBody,requestId:randomUUID()};
+        await assertBillingEligibilityConflict(pool,f,'MILESTONE_ACCEPTANCE',()=>request(route+'/requests',{
+          method:'POST',identity:ids.requester,body:duplicateRequest,
+        }));
         const register = ok(await request(route + '/register'));
         assert.equal(register.batchSupport, true);
         assert.equal(register.items.length, 1);
@@ -379,6 +411,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const managerKey = await readApprovalOwner(request, ids.manager);
         const declined = await another('SYN-MILESTONE-2');
         assert.equal(ok(await firstDecision(declined.id, 'Rejected'), 201).approval.state.status, 'Rejected');
+        await assertCommercialReviewStates(pool, 'MilestoneBillingEligibilityApproval',
+          { instanceId: declined.id, milestoneId: declined.milestoneId },
+          [[ids.requester, 'Pending'], [ids.manager, 'Rejected', 'Rejected']]);
         assert.equal(await readUnaccepted(), 1, 'a rejected review leaves its milestone awaiting acceptance');
         const cancellable = await another('SYN-CANCEL-STAGE');
         const inspectCancellation = async () => {
@@ -402,12 +437,64 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await inspectCancellation();
         await page.getByText(/Completed decisions: 1/).waitFor();
         assert.equal(await reason.inputValue(), '');
-        await reason.fill('Synthetic current-stage cancellation');
-        let command;
+        const cancellationReason = 'Synthetic current-stage cancellation';
+        const currentCommand = {
+          expectedOwnerKey: await readApprovalOwner(request, ids.second),
+          requestId: randomUUID(),
+          expectedSequence: 1,
+          reason: cancellationReason,
+        };
+        const denied = await request(cancelPath, {
+          method: 'POST', identity: ids.requester, body: currentCommand,
+          scope: { organizationId: f.organizationId, legalEntityId: f.foreignLegalEntityId },
+        });
+        assert.equal(denied.status, 403);
+
+        const readCancellationAudits = async () => (await pool.query(`
+          select a.entity_type, a.entity_id, a.user_id, a.active_role, a.source, a.operation_id, a.correlation_id,
+            a.organization_id, a.legal_entity_id, a.old_value, a.new_value, a.created_at, a.reason
+          from audit_logs a
+          where a.module = 'Milestone Billing Eligibility' and a.action = 'Cancel Review'
+            and a.new_value->>'instanceId' = $1
+        `, [cancellable.id])).rows;
+        await pool.query(`
+          create function strip_milestone_cancellation_status() returns trigger language plpgsql as $$
+          begin
+            new.old_value := null;
+            new.new_value := new.new_value - array['status', 'cancellationId'];
+            return new;
+          end $$;
+          create trigger strip_milestone_cancellation_status before insert on audit_logs for each row
+            when (new.module = 'Milestone Billing Eligibility' and new.action = 'Cancel Review')
+            execute function strip_milestone_cancellation_status()
+        `);
+        try {
+          const incomplete = await request(cancelPath, { method: 'POST', identity: ids.second, body: currentCommand });
+          assert.equal(incomplete.status, 409, JSON.stringify(incomplete.body));
+          assert.equal(incomplete.body.error.code, 'MILESTONE_BILLING_CONFLICT');
+          const untouched = ok(await request(route + '/instances/' + cancellable.id, { identity: ids.second })).approval;
+          assert.equal(untouched.state.status, 'Pending');
+          assert.equal(untouched.state.sequence, 1);
+          assert.equal(untouched.cancellation, null);
+          assert.equal((await pool.query(`
+            select status from approval_records
+            where entity_type = 'MilestoneBillingEligibilityApproval' and entity_id = $1
+          `, [cancellable.id])).rows[0].status, 'Pending');
+          assert.deepEqual(await readCancellationAudits(), []);
+        } finally {
+          await pool.query(`
+            drop trigger strip_milestone_cancellation_status on audit_logs;
+            drop function strip_milestone_cancellation_status()
+          `);
+        }
+
+        await reason.fill(cancellationReason);
+        let command, cancellationResponseHeaders;
         await page.route('**' + cancelPath, async interceptor => {
           command = interceptor.request().postDataJSON();
           const response = await interceptor.fetch();
           assert.equal(response.status(), 201);
+          cancellationResponseHeaders = response.headers();
           await interceptor.abort('failed');
         }, { times: 1 });
         await page.getByRole('button', { name: 'Cancel milestone review' }).click();
@@ -418,25 +505,42 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const replay = ok(await request(cancelPath, { method: 'POST', identity: ids.second, body: command }));
         assert.equal(replay.replayed, true);
         assert.equal(replay.approval.state.status, 'Cancelled');
+        assert.equal(replay.approval.cancellation.reason, cancellationReason);
+        const cancellationAudits = await readCancellationAudits();
+        assert.equal(cancellationAudits.length, 1);
+        const [audit] = cancellationAudits;
+        assert.deepEqual([audit.entity_type, audit.entity_id, audit.user_id, audit.active_role, audit.source,
+          audit.organization_id, audit.legal_entity_id, audit.reason],
+        ['MilestoneBillingEligibilityApproval', replay.approval.cancellation.id, ids.second.id, ids.second.role, 'Web',
+          f.organizationId, f.legalEntityId, 'Protected milestone billing review.']);
+        assert.equal(audit.operation_id, cancellationResponseHeaders['x-operation-id']);
+        assert.equal(audit.correlation_id, cancellationResponseHeaders['x-correlation-id']);
+        assert.ok(audit.created_at instanceof Date);
+        const reference = { instanceId: cancellable.id, milestoneId: cancellable.milestoneId };
+        assert.deepEqual(audit.old_value, { ...reference, status: 'Pending' });
+        assert.deepEqual(audit.new_value, { ...reference, cancellationId: replay.approval.cancellation.id, status: 'Cancelled' });
         assert.equal(await readUnaccepted(), 2, 'the rejected and cancelled reviews each leave one milestone awaiting acceptance');
         assert.equal((await request(cancelPath, { method: 'POST', identity: ids.second,
           body: { ...command, expectedSequence: 0 } })).status, 409);
         const stale = await another('SYN-MILESTONE-3');
-        ok(
-          await request(route + '/policies', {
-            method: 'POST',
-            body: {
-              expectedOwnerKey: initial.ownerKey,
-              requestId: randomUUID(),
-              engagementId: roots.engagement.id,
-              expectedLatestId: policy.id,
-              effectiveFrom: fx.today,
-              definition,
-              reason: 'Synthetic policy revision',
-            },
-          }),
-          201,
-        );
+        const revisedPolicyBody = {
+          expectedOwnerKey: initial.ownerKey, requestId: randomUUID(), engagementId: roots.engagement.id,
+          expectedLatestId: policy.id, effectiveFrom: fx.today, reason: 'Synthetic policy revision',
+          definition: { ...definition, templates: definition.templates.map(t => ({
+            ...t, subject: 'Synthetic revised milestone {{sourceRef}}',
+          })) },
+        };
+        const submitPolicy = (body) => request(route + '/policies', { method: 'POST', body });
+        await assertIncompletePolicyRejected(pool, 'MilestoneBillingPolicy', revisedPolicyBody.requestId,
+          () => submitPolicy(revisedPolicyBody));
+        const revisedPolicy = ok(await submitPolicy(revisedPolicyBody), 201).policy;
+        assert.equal((await submitPolicy({ ...revisedPolicyBody, requestId: randomUUID() })).status, 409);
+        assert.equal(ok(await submitPolicy(revisedPolicyBody)).replayed, true);
+        await assertCommercialPolicyPublication(pool, {
+          entityType: 'MilestoneBillingPolicy', policy: revisedPolicy, date: fx.today, actor: ids.manager,
+          prior: policy, priorDate: fx.today, changedRules: ['templates'],
+          legacyAfter: { policyId: revisedPolicy.id, engagementId: roots.engagement.id },
+        });
         assert.equal((await firstDecision(stale.id, 'Approved')).status, 409);
         assert.equal(
           (
@@ -559,6 +663,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const continuation = route + path + query + '&after=' + encodeURIComponent(cursor);
           assert.equal((await request(continuation, { identity: ids.reader })).status, 403);
         }
+        const ownerLoss=await another('SYN-MILESTONE-OWNER-LOSS',current.id);
+        const scopeKey=[ids.requester.id,f.organizationId,f.legalEntityId];
+        const updateOwnerScope=(active)=>pool.query(
+          'update user_organization_scopes set active=$4 where user_id=$1 and organization_id=$2 and legal_entity_id=$3',
+          [...scopeKey,active]);
+        await updateOwnerScope(false);
+        await verifyDirectOwnerLossAudit(pool,f,'MilestoneBillingReview',ownerLoss.id,'current_owner_authority_lost');
+        await updateOwnerScope(true);
         await pool.query(
           "update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.milestone_billing.view'",
         );

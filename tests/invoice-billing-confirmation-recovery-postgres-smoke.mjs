@@ -1,10 +1,13 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { runMigrations } from '../server/migrate.mjs';
+import { expectedMigrationsFrom } from './support/expected-migrations.mjs';
 import {
   commercialFixture as f,
   withCommercialDatabase,
   migrateCommercialDatabase,
+  withCommercialMigrationsThrough,
   withCommercialApi,
 } from './support/commercial-drafting-test.mjs';
 import {
@@ -29,7 +32,7 @@ const base = '/api/v1/governed-tm-valuations',
     return v.body;
   };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
-  await migrateCommercialDatabase(pool);
+  await withCommercialMigrationsThrough(193, (rootDir) => runMigrations({pool, rootDir, logger:{log(){}}}));
   assert.equal(
     (
       await pool.query(
@@ -1148,15 +1151,31 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).status,
           409,
         );
-        const confirmationAudit = (
-          await pool.query(
-            "select new_value from audit_logs where module='Invoice Billing Confirmation' and entity_id=$1",
-            [confirmed.id],
-          )
-        ).rows[0];
-        assert(confirmationAudit);
-        assert(!JSON.stringify(confirmationAudit).includes(confirmationCmd.reference));
-        assert(!JSON.stringify(confirmationAudit).includes(confirmationCmd.total));
+        const readConfirmationAudit = async () => (await pool.query(`
+          select to_jsonb(a) as record from audit_logs a
+          where a.module='Invoice Billing Confirmation' and a.entity_id=$1
+        `, [confirmed.id])).rows;
+        const historicalAudits = await readConfirmationAudit();
+        assert.equal(historicalAudits.length, 1);
+        const [{record: historicalAudit}] = historicalAudits;
+        assert.equal(historicalAudit.old_value, null);
+        assert.deepEqual(historicalAudit.new_value, {
+          confirmationId:confirmed.id, batchId:draft.batch.id, artifactId:result.artifact.id,
+          sha256:result.artifact.sha256,
+        });
+        const readConfirmation = async () => (await pool.query(
+          'select to_jsonb(x) as record from invoice_batch_confirmations x where id=$1', [confirmed.id],
+        )).rows;
+        const historicalConfirmation = await readConfirmation();
+        assert.equal(historicalConfirmation.length, 1);
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied,
+          expectedMigrationsFrom('194_wos06_invoice_confirmation_state_audit'));
+        assert.deepEqual((await migrateCommercialDatabase(pool)).applied, []);
+        assert.deepEqual(await readConfirmation(), historicalConfirmation);
+        const replay = ok(await request(confirmationPath, {method:'POST', body:confirmationCmd}));
+        assert.equal(replay.replayed, true);
+        assert.deepEqual(replay.confirmation, confirmed);
+        assert.deepEqual(await readConfirmationAudit(), historicalAudits);
         assert.equal(
           ok(await request(csv + '/confirmation-sources/' + draft.batch.id)).source.state,
           'Billed/Confirmed',
