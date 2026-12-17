@@ -15,13 +15,39 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await pool.query("insert into role_permissions(role_name,permission_key,enabled)values('TeamLead','approvals.view',true) on conflict(role_name,permission_key)do update set enabled=true");
  await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
  values('synthetic-comment-review','AllocationChange','synthetic-comment-source',$1,'Synthetic requester','Pending')`,[recipient]);
+ await pool.query(`insert into integration_event_logs(provider,event_type,entity_type,status,organization_id,legal_entity_id)
+   values('finance','InvoiceDraftOccupancyConflict','InvoiceDraft','Failed',$1,$2),
+         ('finance','BillingEligibilityConflict','BillingEligibility','Failed',$1,$2),
+         ('finance','BillingReconciliationControlFailed','BillingReconciliation','Failed',$1,$2)`,[f.organizationId,f.legalEntityId]);
+ await pool.query("insert into integration_event_logs(id,provider,event_type,status,organization_id,legal_entity_id,created_at) "
+   + "select 'synthetic-health-success-'||lpad(n::text,2,'0'),'teams','SyntheticHealthEvent','Success',$1,$2,now()-interval '1 day' "
+   + "from generate_series(1,23) n", [f.organizationId,f.legalEntityId]);
+ await pool.query("insert into integration_event_logs(id,provider,event_type,status,organization_id,legal_entity_id,created_at) "
+   + "values('synthetic-health-archived','teams','SyntheticHealthEvent','Failed',$1,$2,now()-interval '2 days'),"
+   + "('synthetic-health-other-entity','teams','SyntheticHealthEvent','Failed',$1,$3,now())",
+   [f.organizationId,f.legalEntityId,f.otherLegalEntityId]);
  await withCommercialApi({databaseUrl,identities:ids},async({request,tokenFor,baseUrl})=>{
+  const [health, history] = await Promise.all([
+    request('/api/integrations/health'), request('/api/integrations/events'),
+  ]);
+  assert.equal(health.status,200);
+  assert.equal(history.status,200);
+  assert.equal(health.body.recent_failures,4,'the retained API aggregate keeps the scoped archived failure');
+  assert.equal(health.body.recentFailures,4);
+  assert.equal(health.body.events.length,25);
+  assert.equal(health.body.events.filter(event=>event.status==='Failed').length,3);
+  assert.deepEqual(health.body.events.map(event=>event.id),history.body.slice(0,25).map(event=>event.id));
+  assert.ok(health.body.events.some(event=>event.id==='synthetic-health-success-02'));
+  assert.ok(!health.body.events.some(event=>event.id==='synthetic-health-success-01'));
+  assert.ok(!health.body.events.some(event=>event.id==='synthetic-health-other-entity'));
   const identity=ids.manager,current=await request('/api/auth/me');assert.equal(current.status,200);
   const fixtureServer = await startFixtureServer({root, fixtures: ['legacy-approval'], application:true, apiUrl: baseUrl, publicEnv: {VITE_APP_MODE: 'production', VITE_ALLOW_TEST_FALLBACK: 'false'}});
   let browser;
   try{
    const origin = fixtureServer.url;
-   browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1600,height:1200}});
+   browser=await chromium.launch({headless:true,
+    ...(process.env.WORKOS_CHROMIUM_PATH ? {executablePath:process.env.WORKOS_CHROMIUM_PATH} : {})});
+   const context=await browser.newContext({viewport:{width:1600,height:1200}});
    await context.addInitScript(({user,scope,token})=>{
     sessionStorage.setItem('workos_session',JSON.stringify(user));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);
    },{user:{id:identity.id,userName:identity.username,name:'Synthetic administrator',role:identity.role,permissionRole:identity.role,permissions:current.body.permissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identity)});
@@ -58,8 +84,71 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await evidence.fill('Synthetic approved Teams handover');
    await page.getByRole('button',{name:'Enable Teams',exact:true}).click();
    await page.getByRole('status').filter({hasText:'Release decision saved.'}).waitFor();
+   const healthRoute = '**/api/integrations/health';
+   let healthStatus = 200;
+   const healthFixture = route => healthStatus === 200 ? route.continue() : route.fulfill({
+    status:healthStatus, contentType:'application/json', body:JSON.stringify({code:'SYNTHETIC_HEALTH_UNAVAILABLE'}),
+   });
+   await page.route(healthRoute,healthFixture);
+   const expectUnavailable = async (mapping, message) => {
+    await page.getByRole('heading',{name:mapping,exact:true}).waitFor();
+    await page.getByRole('alert').filter({hasText:message}).waitFor();
+    assert.equal(await page.getByText('Invoice reservation conflicts',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Billing eligibility conflicts',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Billing reconciliation control failures',{exact:true}).count(),0);
+    assert.equal(await page.getByText('Recent failures',{exact:true}).count(),0);
+    assert.equal(await page.getByText('No integration events recorded.',{exact:true}).count(),0);
+   };
+   const retryHealth = async () => {
+    healthStatus = 200;
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/integrations/health');
+    await page.getByRole('button',{name:'Retry integration health',exact:true}).click();
+    assert.equal((await response).status(),200);
+   };
+   healthStatus = 503;
    await page.getByRole('link',{name:'Open Teams mapping'}).click();
    await page.getByRole('heading',{name:'Teams Mapping',exact:true}).waitFor();
+   const checkConflict = async () => {
+    const count = page.getByText('Invoice reservation conflicts',{exact:true}).locator('..');
+    await count.getByText('1',{exact:true}).waitFor();
+    await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();
+    const billing = page.getByText('Billing eligibility conflicts',{exact:true}).locator('..');
+    await billing.getByText('1',{exact:true}).waitFor();
+    await page.getByText('Billing eligibility conflict',{exact:true}).waitFor();
+
+    const reconciliation = page.getByText('Billing reconciliation control failures',{exact:true}).locator('..');
+    await reconciliation.getByText('1',{exact:true}).waitFor();
+    await page.getByText('Billing reconciliation control failed',{exact:true}).waitFor();
+   };
+   await expectUnavailable('Teams User Mapping','Integration health is unavailable. Try again.');
+   await page.getByText('Invoice reservation conflict',{exact:true}).waitFor();
+   await retryHealth();
+   await page.getByText('CSV only',{exact:true}).waitFor();
+   await checkConflict();
+   const failures = page.getByText('Recent failures',{exact:true}).locator('xpath=../..');
+   await failures.getByText('Latest 25 events',{exact:true}).waitFor();
+   await failures.getByText('3',{exact:true}).waitFor();
+   console.log('Teams Mapping counts three failures in the latest 25 scoped events while the retained API total remains four.');
+   const eventsRoute = '**/api/integrations/events';
+   const eventsUnavailable = route => route.fulfill({status:503, contentType:'application/json', body:'{}'});
+   await page.route(eventsRoute,eventsUnavailable);
+   await page.getByRole('button',{name:'Refresh Health',exact:true}).click();
+   await page.getByRole('alert').filter({hasText:'Integration event history is unavailable. Try again.'}).waitFor();
+   await page.getByText('Invoice reservation conflicts',{exact:true}).locator('..').getByText('1',{exact:true}).waitFor();
+   assert.equal(await page.getByText('No integration events recorded.',{exact:true}).count(),0);
+   await page.unroute(eventsRoute,eventsUnavailable);
+   await page.getByRole('button',{name:'Retry integration event history',exact:true}).click();
+   await checkConflict();
+   const financePreview = async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),financeExportMode:'https',
+      latestFinanceDelivery:{status:'unconfirmed',recordedAt:'2026-06-01T10:20:30.000Z'}}});
+   };
+   await page.route(healthRoute,financePreview);
+   await page.getByRole('button',{name:'Refresh Health',exact:true}).click();
+   await page.getByText('Latest HTTPS delivery attempt',{exact:true}).waitFor();
+   await page.getByText(/^Receipt unconfirmed/).waitFor();
+   await page.unroute(healthRoute,financePreview);
    await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
      values('synthetic-teams-review','AllocationChange','synthetic-teams-source',$1,'Synthetic requester','Pending')`,[recipient]);
    const issued = await request('/api/integrations/teams-action-tokens',{method:'POST',body:{
@@ -89,9 +178,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await execute.click();
    await page.getByRole('alert').getByText('Enter a rejection reason',{exact:false}).waitFor();
    await page.getByLabel('Decision comment (required for rejection)').fill(reason);
+   const executedResponse = page.waitForResponse(r => new URL(r.url()).pathname === executePath && r.status() === 200);
    await execute.click();
    await page.getByText('Teams action completed: reject').waitFor();
    assert.deepEqual((await pool.query("select status,comments from approval_records where id='synthetic-teams-review'")).rows[0],{status:'Rejected',comments:reason});
+   const operation = (await executedResponse).headers()['x-operation-id'];
+   assert.ok(operation);
+   const actionAudits = await pool.query(`select old_value,new_value,reason,source,organization_id,legal_entity_id from audit_logs
+     where operation_id=$1 and action='Execute Teams Action Token'`, [operation]);
+   assert.equal(actionAudits.rowCount, 1);
+   const [receipt] = actionAudits.rows;
+   assert.equal(receipt.old_value.actionReference, issued.body.id);
+   assert.equal(receipt.old_value.approval.status, 'Pending');
+   assert.equal(receipt.new_value.approval.status, 'Rejected');
+   assert.equal(receipt.reason, reason);
+   assert.deepEqual([receipt.source,receipt.organization_id,receipt.legal_entity_id], ['Teams',f.organizationId,f.legalEntityId]);
    await page.goto(origin+'/admin/module-releases');
    await evidence.fill('Synthetic disable after review');
    await page.getByRole('button',{name:'Disable Teams',exact:true}).click();
@@ -108,11 +209,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await page.getByLabel('Module',{exact:true}).selectOption(module);
      await evidence.fill('Synthetic activation of '+label);
      await page.getByRole('button',{name:'Enable '+label,exact:true}).click();
+     if (module === 'entra') healthStatus = 403;
      await page.getByRole('link',{name:link,exact:true}).click();
      await page.getByRole('heading',{name:heading,level:1,exact:true}).waitFor();
      if (module === 'entra') {
+       await expectUnavailable('Identity Provider Links','Access to integration health could not be confirmed.');
+       await retryHealth();
        await page.getByText('CSV ready', {exact:true}).waitFor();
        await page.getByText('No applied batch recorded', {exact:true}).waitFor();
+       await page.getByText('CSV only',{exact:true}).waitFor();
+       await checkConflict();
      }
      await page.goto(origin+'/admin/module-releases');
      await page.getByLabel('Module',{exact:true}).selectOption(module);
@@ -127,6 +233,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('heading',{name:'Allocation Control',level:1}).waitFor();
    await page.goto(origin+'/approvals');
    await page.getByLabel('Delegator',{exact:true}).waitFor();
+   console.log('Teams and Entra recover from unavailable health, denied health access and independent event history failures.');
    console.log('Real approval workspace: invalid participant role displays server refusal with zero writes; corrected delegation saves once and displays acknowledgement.');
   }finally{await browser?.close();await fixtureServer.close();}
  });

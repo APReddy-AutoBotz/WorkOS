@@ -25,6 +25,7 @@ import {
   adoptTmHierarchyAmendment,
 } from './support/commercial-amendments-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import {assertTmPublicationAudit,tmPolicyAuditSnapshot,withMissingTmPublicationPredecessor} from './support/tm-publication-audit-test.mjs';
 const base = '/api/v1/governed-tm-valuations',
   ok = (v, n = 200) => {
     assert.equal(v.status, n, JSON.stringify(v.body));
@@ -44,6 +45,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
     'commercial.cost_approvals.decide',
     'commercial.tm_valuation.view',
     'commercial.tm_valuation.create',
+    'commercial.tm_billing.view',
     'settings.manage',
     'periods.financial_reopen',
   ])
@@ -180,6 +182,9 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         pw = reply(base + '/policies', 'POST');
         await tm.getByRole('button', { name: 'Record explicit T&M policy', exact: true }).click();
         const policy = (await body(pw, 201)).policy;
+        await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:policy.id,kind:'policy',
+          headers:new Headers((await pw).headers()),before:null,
+          after:{...tmPolicyAuditSnapshot(policy),capChanged:policy.definition.capAmount!==undefined}});
         await tm.getByText(/Policy .* recorded/).waitFor();
         // Put today's policy beyond the default history page using ordinary, prospective writes.
         let latest = policy.id;
@@ -412,6 +417,10 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
             [f.organizationId, f.legalEntityId, roots.engagement.id, accepted.valuation.id],
           );
           assert.equal(eligibility.rows[0].eligible, false);
+          const closure=ok(await request(`/lifecycle/Project/${roots.project.id}/readiness`));
+          assert.deepEqual(closure.evidence.tmBilling.beforeRegistration,{
+            withoutValuation:1,valuedWithoutRegistration:1,valuedTotals:[{currency:'USD',count:1,amount:'0'}],
+          });
         }
         if (pricingCase !== 'standard') {
           await tm.getByLabel('Work date from').fill(fx.today);
@@ -510,6 +519,38 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.ok(!JSON.stringify(denied.body).includes(cost.id));
         await result.getByText(/billable 125.15, cost 50.00, margin 75.15/).waitFor();
         await verifyCalculation();
+        const basePath=base+'/valuations/'+accepted.valuation.id+'/base-currency';
+        const exchange=result.getByRole('region',{name:'Organization base currency'});
+        let exchangeReply=reply(basePath);
+        await exchange.getByRole('button',{name:'Inspect base currency'}).click();
+        assert.deepEqual((await body(exchangeReply)).offer,{baseCurrency:'USD',rate:null});
+        await exchange.getByText('The original valuation is already in the organization base currency.').waitFor();
+        const {rows:[fxProfile]}=await pool.query("update organization_profile_versions set base_currency='GBP' "
+          +"where organization_id=$1 and $2::date between effective_from and coalesce(effective_to,'infinity') returning id",
+        [f.organizationId,fx.today]);
+        try {
+          const configured=ok(await request('/api/organization-setup/exchange-rates',{method:'PUT',body:{
+            fromCurrency:'USD',rateOn:fx.today,expectedId:null,requestId:randomUUID(),rate:'0.5',
+            sourceReference:'Synthetic FX source',reason:'Configure a browser-test rate',
+          }}),201).rate;
+          exchangeReply=reply(basePath);
+          await exchange.getByRole('button',{name:'Inspect base currency'}).click();
+          assert.equal((await body(exchangeReply)).offer.rate.id,configured.id);
+          await exchange.getByText(/1 USD = 0.5 GBP/).waitFor();
+          await exchange.getByLabel('Base-currency decimal places',{exact:true}).selectOption('2');
+          await exchange.getByLabel('Base-currency rounding',{exact:true}).selectOption('HALF_EVEN');
+          await exchange.getByLabel('Reason for retaining this conversion').fill('Retain the reporting amount');
+          exchangeReply=reply(basePath,'POST');
+          await exchange.getByRole('button',{name:'Retain base-currency valuation',exact:true}).click();
+          const savedFx=(await body(exchangeReply,201)).baseValuation;
+          assert.equal(savedFx.valuationId,accepted.valuation.id);
+          assert.equal(savedFx.rateId,configured.id);
+          await exchange.getByText('Revision 1 in GBP',{exact:true}).waitFor();
+          await exchange.getByText('Billable 62.58 · Cost 25.00 · Margin 37.58',{exact:true}).waitFor();
+          await result.getByText(/billable 125.15, cost 50.00, margin 75.15/).waitFor();
+        } finally {
+          await pool.query("update organization_profile_versions set base_currency='USD' where id=$1",[fxProfile.id]);
+        }
         const periodPath = (start, end) =>
           base + '/period-summary?' + new URLSearchParams({ engagementId: roots.engagement.id, start, end });
         const range = periodPath(fx.today, fx.today);
@@ -528,8 +569,11 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
             marginPercent: '60.05',
           },
         ]);
-        await tm.getByRole('cell', { name: '60.05%' }).waitFor();
+        await tm.getByRole('table',{name:'Retained valuations by work date'}).getByRole('cell', { name: '60.05%' }).waitFor();
         const versionPath = range.replace('/period-summary', '/period-versions');
+        const periodAuditSnapshot=(period,count)=>({periodId:period.id,engagementId:roots.engagement.id,
+          sequence:period.sequence,startsOn:fx.today,endsOn:fx.today,calculationVersion:'tm-period-margin/1',
+          membershipKey:period.membershipKey,valuationCount:count});
         const snapshotCommand = async (key) => ({
           engagementId: roots.engagement.id,
           start: fx.today,
@@ -541,7 +585,33 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await tm.getByRole('button', { name: 'Retain this period' }).click();
         const frozen = await body(firstWrite, 201);
         assert.equal(frozen.sequence, 1);
+        await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:frozen.id,kind:'period',
+          headers:new Headers((await firstWrite).headers()),before:null,after:periodAuditSnapshot(frozen,1)});
         await tm.getByRole('heading', { name: /Retained version 1/ }).waitFor();
+        const basePeriodPath=base+'/period-versions/'+frozen.id+'/base-currency';
+        const periodFx=tm.getByRole('region',{name:'Organization base currency period',exact:true});
+        await pool.query("update organization_profile_versions set base_currency='GBP' where id=$1",[fxProfile.id]);
+        try {
+          let fxReply=reply(basePeriodPath);
+          await periodFx.getByRole('button',{name:'Inspect base-currency period'}).click();
+          const translated=await body(fxReply);
+          assert.equal(translated.preview.coverage.missingConversions,0);
+          const values=periodFx.getByRole('table',{name:'Inspected base-currency totals'});
+          await values.waitFor();
+          assert.deepEqual(await values.getByRole('row',{name:/GBP/}).getByRole('cell').allTextContents(),
+            ['1','1.25','62.58','25.00','37.58','60.05%']);
+          fxReply=reply(basePeriodPath,'POST');
+          await periodFx.getByRole('button',{name:'Retain base-currency period',exact:true}).click();
+          const fxPeriod=(await body(fxReply,201)).retained;
+          assert.equal(fxPeriod.evidenceKey,translated.preview.evidenceKey);
+          await periodFx.getByRole('table',{name:'Retained base-currency report 1'}).waitFor();
+          await periodFx.getByRole('button',{name:'Show retained conversion sources'}).click();
+          const listed=periodFx.getByRole('list',{name:'Retained conversion sources'});
+          await listed.getByText('Source valuation '+accepted.valuation.id,{exact:true}).waitFor();
+          await listed.getByText(/Conversion .*Exchange-rate version/).waitFor();
+        } finally {
+          await pool.query("update organization_profile_versions set base_currency='USD' where id=$1",[fxProfile.id]);
+        }
         const firstCommand = await snapshotCommand(frozen.membershipKey);
         assert.equal(
           ok(await request(base + '/period-versions', { method: 'POST', body: firstCommand })).id,
@@ -551,7 +621,7 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         const opening = reply(base + '/period-versions');
         await tm.getByRole('button', { name: 'Open retained period' }).click();
         assert.equal((await body(opening)).id, frozen.id);
-        await tm.getByRole('cell', { name: '60.05%' }).waitFor();
+        await tm.getByRole('table',{name:'Retained valuations by work date'}).getByRole('cell', { name: '60.05%' }).waitFor();
         const budgetResponse = reply(base + '/period-versions/' + frozen.id + '/project-budgets');
         await tm.getByRole('button', {name:'Compare project budgets and actuals'}).click();
         const budgetRows = (await body(budgetResponse)).projects;
@@ -674,15 +744,10 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         );
         const updated = ok(await request(range + '&includeMembershipKey=true'));
         const nextCommand = await snapshotCommand(updated.membershipKey);
-        await pool.query(
-          "create function synthetic_period_audit_failure() returns trigger language plpgsql as $$begin if new.action='Retain Period' then raise exception 'synthetic period audit failure' using errcode='CTM03'; end if; return new; end$$; create trigger synthetic_period_audit_failure before insert on audit_logs for each row execute function synthetic_period_audit_failure()",
-        );
-        assert.equal(
-          (await request(base + '/period-versions', { method: 'POST', body: nextCommand })).status,
-          409,
-        );
-        assert.equal(ok(await request(versionPath)).sequence, 1);
-        await pool.query('drop trigger synthetic_period_audit_failure on audit_logs');
+        const incomplete=await withMissingTmPublicationPredecessor(pool,()=>
+          request(base+'/period-versions',{method:'POST',body:nextCommand}));
+        assert.equal(ok(incomplete,409).error.code,'TM_CONFLICT');
+        assert.equal(ok(await request(versionPath)).sequence,1);
         const writes = await Promise.all(
           [1, 2].map(() => request(base + '/period-versions', { method: 'POST', body: nextCommand })),
         );
@@ -690,6 +755,9 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.equal(writes[0].body.id, writes[1].body.id);
         const latestPeriod = ok(await request(versionPath));
         assert.equal(latestPeriod.sequence, 2);
+        await assertTmPublicationAudit(pool,{scope:f,actor:ids.manager,id:latestPeriod.id,kind:'period',
+          headers:writes.find(write=>write.status===201).response.headers,before:periodAuditSnapshot(frozen,1),
+          after:periodAuditSnapshot(latestPeriod,2)});
         const nextBudgetPath = base + '/period-versions/' + latestPeriod.id + '/project-budgets?' +
           new URLSearchParams({engagementId:roots.engagement.id,start:fx.today,end:fx.today,sequence:'2'});
         assert.deepEqual(ok(await request(nextBudgetPath)).projects, [{...budgetRows[0], entryCount:'2',

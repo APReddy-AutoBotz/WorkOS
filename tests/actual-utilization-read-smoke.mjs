@@ -87,6 +87,23 @@ const assertParity = snapshot => {
   assert.deepEqual(snapshot.settings, normalizeSettings(settings), 'the existing settings reader retains the denominator and thresholds');
 };
 
+// A reset may start a new scope's health probe while the previous probe is still in flight.
+const reportFetch = globalThis.fetch;
+const probes = [];
+globalThis.fetch = () => new Promise(resolve => probes.push(resolve));
+resetBackendCheck();
+const olderProbe = checkBackend();
+resetBackendCheck();
+const currentProbe = checkBackend();
+assert.equal(checkBackend(), currentProbe);
+assert.equal(probes.length, 2);
+probes[1](Response.json({database:'connected'}));
+assert.equal(await currentProbe, true);
+probes[0](Response.json({database:'connected'}, {status:503}));
+await assert.rejects(olderProbe, /Backend API is required/);
+assert.equal(await checkBackend(), true, 'the old failure cannot invalidate the current scope probe');
+globalThis.fetch = reportFetch;
+
 resetBackendCheck();
 await assert.rejects(checkBackend(), /Backend API is required/);
 health = 'connected';

@@ -513,6 +513,48 @@ try {
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391, `${fieldNames[key]} fits the narrow viewport`);
   }
   await expectNoPrivateError();
+  const currencies = page.getByRole('region',{name:'Exchange rates'});
+  await currencies.getByLabel('Source currency').fill('eur');
+  await currencies.getByLabel('Rate date').fill('2026-04-15');
+  await button('Inspect rate').click();
+  const rates = await pending('fx-read');
+  assert.equal(rates.url,'/api/organization-setup/exchange-rates?fromCurrency=EUR&rateOn=2026-04-15');
+  assert.equal(rates.headers['x-legal-entity-id'],'legal-a');
+  assert.equal(rates.headers.authorization,'Bearer '+fixtureToken);
+  await settle(rates,{baseCurrency:'USD',versions:[]});
+  await currencies.getByLabel('Rate',{exact:true}).fill('1.005000000000');
+  await currencies.getByLabel('Source reference').fill('Synthetic rate bulletin');
+  await currencies.getByLabel('Reason').fill('Record the daily rate');
+  await button('Save rate').click();
+  const rateSave = await pending('fx-save');
+  assert.deepEqual(rateSave.body,{
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:null,requestId:rateSave.body.requestId,
+    rate:'1.005000000000',sourceReference:'Synthetic rate bulletin',reason:'Record the daily rate',
+  });
+  assert.match(rateSave.body.requestId,/^[0-9a-f-]{36}$/);
+  const rate = {...rateSave.body,id:'b7f20083-0914-419b-89ff-adb0887ba637',revision:1,toCurrency:'USD'};
+  await settle(rateSave,{rate});
+  await currencies.getByRole('status').getByText('Exchange-rate revision 1 saved.').waitFor();
+  await currencies.getByText('Rate history').click();
+  await currencies.getByText('1 EUR = 1.005000000000 USD',{exact:false}).waitFor();
+  await currencies.getByLabel('Amount in EUR').fill('-1');
+  await currencies.getByLabel('Decimal places').selectOption('2');
+  await currencies.getByLabel('Rounding').selectOption('HALF_UP');
+  await button('Preview conversion').click();
+  const conversion = await pending('fx-preview');
+  assert.deepEqual(conversion.body,{
+    fromCurrency:'EUR',rateOn:'2026-04-15',expectedId:rate.id,amount:'-1',precision:2,rounding:'HALF_UP',
+  });
+  await settle(conversion,{rate,convertedAmount:'-1.01'});
+  await currencies.getByRole('status').getByText('-1.01 USD').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),true);
+  await button('Preview conversion').click();
+  const oldConversion = await pending('fx-preview',conversion.id);
+  await page.evaluate(() => window.organizationProfileHarness.scope('org-b','legal-b'));
+  await settle(oldConversion,{rate,convertedAmount:'-1.01'});
+  await currencies.waitFor({state:'detached'});
+  assert.equal(await page.getByText('-1.01 USD',{exact:true}).count(),0);
+
   assert.equal(downloads, 0, 'profile maintenance does not add export/download side effects');
   assert.deepEqual(await page.evaluate(() => window.organizationProfileHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'no synthetic request reaches an API socket');

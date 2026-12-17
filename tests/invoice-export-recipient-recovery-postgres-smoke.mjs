@@ -1,5 +1,6 @@
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
+import {assertNoticeRecoveryAudit, noticeRecoveryState, readNoticeRecoveryAudit} from './support/invoice-notice-recovery-audit-test.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   commercialFixture as f,
@@ -1091,15 +1092,36 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             eventId: event.id,
             producerFailureId: null,
             reason: 'Synthetic recipient recovery',
-          },
-          recovered = ok(
-            await request(csv + '/notice-recoveries', {
-              identity: ids.second,
-              method: 'POST',
-              body: recoverCmd,
-            }),
-            201,
-          );
+          };
+        const recover = () => request(csv + '/notice-recoveries', {
+          identity:ids.second, method:'POST', body:recoverCmd,
+        });
+        await pool.query(`
+          create function strip_synthetic_recovery_audit() returns trigger language plpgsql as $$
+          begin
+            if new.module='Invoice Export Notifications' and new.action='Attempt Notice Recovery' then
+              new.old_value=null;
+              new.new_value=new.new_value - array['policyId','outcome'];
+            end if;
+            return new;
+          end $$;
+          create trigger strip_synthetic_recovery_audit before insert on audit_logs
+          for each row execute function strip_synthetic_recovery_audit()
+        `);
+        try {
+          const refused = await recover();
+          assert.equal(refused.status,409,JSON.stringify(refused.body));
+          assert.equal(ok(await request(csv + '/notification-status/' + cmd.requestId)).status.state,'DeliveryIncomplete');
+          assert.equal((await pool.query('select from invoice_export_notice_recipients where event_id=$1',[event.id])).rowCount,0);
+          assert.equal((await pool.query('select from invoice_export_notice_recoveries where request_id=$1',[recoverCmd.requestId])).rowCount,0);
+        } finally {
+          await pool.query('drop trigger strip_synthetic_recovery_audit on audit_logs');
+          await pool.query('drop function strip_synthetic_recovery_audit()');
+        }
+        const recoveredResponse = await recover();
+        const recovered = ok(recoveredResponse,201);
+        const preserved = await assertNoticeRecoveryAudit(pool,recoveredResponse,ids.second,
+          noticeRecoveryState('DeliveryIncomplete',event.id), noticeRecoveryState('Recorded',event.id,1));
         assert.equal(recovered.recovery.actorId, ids.second.id);
         assert.notEqual(recovered.recovery.actorId, result.artifact.actorId);
         assert.equal(
@@ -1116,6 +1138,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           ).replayed,
           true,
         );
+        assert.deepEqual(await readNoticeRecoveryAudit(pool,recovered.recovery.id),preserved);
         assert.equal(
           ok(
             await request(csv + '/notice-recovery-receipts/' + recoverCmd.requestId, {

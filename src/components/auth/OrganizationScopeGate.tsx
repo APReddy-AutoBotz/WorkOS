@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, checkBackend, clearOrganizationScope, getOrganizationScope, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
+import { api, checkBackend, clearOrganizationScope, getOrganizationScope, resetBackendCheck, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
 import { authService } from '../../services/authService';
 
 type GateStatus = 'checking' | 'choosing' | 'ready' | 'empty' | 'error';
@@ -164,7 +164,10 @@ export const OrganizationScopeGate = ({
         {status === 'error' && (
           <div className="mt-6" role="alert">
             <p className="text-sm text-danger">{error || 'Unable to load your organization access.'}</p>
-            <button type="button" className="btn-primary mt-4 px-5 py-2.5" onClick={() => setRetry(value => value + 1)}>Try again</button>
+            <button type="button" className="btn-primary mt-4 px-5 py-2.5" onClick={() => {
+              resetBackendCheck();
+              setRetry(value => value + 1);
+            }}>Try again</button>
           </div>
         )}
       </section>

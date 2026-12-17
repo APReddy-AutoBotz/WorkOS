@@ -5,11 +5,15 @@ import {adoptHourlyRate} from './support/adopt-hourly-rate.mjs';
 import assert from 'node:assert/strict';
 import {priceRetainerOverage} from '../server/modules/commercial-drafting/retainer-overage.mjs';
 import {retainerBalances} from '../server/modules/commercial-drafting/retainer-balances.mjs';
+import {readClosureRetainerCapacity} from '../server/modules/commercial-drafting/closure-retainer-capacity.mjs';
+import {readClosureServiceDecisions} from '../server/modules/commercial-drafting/closure-service-decisions.mjs';
+import {readClosureWorkforceDependencies} from '../server/modules/commercial-drafting/closure-workforce.mjs';
 import {randomUUID} from 'node:crypto';
 import {commercialFixture, withCommercialDatabase, withCommercialMigrationsThrough, migrateCommercialDatabase, withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner, WORK_APPROVAL_BASE} from './support/work-approval-test.mjs';
 import {actualCatalog} from './support/actual-work-test.mjs';
 import {amendmentContractInput, amendmentTransition, createAmendmentHierarchy, grantAmendmentPermissions, addUtcDays} from './support/commercial-amendments-test.mjs';
+import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './support/commercial-risk-channels-test.mjs';
 
 const historyEntries=Array.from({length:103},(_,entryId)=>({entryId}));
 const paged={periods:[{entries:historyEntries.slice(0,97)},{entries:historyEntries.slice(97)}]};
@@ -51,7 +55,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(r.status,status,JSON.stringify(r.body)); return r.body;
     };
     const tomorrow=addUtcDays(today,1),end=addUtcDays(today,30);
-    const periods=[today,tomorrow].map(day=>({startsOn:day,endsOn:day,includedHours:'1.0001',baseFee:'100.125'}));
+    const periods=[today,tomorrow].map(day=>({startsOn:day,endsOn:day,includedHours:'1.0001',baseFee:'0'}));
     const {project,contract,engagement,pin}=await createAmendmentHierarchy(request,'SYN-RETAINER-HOURS',{
       contract:{model:'retainer',startsOn:today,endsOn:end,effectiveFrom:today,retainerPeriods:periods,retainerCapacityPolicy:'all_rollover',retainerOveragePolicy:'contract_hourly_at_period_end',retainerRounding:{mode:'HALF_EVEN',precision:2}},
       engagement:{startsOn:today,endsOn:end},project:{startsOn:today,endsOn:end}});
@@ -76,7 +80,20 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     };
     await decide(identities.manager);
     assert.deepEqual(await read(),empty);
+    await migrateCommercialDatabase(pool);
+    const stagedOnly=await pool.connect();
+    try {
+      await stagedOnly.query('begin');
+      await stagedOnly.query('create temporary table approval_records on commit drop as select * from public.approval_records where false');
+      assert.equal((await readClosureWorkforceDependencies(stagedOnly,commercialFixture,[project.id])).pendingTimesheetApprovals,true,
+        'retained project work with a remaining named stage blocks closure even without its compatibility approval record');
+      assert.equal((await readClosureWorkforceDependencies(stagedOnly,commercialFixture,['unrelated-project'])).pendingTimesheetApprovals,false);
+    } finally {
+      await stagedOnly.query('rollback');
+      stagedOnly.release();
+    }
     await decide(identities.second);
+    assert.equal((await readClosureWorkforceDependencies(pool,commercialFixture,[project.id])).pendingTimesheetApprovals,false);
     const approved=[['3.75','0'],['0','0']];
     assert.deepEqual(await read(),approved);
     assert.deepEqual(await read(identities.reader),approved);
@@ -85,11 +102,42 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const full=(await request(path)).body.periods;
     assert.deepEqual(full[0].capacity,{consumed:'3.75',carriedIn:'0',remaining:'0',overage:'2.7499',expired:'0',carriedOut:'0'});
     assert.equal(full[1].capacity,undefined);
-    await migrateCommercialDatabase(pool);
+    await pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[identities.manager.id,
+      ['employees.view','projects.view','allocations.view','timesheets.submit','approvals.view']]);
+    const readPreflight=async(type,id)=>{
+      const result=await request(`/lifecycle/${type}/${id}/preflight`);
+      assert.equal(result.status,200,JSON.stringify(result.body));
+      return result.body;
+    };
+    for (const [type,id] of [['Contract',contract.id],['Engagement',engagement.id],['Project',project.id]])
+      assert.deepEqual((await readPreflight(type,id)).retainerCapacityFindings,['hourlyOverage']);
+    await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='reports.view_utilization'");
+    try {
+      const missing=await readPreflight('Contract',contract.id);
+      assert.equal(missing.retainerCapacityFindings,null);
+      assert.ok(missing.unresolvedChecks.includes('retainerCapacity'));
+    } finally {
+      await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='reports.view_utilization'");
+    }
+    const readMissingDecision=await pool.connect();
+    try {
+      await readMissingDecision.query('begin');
+      await readMissingDecision.query(`create temporary table work_submission_decisions on commit drop as
+        select * from public.work_submission_decisions where false`);
+      const req={organizationScope:commercialFixture,user:{sub:identities.manager.id,activeRole:identities.manager.role}};
+      assert.deepEqual(await readClosureRetainerCapacity(readMissingDecision,req,{contractId:contract.id,checkedOn:today}),
+        {findings:['capacityNeedsReconciliation'],hourlyOveragePeriods:[]});
+    } finally {
+      await readMissingDecision.query('rollback');
+      readMissingDecision.release();
+    }
     await Promise.all([processRetainerRisks(pool),processRetainerRisks(pool)]);
-    const observed=await pool.query(`select e.kind,e.hours::text,d.failure,d.attempts from retainer_risk_events e
+    const observed=await pool.query(`select e.id,e.kind,e.hours::text,d.failure,d.attempts from retainer_risk_events e
       join retainer_risk_dispatch d on e.id=d.event_id where version_id=$1`,[pin]);
-    assert.deepEqual(observed.rows,[{kind:'overconsumption',hours:'2.7499',failure:'POLICY_UNAVAILABLE',attempts:1}]);
+    assert.equal(observed.rowCount,1);
+    const {id:eventId,...firstAttempt}=observed.rows[0];
+    assert.deepEqual(firstAttempt,{kind:'overconsumption',hours:'2.7499',failure:'POLICY_UNAVAILABLE',attempts:1});
     await pool.query('update retainer_risk_scans set next_check=now() where version_id=$1',[pin]);
     await processRetainerRisks(pool);
     assert.equal((await pool.query('select from retainer_risk_events where version_id=$1',[pin])).rowCount,1);
@@ -107,18 +155,29 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const preview=async()=>{const r=await request(previewPath);assert.equal(r.status,200,JSON.stringify(r.body));return r.body.periods[0];};
     await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key='commercial.rate_candidates.view'");
     assert.equal((await request(previewPath)).status,403);
-    for (const [role,grants] of [['Admin',['commercial.rate_candidates.view','commercial.rate_candidates.manage','commercial.rate_approvals.decide','commercial.retainer_statements.prepare']],
+    for (const [role,grants] of [['Admin',['commercial.rate_candidates.view','commercial.rate_candidates.manage','commercial.rate_approvals.decide','commercial.retainer_statements.prepare','commercial.retainer_statements.decide']],
       ['Employee',['commercial.rate_candidates.view']]]) await pool.query(
       `insert into role_permissions(role_name,permission_key,enabled) select $1,k,true from unnest($2::text[]) k
        on conflict(role_name,permission_key) do update set enabled=true`,[role,grants]);
     assert.equal((await request(previewPath,{identity:identities.reader})).status,403);
     assert.equal((await preview()).status,'missing');
+    assert.deepEqual((await readPreflight('Contract',contract.id)).serviceDecisionBlockers.retainer,[],
+      'the inclusive end date is still open');
+    const req={organizationScope:commercialFixture,user:{sub:identities.manager.id,activeRole:identities.manager.role}};
+    const closedScope={contractId:contract.id,engagementIds:[engagement.id],checkedOn:addUtcDays(today,2)};
+    const {hourlyOveragePeriods}=await readClosureRetainerCapacity(pool,req,closedScope);
+    assert.deepEqual(hourlyOveragePeriods,[{versionId:pin,startsOn:today,endsOn:today,hours:'2.7499'}],
+      'the second zero-base period has unused capacity and no chargeable excess');
+    assert.deepEqual((await readClosureServiceDecisions(pool,req,{...closedScope,hourlyOveragePeriods})).retainer,
+      ['retainerStatementsAwaitingPreparation'],'chargeable excess awaits evidence even while an adopted rate is missing');
+    const limited={...req,user:{sub:identities.reader.id,activeRole:identities.reader.role}};
+    assert.equal((await readClosureServiceDecisions(pool,limited,{...closedScope,hourlyOveragePeriods})).retainer,null);
     const opts={request,ids:identities,contractId:contract.id,today,end,currency:contract.versions[0].currency};
     await adoptHourlyRate({...opts,currency:'JPY'},'billing','999.00');
     assert.equal((await preview()).status,'missing');
     const adoption=await adoptHourlyRate(opts,'billing','12.3456');
     const priced=await preview();
-    assert.deepEqual(priced.periodPrice,{baseFee:'100.12',overage:'33.95',total:'134.07'});
+    assert.deepEqual(priced.periodPrice,{baseFee:'0.00',overage:'33.95',total:'33.95'});
     assert.deepEqual([priced.status,priced.hours,priced.amount,priced.source.adoptionId,priced.source.effectiveFrom,priced.source.effectiveTo],
       ['priced','2.7499','33.94916544',adoption.id,today,end]);
     const statementPath=path.replace('retainer-consumption','retainer-statements/'+today);
@@ -141,6 +200,8 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     assert((await request(path.replace(pin,revised.versions[0].id))).body.periods.every(p=>!p.capacity));
     assert.deepEqual(await read(),approved);
     const futurePin=revised.versions[0].id;
+    assert.deepEqual((await readPreflight('Contract',contract.id)).retainerCapacityFindings,['hourlyOverage'],
+      'an unadopted prospective version cannot replace the retained overage terms');
     const gaps=(await request(register+'?view=routing')).body.findings;
     assert(gaps.some(f=>f.versionId===futurePin && f.kind==='missing_assignments'));
     await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','commercial.retainer_risk.configure',true) on conflict(role_name,permission_key) do update set enabled=true");
@@ -148,9 +209,66 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const planned=await post(pathFor(futurePin),{expectedVersion:0,engagementIds:[engagement.id],reason:'Assign before the upcoming version is adopted'});
     assert.equal(planned.assignments[0].engagementId,engagement.id);
     assert.deepEqual((await request(pathFor(pin))).body.assignments,[]);
+
+    await seedCommercialRiskEmailPolicy(pool,identities.manager.id);
+    await post(pathFor(pin),{expectedVersion:0,engagementIds:[engagement.id],reason:'Assign the current overconsumption recipient'});
+    const owner=identities.reader;
+    const named={userId:owner.id,role:owner.role};
+    await post(`/retainer-versions/${pin}/risk-policy`,{expectedVersion:0,effectiveFrom:today,manager:named,finance:named,
+      locale:'en-GB',title:'Retainer capacity exceeded',body:'Review the retained approved work.',reason:'Configure required retainer recipients'});
+    const makeDeliveryDue=()=>pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[eventId]);
+    const readAttempts=async()=>(await pool.query(`select attempt,failure,delivered_at,policy_id,next_attempt
+      from retainer_risk_delivery_attempts where event_id=$1 order by attempt`,[eventId])).rows;
+    await pool.query(`create function refuse_test_retainer_channel() returns trigger language plpgsql as $$
+      begin
+        raise exception 'Synthetic retainer channel queue refusal';
+      end $$;
+      create trigger refuse_test_retainer_channel before insert on commercial_risk_channel_deliveries
+      for each row when (new.source_kind='RetainerRisk') execute function refuse_test_retainer_channel()`);
+    try {
+      await makeDeliveryDue();
+      await processRetainerRisks(pool);
+      const {rows:[pending]}=await pool.query(`select attempts,failure,delivered_at,policy_id,next_attempt>now() as backing_off
+        from retainer_risk_dispatch where event_id=$1`,[eventId]);
+      assert.deepEqual(pending,{attempts:2,failure:'DELIVERY_UNAVAILABLE',delivered_at:null,policy_id:null,backing_off:true});
+      assert.equal((await pool.query('select from retainer_risk_inbox where event_id=$1',[eventId])).rowCount,0);
+      assert.equal((await pool.query('select from commercial_risk_channel_deliveries where event_id=$1',[eventId])).rowCount,0);
+      assert.equal((await pool.query('select from retainer_risk_events where version_id=$1',[pin])).rowCount,1);
+    } finally {
+      await pool.query(`drop trigger refuse_test_retainer_channel on commercial_risk_channel_deliveries;
+        drop function refuse_test_retainer_channel()`);
+    }
+    await processRetainerRisks(pool);
+    assert.equal((await readAttempts()).length,2,'the failed delivery waits for its retry window');
+    await makeDeliveryDue();
+    await Promise.all([processRetainerRisks(pool),processRetainerRisks(pool)]);
+    const attempts=await readAttempts();
+    assert.deepEqual(attempts.map(({attempt,failure})=>[attempt,failure]),
+      [[1,'POLICY_UNAVAILABLE'],[2,'DELIVERY_UNAVAILABLE'],[3,null]]);
+    assert(attempts.slice(0,2).every(a=>a.delivered_at===null && a.policy_id===null && a.next_attempt instanceof Date));
+    const {rows:[delivered]}=await pool.query('select delivered_at,policy_id from retainer_risk_dispatch where event_id=$1',[eventId]);
+    assert(delivered.delivered_at instanceof Date && delivered.policy_id);
+    assert.deepEqual(attempts[2],{...delivered,attempt:3,failure:null,next_attempt:null});
+    const receipts=await pool.query('select id,user_id,reasons from retainer_risk_inbox where event_id=$1',[eventId]);
+    assert.equal(receipts.rowCount,1);
+    const [receipt]=receipts.rows;
+    assert.equal(receipt.user_id,owner.id);
+    assert.deepEqual(receipt.reasons,['commercial_manager','engagement_owner','finance_billing_owner']);
+    await assertCommercialRiskIntent(pool,'RetainerRisk',receipt.id,owner.id,eventId,receipt.reasons);
+    const acknowledge=async identity=>request(`${WORK_APPROVAL_BASE}/inbox/${receipt.id}/read`,{method:'POST',identity,
+      body:{expectedOwnerKey:await readApprovalOwner(request,identity)}});
+    assert.equal((await acknowledge(identities.first)).status,404);
+    const readNotice=await acknowledge(owner);
+    assert.equal(readNotice.status,200,JSON.stringify(readNotice.body));
+    assert.deepEqual([readNotice.body.notification.eventId,readNotice.body.notification.metric],[eventId,'overconsumption']);
+    await assertCommercialRiskEmailDispatch({pool,databaseUrl,identities,sourceKind:'RetainerRisk',eventId,
+      expected:[[owner.id,'Accepted','Accepted',null]]});
+    console.log('Retainer overconsumption sent one required Email for the original 2.7499-hour event.');
+
     await amendmentTransition(request,'Project',project.id,1,pin,'On Hold');
     await amendmentTransition(request,'Engagement',engagement.id,1,pin,'On Hold');
     await amendmentTransition(request,'Contract',contract.id,1,pin,'On Hold');
+    assert.deepEqual((await readPreflight('Contract',contract.id)).retainerCapacityFindings,['capacityNeedsReconciliation']);
     const interrupted=await request(register);
     assert.equal(interrupted.status,200);
     assert.deepEqual(interrupted.body.findings.filter(row=>row.versionId===pin),
@@ -176,6 +294,13 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
     const all=[...firstPage.findings,...secondPage.findings];
     assert.deepEqual(all.filter(row=>row.kind==='missing_policy').map(row=>row.versionId).sort(),missingPolicies.sort());
     assert.equal(new Set(all.map(row=>row.versionId)).size,11);
+    const missing=(await request(register)).body.findings.find(row=>row.kind==='missing_policy');
+    assert.deepEqual((await readPreflight('Contract',missing.contractId)).retainerCapacityFindings,['capacityPolicyUnavailable']);
+    const other=await createAmendmentHierarchy(request,'SYN-OTHER-RETAINER',{
+      contract:{model:'retainer',startsOn:today,endsOn:end,effectiveFrom:today,retainerPeriods:periods,
+        retainerCapacityPolicy:'all_rollover',retainerOveragePolicy:'no_charge',retainerRounding:{mode:'HALF_EVEN',precision:2}},
+      engagement:{startsOn:today,endsOn:end},project:{startsOn:today,endsOn:end}});
+    assert.deepEqual((await readPreflight('Contract',other.contract.id)).retainerCapacityFindings,['unusedCapacity']);
   });
 });
 console.log('Retainer consumption passed pending and final approval, decimal totals, period, version and worker scope.');

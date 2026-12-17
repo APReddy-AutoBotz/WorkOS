@@ -69,6 +69,26 @@ assert.equal(editedRequest.totalDays, 4, 'submitted leave requests should be edi
 const pendingBalance = (await leaveService.getBalances()).find((balance) => balance.id === initialBalance.id);
 assert.equal(pendingBalance.pendingDays, 4, 'submitted leave should reduce pending balance');
 
+const allBalances = DataStorage.get(STORAGE_KEYS.LEAVE_BALANCES, []);
+const sick = leaveTypes.find(type => type.code === 'SICK');
+assert.ok(sick?.paid);
+const edit = (type, date) => leaveService.updateRequest(request.id, {
+  leaveTypeId: type.id, startDate: date, endDate: date, reason: 'Synthetic amended leave'
+});
+const checkExhaustedBalance = async (type, year, date) => {
+  const target = {...pendingBalance, id: 'synthetic-target', leaveTypeId: type.id, year, adjustedDays: -1000};
+  DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, [
+    ...allBalances.filter(row => row.employeeId !== employee.id || row.leaveTypeId !== type.id || row.year !== year), target
+  ]);
+  const before = new Map(store);
+  await assert.rejects(() => edit(type, date), /insufficient leave balance/i);
+  assert.deepEqual(store, before, 'a denied amendment preserves stored leave balances and evidence');
+};
+await checkExhaustedBalance(annualLeave, 2027, '2027-06-07');
+await checkExhaustedBalance(sick, 2026, '2026-06-01');
+await checkExhaustedBalance(annualLeave, 2026, '2026-06-01');
+DataStorage.set(STORAGE_KEYS.LEAVE_BALANCES, allBalances);
+
 await leaveService.updateRequestStatus(request.id, 'Approved');
 const approvedRequest = (await leaveService.getRequests()).find((item) => item.id === request.id);
 assert.equal(approvedRequest.status, 'Approved', 'approval should update leave request status');

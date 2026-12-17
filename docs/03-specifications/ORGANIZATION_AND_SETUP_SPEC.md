@@ -36,6 +36,14 @@ Readiness is server-derived from completed records and validated provider/config
 
 Organization configuration, legal entities, permission templates and release settings use separate protected permissions. Reads/writes are organization scoped. Audit captures actor, active role, prior/new version and reason for high-risk changes.
 
+Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.
+
+### Access review
+
+Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
+
+The role matrix and user exceptions apply acknowledged server values. If the response is interrupted, review current settings from the server. When that read fails, Permission Settings pauses editing and offers a reload.
+
 ## API/data rules
 
 - IDs in commands are verified against session organization.

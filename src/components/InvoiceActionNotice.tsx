@@ -1,19 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceActionTemplate } from '../../shared/invoice-action-required.mjs';
 import { ApiClientError } from '../services/apiClient';
-import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import {
   captureRateContext,
   invoiceActionNotice,
   type InvoiceActionOperation,
   type InvoiceActionSource,
   type InvoiceActionTemplate,
+  type InvoiceActionTrigger,
 } from '../services/invoiceActionNotice';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 type Choice = { id: string; label: string };
+const blockerLabel: Record<InvoiceActionTrigger, string> = {
+  EMPTY_DRAFT_ASSESSMENT: 'Invoice lines are missing',
+  EVIDENCE_REQUIRED: 'Billing evidence needs attention',
+  RECONCILIATION_REQUIRED: 'Invoice amounts need reconciliation',
+  VALIDATION_REQUIRED: 'Invoice line reservations need validation',
+  EXPORT_PREPARATION_REQUIRED: 'Invoice export preparation needs attention',
+};
 export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
   const [engagement, setEngagement] = useState(''),
-    [drafts, setDrafts] = useState<InvoiceDraft[]>([]),
+    [drafts, setDrafts] = useState<string[]>([]),
     [templates, setTemplates] = useState<InvoiceActionTemplate[]>([]),
     [draftNext, setDraftNext] = useState<string | null>(null),
     [loaded, setLoaded] = useState(false),
@@ -106,11 +113,11 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
     if (!engagement) return;
     void run(async (c, live) => {
       const [draftResult, templateResult] = await Promise.all([
-        preparer ? invoiceDrafts.list(c) : Promise.resolve(null),
+        preparer ? invoiceActionNotice.sources(engagement, c) : Promise.resolve(null),
         manager ? invoiceActionNotice.templates(engagement, c) : Promise.resolve(null),
       ]);
       if (live()) {
-        setDrafts(draftResult?.batches ?? []);
+        setDrafts(draftResult?.batchIds ?? []);
         setDraftNext(draftResult?.nextAfter ?? null);
         setTemplates(templateResult ?? []);
         setLoaded(true);
@@ -122,9 +129,9 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
   const more = () => {
     if (!draftNext) return;
     void run(async (c, live) => {
-      const x = await invoiceDrafts.list(c, draftNext);
+      const x = await invoiceActionNotice.sources(engagement, c, draftNext);
       if (live()) {
-        setDrafts((old) => [...old, ...x.batches]);
+        setDrafts((old) => [...old, ...x.batchIds]);
         setDraftNext(x.nextAfter);
       }
     });
@@ -190,9 +197,8 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
   const assess = () => {
     if (
       !source ||
-      source.state !== 'Draft' ||
-      !source.ownerCurrent ||
-      source.lineCount !== 0 ||
+      !source.triggerKind ||
+      !source.lineageHash ||
       !source.templateId ||
       reason.trim().length < 3
     )
@@ -204,6 +210,7 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
         batchId: source.batchId,
         templateId: source.templateId,
         lineageHash: source.lineageHash,
+        ...(source.triggerKind === 'EMPTY_DRAFT_ASSESSMENT' ? {} : { expectedTrigger: source.triggerKind }),
         reason: reason.trim(),
       },
     });
@@ -212,8 +219,7 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
     <section aria-label="Invoice remediation notices" className="my-4 space-y-3 rounded border p-4">
       <h2>Invoice remediation notices</h2>
       <p>
-        Assess a current empty invoice Draft and notify its retained owner and finance preparer. This does not
-        submit or approve the invoice and sends no external message.
+        Review blockers in an invoice Draft and notify its owner and finance preparer.
       </p>
       {!base ? (
         <p role="status">Scoped invoice access is required.</p>
@@ -310,13 +316,9 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
                   }}
                 >
                   <option value="">Choose</option>
-                  {drafts
-                    .filter((x) => x.engagementId === engagement && x.state === 'Draft')
-                    .map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.id}
-                      </option>
-                    ))}
+                  {drafts.map((batchId) => (
+                    <option key={batchId} value={batchId}>{batchId}</option>
+                  ))}
                 </select>
               </label>
               {draftNext && (
@@ -330,10 +332,11 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
               {source && (
                 <section aria-label="Invoice action source">
                   <p>
-                    Batch {source.batchId} · {source.state} · {source.lineCount} lines · owner current{' '}
+                    Batch {source.batchId} · {source.state} · {source.lineCount} lines · owner scope current{' '}
                     {String(source.ownerCurrent)} · template {source.templateId ?? 'Not configured'} · owner{' '}
                     {source.ownerUserId} · preparer {source.preparerUserId} · lineage {source.lineageHash}.
                   </p>
+                  <p>{source.triggerKind ? blockerLabel[source.triggerKind] : 'No current remediation notice is due.'}</p>
                   <label>
                     Assessment reason
                     <input
@@ -345,15 +348,16 @@ export const InvoiceActionNotice = ({ choices }: { choices: Choice[] }) => {
                   <button
                     type="button"
                     disabled={
-                      source.state !== 'Draft' ||
-                      !source.ownerCurrent ||
-                      source.lineCount !== 0 ||
+                      !source.triggerKind ||
+                      !source.lineageHash ||
                       !source.templateId ||
                       reason.trim().length < 3
                     }
                     onClick={assess}
                   >
-                    Assess empty invoice Draft
+                    {source.triggerKind === 'EMPTY_DRAFT_ASSESSMENT'
+                      ? 'Assess empty invoice Draft'
+                      : 'Record invoice remediation notice'}
                   </button>
                 </section>
               )}

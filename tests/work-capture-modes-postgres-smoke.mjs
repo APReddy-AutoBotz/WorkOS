@@ -1,3 +1,4 @@
+import {assertWorkforcePolicyAudit,assertIncompleteWorkforcePolicyAuditRejected} from './support/workforce-policy-audit-test.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {copyFile} from 'node:fs/promises';
@@ -43,11 +44,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const neutral=await request(path);assert.equal(neutral.status,200);assert.equal(neutral.body.latestId,null);assert.deepEqual(neutral.body.enabledModes,[]);assert.equal(neutral.body.serverDate,today);
     assert.deepEqual(Object.keys(neutral.body).sort(),['organizationId','legalEntityId','serverDate','latestId','enabledModes'].sort());
     const grants=await table(pool,'role_permissions'),before=await workSnapshot(pool);
-    let modes=await request(settings,{method:'POST',body:{expectedLatestId:null,enabledModes:['weekly','daily']}});assert.equal(modes.status,201,JSON.stringify(modes.body));
+    let modes=await request(settings,{method:'POST',body:{expectedLatestId:null,enabledModes:['weekly','daily']}});
+    await assertWorkforcePolicyAudit(pool,'modes',identities.manager.id,modes,null);
     assert.deepEqual(await workSnapshot(pool),before);assert.deepEqual(await table(pool,'role_permissions'),grants,'explicit modes do not grant permissions');
     for(const sql of ['update work_capture_mode_versions set enabled_modes=array[\'daily\'] where id=$1','delete from work_capture_mode_versions where id=$1'])await assert.rejects(pool.query(sql,[modes.body.id]),error=>Boolean(error.code));
-    const racedSettings=await Promise.all([1,2].map(()=>request(settings,{method:'POST',body:{expectedLatestId:modes.body.id,enabledModes:['daily']}})));
-    assert.deepEqual(racedSettings.map(result=>result.status).sort(),[201,409]);modes=racedSettings.find(result=>result.status===201);
+    const previousModes=modes.body;
+    const publishDaily=()=>request(settings,{method:'POST',body:{expectedLatestId:previousModes.id,enabledModes:['daily']}});
+    await assertIncompleteWorkforcePolicyAuditRejected(pool,'modes',publishDaily);
+    const racedSettings=await Promise.all([publishDaily(),publishDaily()]);
+    assert.deepEqual(racedSettings.map(result=>result.status).sort(),[201,409]);
+    modes=racedSettings.find(result=>result.status===201);
+    await assertWorkforcePolicyAudit(pool,'modes',identities.manager.id,modes,previousModes);
     const modeFields={capture_mode:'daily',expected_mode_policy_id:modes.body.id};
     const id=await worker('cas'),create={...input(id),...modeFields,expected_write_token:null};
     let saved=await request('/api/timesheets',{method:'POST',body:create});assert.equal(saved.status,200,JSON.stringify(saved.body));assert.match(saved.body.write_token,/^[a-f0-9]{64}$/);

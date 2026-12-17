@@ -10,15 +10,13 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
   await migrateCommercialDatabase(pool);
   const identities = await seedCommercialIdentities(pool);
   const password = randomBytes(24).toString('base64url') + '-Synthetic!92', salt = randomBytes(16).toString('hex');
-  await pool.query('update users set password_hash=$1,must_change_password=false where id=$2',
+  await pool.query('update users set password_hash=$1,must_change_password=true where id=$2',
     [`scrypt$${salt}$${scryptSync(password,salt,64).toString('hex')}`, identities.manager.id]);
   await withCommercialApi({databaseUrl,identities}, async ({baseUrl:apiUrl,request}) => {
     const fixtureServer = await startFixtureServer({root, application: true, apiUrl, modules: {authService: 'src/services/authService.ts'}});
     let browser;
     try {
       browser = await chromium.launch({headless:true});
-      const page = await browser.newPage();
-      page.setDefaultTimeout(15000);
       const origin = fixtureServer.url;
       // Load the compiled login page separately from interaction
       // deadlines; this fixture is a workflow check, not a cold-start benchmark.
@@ -28,16 +26,69 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         await warmPage.getByRole('button',{name:'Open Workspace',exact:true}).waitFor({timeout:60000});
       } finally { await warmPage.close(); }
       console.log('Compiled login page ready; interaction deadlines unchanged.');
-      const login = async () => {
+      const page = await browser.newPage();
+      await page.bringToFront();
+      page.setDefaultTimeout(15000);
+      const login = async passwordToUse => {
         await page.goto(`${origin}/login`);
         await page.getByLabel('Username',{exact:true}).fill(identities.manager.username);
-        await page.getByLabel('Password',{exact:true}).fill(password);
+        await page.getByLabel('Password',{exact:true}).fill(passwordToUse);
         await page.getByRole('button',{name:'Open Workspace',exact:true}).click();
         await page.getByTitle('Logout',{exact:true}).first().waitFor();
         return page.evaluate(() => sessionStorage.getItem('workos_api_token'));
       };
-      const first = await login();
+      const first = await login(password);
       assert.ok(first);
+      const nextPassword = randomBytes(24).toString('base64url') + '-Synthetic!93';
+      const passwordHeading = page.getByRole('heading',{name:'Change Password',exact:true});
+      await passwordHeading.waitFor();
+      const updatePassword = page.getByRole('button',{name:'Update Password',exact:true});
+      await updatePassword.waitFor();
+      // Model a password manager populating the live form without input events.
+      // Collect only field names and validity so failures cannot expose credentials.
+      const formReady = await updatePassword.evaluate((button, credentials) => {
+        if (button.disabled) return false;
+        const form = button.form;
+        const fields = ['currentPassword', 'newPassword', 'confirmPassword'];
+        const inputs = fields.map(name => form?.elements.namedItem(name));
+        if (!inputs.every(input => input instanceof HTMLInputElement && input.type === 'password')) return false;
+        const events = {submitted: false, invalidFields: []};
+        window.passwordChangeTestEvents = events;
+        form.addEventListener('invalid', event => events.invalidFields.push(event.target.name), true);
+        form.addEventListener('submit', () => { events.submitted = true; }, {once:true});
+        const values = [credentials.current, credentials.next, credentials.next];
+        inputs.forEach((input, index) => { input.value = values[index]; });
+        return inputs.every(input => input.validity.valid);
+      }, {current:password,next:nextPassword});
+      assert.ok(formReady, 'the enabled mandatory password form has three valid password fields');
+      const isPasswordChange = request => request.url() === `${origin}/api/auth/change-password`
+        && request.method() === 'POST';
+      const network = {requested: false, failed: false, status: null};
+      page.on('request', request => { if (isPasswordChange(request)) network.requested = true; });
+      page.on('requestfailed', request => { if (isPasswordChange(request)) network.failed = true; });
+      page.on('response', response => { if (isPasswordChange(response.request())) network.status = response.status(); });
+      const changeResponse = page.waitForResponse(response => isPasswordChange(response.request()))
+        .catch(error => ({error}));
+      try {
+        // Activate the native submit button without relying on the modal's pointer geometry.
+        await updatePassword.press('Space');
+        const response = await changeResponse;
+        if ('error' in response) throw response.error;
+        assert.equal(await page.evaluate(() => window.passwordChangeTestEvents?.submitted),true);
+        assert.equal(response.status(),200);
+        const body = await response.json();
+        assert.ok(Object.keys(body).length === 2, 'password change response has only the expected fields');
+        const {status,mustChangePassword} = body;
+        assert.deepEqual({status,mustChangePassword},{status:'ok',mustChangePassword:false});
+      } catch (error) {
+        const formEvents = await page.evaluate(() => window.passwordChangeTestEvents ?? null).catch(() => null);
+        console.error('Password change browser diagnostics', JSON.stringify({formEvents,network}));
+        throw error;
+      }
+      await passwordHeading.waitFor({state:'hidden'});
+      const {rows:changes}=await pool.query(`select old_value,new_value from audit_logs
+        where user_id=$1 and entity_id=$1 and action='Change Password'`,[identities.manager.id]);
+      assert.deepEqual(changes,[{old_value:{mustChangePassword:true},new_value:{mustChangePassword:false}}]);
       let releaseLogout, observeLogout;
       const logoutHeld = new Promise(resolve => {releaseLogout = resolve;});
       const logoutObserved = new Promise(resolve => {observeLogout = resolve;});
@@ -66,7 +117,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Logout'")).rows[0].n,1);
       await page.unroute('**/api/auth/logout');
 
-      const second = await login();
+      const second = await login(nextPassword);
       let releaseRefresh, observedRefresh;
       const heldRefresh = new Promise(resolve => {releaseRefresh = resolve;});
       const refreshObserved = new Promise(resolve => {observedRefresh = resolve;});
@@ -88,7 +139,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       assert.deepEqual(await page.evaluate(() => ['workos_api_token','workos_organization_scope','workos_session'].map(k=>sessionStorage.getItem(k))),[null,null,null]);
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${second}`}})).status,200,
         'failed delivery must not be misrepresented as server revocation');
-      console.log('Actual login/sidebar logout browser journey passed: persisted server revocation, cleared device credentials/scope, late refresh rejection, failed-delivery warning and honest server status.');
+      console.log('Actual login, password change and sidebar logout browser journey passed: audited password requirement change, sign-in with the new credential, persisted revocation, late refresh rejection and unconfirmed logout warning.');
     } finally {await browser?.close();await fixtureServer.close();}
   });
 });

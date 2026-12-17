@@ -8,7 +8,7 @@ import {
 } from './work-approval.mjs';
 
 // These are explicit assertions by the submitting user. In particular, the
-// client-evidence class does not claim that WorkOS contacted or verified a client.
+// client-evidence class does not claim that the application contacted or verified a client.
 export const milestoneEvidenceKinds = ['INTERNAL_ASSERTION', 'CLIENT_EVIDENCE_ASSERTION'];
 export const validMilestoneEvidence = (e, required) => {
   if (

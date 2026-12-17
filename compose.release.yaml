@@ -1,0 +1,10 @@
+services:
+  migrate:
+    build: !reset null
+    image: ${WORKOS_RELEASE_IMAGE:?Set WORKOS_RELEASE_IMAGE to the dockerImageId from the verified release archive}
+    pull_policy: never
+
+  app:
+    build: !reset null
+    image: ${WORKOS_RELEASE_IMAGE:?Set WORKOS_RELEASE_IMAGE to the dockerImageId from the verified release archive}
+    pull_policy: never

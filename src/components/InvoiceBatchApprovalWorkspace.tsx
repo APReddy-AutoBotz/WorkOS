@@ -10,7 +10,10 @@ import {
   type InvoiceApprovalOperation,
 } from '../services/invoiceBatchApprovals';
 import { invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
+import { OverdueMessageFields, StageDeadline } from './StageDeadline';
+import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
@@ -72,6 +75,7 @@ const InvoiceApprovalEngagement = ({
     [approvals, setApprovals] = useState<InvoiceBatchApproval[]>([]),
     [draftNext, setDraftNext] = useState<string | null>(null),
     [approvalNext, setApprovalNext] = useState<string | null>(null),
+    [overdueOnly, setOverdueOnly] = useState(false),
     [effectivePolicy, setEffectivePolicy] = useState<InvoiceBatchPolicy | null>(null),
     [loaded, setLoaded] = useState(false),
     [batchId, setBatchId] = useState(''),
@@ -80,15 +84,18 @@ const InvoiceApprovalEngagement = ({
     [confirmed, setConfirmed] = useState(false),
     [requestReason, setRequestReason] = useState(''),
     [selected, setSelected] = useState(''),
-    [inspected, setInspected] = useState<{
-      approval: InvoiceBatchApproval;
-      batch: InvoiceApprovalSource;
-    } | null>(null),
+    [inspected, setInspected] = useState<Awaited<ReturnType<typeof invoiceBatchApprovals.inspect>> | null>(null),
+    [withdrawnBatchId, setWithdrawnBatchId] = useState<string | null>(null),
     [decision, setDecision] = useState(''),
     [decisionReason, setDecisionReason] = useState(''),
     [withdrawReason, setWithdrawReason] = useState('');
   const [from, setFrom] = useState(''),
     [locale, setLocale] = useState(''),
+    [stageDuration, setStageDuration] = useState(''),
+    [reminderLead, setReminderLead] = useState(''),
+    [escalationUser, setEscalationUser] = useState(''),
+    [overdueTitle, setOverdueTitle] = useState(''),
+    [overdueBody, setOverdueBody] = useState(''),
     [completion, setCompletion] = useState(''),
     [fullLineReversals, setFullLineReversals] = useState(false),
     [namedChargeAdjustments, setNamedChargeAdjustments] = useState(false),
@@ -115,6 +122,7 @@ const InvoiceApprovalEngagement = ({
     setApprovals([]);
     setDraftNext(null);
     setApprovalNext(null);
+    setOverdueOnly(false);
     setEffectivePolicy(null);
     setLoaded(false);
     setBatchId('');
@@ -124,11 +132,17 @@ const InvoiceApprovalEngagement = ({
     setRequestReason('');
     setSelected('');
     setInspected(null);
+    setWithdrawnBatchId(null);
     setDecision('');
     setDecisionReason('');
     setWithdrawReason('');
     setFrom('');
     setLocale('');
+    setStageDuration('');
+    setReminderLead('');
+    setEscalationUser('');
+    setOverdueTitle('');
+    setOverdueBody('');
     setCompletion('');
     setFullLineReversals(false);
     setNamedChargeAdjustments(false);
@@ -196,23 +210,31 @@ const InvoiceApprovalEngagement = ({
     setCorrectionNext(result.nextAfter);
     if(!result.drafts.length)setNotice('No correction drafts on this page.');
   });
-  const load = () =>
+  const load = (recoverBatchId?: string) =>
     void run(async (c) => {
-      const [a, b] = await Promise.all([invoiceBatchApprovals.load(engagementId, c), invoiceDrafts.list(c)]);
+      const [a, b, recovered] = await Promise.all([
+        invoiceBatchApprovals.load(engagementId, c), invoiceDrafts.list(c),
+        recoverBatchId ? invoiceBatchApprovals.source(recoverBatchId, c) : Promise.resolve(null),
+      ]);
+      const draft = recovered?.engagementId === engagementId && recovered.state === 'Draft' ? recovered : null;
       setPolicies(a.policies);
       setApprovals(a.approvals);
       setEffectivePolicy(a.effectivePolicy);
       setPolicyId('');
       setApprovalNext(a.approvalsNext);
+      setOverdueOnly(false);
       setCorrections([]);setCorrectionNext(null);
       setDrafts(b.batches);
       setDraftNext(b.nextAfter);
       setLoaded(true);
-      setBatchId('');
-      setSource(null);
+      setBatchId(draft?.id ?? '');
+      setSource(draft);
       setSelected('');
       setInspected(null);
       setConfirmed(false);
+      setRequestReason('');
+      setWithdrawReason('');
+      if (recoverBatchId && !draft) setNotice('The withdrawn review’s invoice is no longer a Draft. Inspect its current review state.');
     });
   const moreDrafts = () => {
     if (draftNext)
@@ -222,14 +244,17 @@ const InvoiceApprovalEngagement = ({
         setDraftNext(x.nextAfter);
       });
   };
-  const moreApprovals = () => {
-    if (approvalNext)
-      void run(async (c) => {
-        const x = await invoiceBatchApprovals.page(engagementId, approvalNext, c);
-        setApprovals((old) => [...old, ...x.approvals]);
-        setApprovalNext(x.nextAfter);
-      });
-  };
+  const loadApprovals = (after: string | null, overdue: boolean) =>
+    void run(async (c) => {
+      const x = await invoiceBatchApprovals.page(engagementId, after, c, overdue);
+      setApprovals((old) => after ? [...old, ...x.approvals] : x.approvals);
+      setApprovalNext(x.nextAfter);
+      setOverdueOnly(overdue);
+      if (!after) {
+        setSelected('');
+        setInspected(null);
+      }
+    });
   const inspectSource = () => {
     if (batchId)
       void run(async (c) => {
@@ -244,15 +269,20 @@ const InvoiceApprovalEngagement = ({
       void run(async (c) => {
         const x = await invoiceBatchApprovals.inspect(selected, c);
         if (x.batch.engagementId !== engagementId) throw Error('Engagement changed');
-        setInspected({ approval: x.approval, batch: x.batch });
+        setWithdrawReason('');
+        setInspected(x);
       });
+  };
+  const retainRecoveryDraft = (op: InvoiceApprovalOperation, receipt: InvoiceBatchPolicy | InvoiceBatchApproval) => {
+    setWithdrawnBatchId(op.type === 'withdrawal' && 'batchId' in receipt ? receipt.batchId : null);
   };
   const perform = (op: InvoiceApprovalOperation) => {
     if (pending) return;
     void run(async (c) => {
       setPending(op);
       try {
-        await invoiceBatchApprovals.run(op, engagementId, c);
+        const receipt = await invoiceBatchApprovals.run(op, engagementId, c);
+        retainRecoveryDraft(op, receipt);
         setPending(null);
         setLoaded(false);
         setPolicies([]);
@@ -260,7 +290,9 @@ const InvoiceApprovalEngagement = ({
         setApprovals([]);
         setSource(null);
         setInspected(null);
-        setNotice('Operation recorded. Reload the current batch and reviews before another action.');
+        setNotice(op.type === 'withdrawal'
+          ? 'Review withdrawn. Inspect the draft before submitting a fresh review.'
+          : 'Operation recorded. Reload the current batch and reviews before another action.');
       } catch (e) {
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           setPending(null);
@@ -277,12 +309,15 @@ const InvoiceApprovalEngagement = ({
   const reconcile = () => {
     if (pending)
       void run(async (c) => {
-        await invoiceBatchApprovals.run(pending, engagementId, c, true);
+        const receipt = await invoiceBatchApprovals.run(pending, engagementId, c, true);
+        retainRecoveryDraft(pending, receipt);
         setPending(null);
         setLoaded(false);
         setSource(null);
         setInspected(null);
-        setNotice('The original request was confirmed by a read-only receipt. Reload.');
+        setNotice(pending.type === 'withdrawal'
+          ? 'Withdrawal confirmed. Inspect the draft before submitting a fresh review.'
+          : 'The original request was confirmed by a read-only receipt. Reload.');
       });
   };
   const canConfigure = ['commercial.contracts.manage', 'commercial.invoice_approval.manage'].every(
@@ -293,6 +328,9 @@ const InvoiceApprovalEngagement = ({
     ),
     canDecide = ['approvals.view', 'commercial.invoice_approval.decide'].every(hasRatePermission),
     chosen = inspected?.approval;
+  const pendingReview = chosen?.state.status === 'Pending' && inspected?.batch.state === 'Under Review';
+  const canWithdraw = canSubmit && pendingReview && chosen.requesterUserId === inspected.actorUserId &&
+    chosen.activeRole === inspected.activeRole;
   const configure = () => {
     if ((fullLineReversals || namedChargeAdjustments) && new Set(stages.map(s => s.userId.trim().toLowerCase())).size !== stages.length) {
       setNotice('Choose a different reviewer for each correction review stage.');
@@ -305,6 +343,12 @@ const InvoiceApprovalEngagement = ({
       locale,
       templates,
       completionInApp: completion === 'yes',
+      ...(stageDuration ? { stageDueMinutes: Number(stageDuration) } : {}),
+      ...(stageDuration && reminderLead ? { reminderLeadMinutes: Number(reminderLead) } : {}),
+      ...(stageDuration && escalationUser.trim() ? { escalationUserId: escalationUser.trim() } : {}),
+      ...(stageDuration && (overdueTitle || overdueBody) ? {
+        overdueTemplate: { key: 'approval.overdue_or_escalated', subject: overdueTitle, body: overdueBody },
+      } : {}),
       ...(namedChargeAdjustments ? { namedChargeAdjustments:true } : {}),
       ...(fullLineReversals ? { fullLineReversals: true } : {}),
     };
@@ -372,7 +416,7 @@ const InvoiceApprovalEngagement = ({
     });
   };
   const withdraw = () => {
-    if (chosen && chosen.state.status === 'Pending' && withdrawReason.trim().length >= 3)
+    if (canWithdraw && chosen && withdrawReason.trim().length >= 3)
       perform({
         type: 'withdrawal',
         id: chosen.id,
@@ -381,9 +425,14 @@ const InvoiceApprovalEngagement = ({
   };
   return (
     <div className="space-y-3">
-      <button type="button" disabled={busy || !!pending} onClick={load}>
+      <button type="button" disabled={busy || !!pending} onClick={() => load()}>
         Load invoice batches and reviews
       </button>
+      {withdrawnBatchId && canSubmit && !loaded && (
+        <button type="button" disabled={busy || !!pending} onClick={() => load(withdrawnBatchId)}>
+          Inspect withdrawn invoice draft
+        </button>
+      )}
       {notice && <p role="status">{notice}</p>}
       {pending && (
         <div>
@@ -432,6 +481,22 @@ const InvoiceApprovalEngagement = ({
                   onChange={(e) => setLocale(e.target.value)}
                 />
               </label>
+              <label>
+                Invoice review stage duration in minutes (optional)
+                <input type="number" min="1" max="2147483647" step="1" value={stageDuration}
+                  onChange={(e) => setStageDuration(e.target.value)} />
+              </label>
+              {stageDuration && <>
+                <label>Remind invoice approvers before the deadline (minutes, optional)
+                  <input type="number" min="1" max={Number(stageDuration)-1} step="1" disabled={Number(stageDuration)<=1}
+                    value={reminderLead} onChange={(e) => setReminderLead(e.target.value)} />
+                </label>
+                <label>Invoice escalation account ID (optional)
+                  <input value={escalationUser} onChange={(e) => setEscalationUser(e.target.value)} />
+                </label>
+                <OverdueMessageFields enabled subject={overdueTitle} body={overdueBody}
+                  setSubject={setOverdueTitle} setBody={setOverdueBody} />
+              </>}
               <label>
                 Completion in-app
                 <select
@@ -546,6 +611,11 @@ const InvoiceApprovalEngagement = ({
                   }}
                 >
                   <option value="">Choose a Draft</option>
+                  {source?.id === withdrawnBatchId &&
+                    !drafts.some(x => x.id === source.id && x.state === 'Draft') &&
+                    !corrections.some(x => x.id === source.id) && (
+                    <option value={source.id}>{source.id} · {source.currency}</option>
+                  )}
                   {corrections.map(x=><option value={x.id} key={x.id}>Correction · {x.id} · {x.currency}</option>)}
                   {drafts
                     .filter((x) => x.engagementId === engagementId && x.state === 'Draft')
@@ -577,9 +647,7 @@ const InvoiceApprovalEngagement = ({
                     {source.lines.map((x) => (
                       <li key={x.id}>
                         Item {x.itemId} version {x.itemVersion} · event {x.eventId} ·{' '}
-                        {'sourceType' in x && x.sourceType === 'FULL_LINE_REVERSAL' ? `${x.evidence.adjustmentKind ?? 'correction'} for line ${x.evidence.originalLineId} · reversal decision ${x.evidence.decisionId}` : 'sourceType' in x
-                          ? x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment} due ${x.evidence.dueOn} · contract version ${x.evidence.contractVersionId}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed period ${x.evidence.startsOn} through ${x.evidence.endsOn} · contract version ${x.evidence.contractVersionId} · review ${x.evidence.reviewId}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.quantity} at ${x.evidence.unitPrice} · acceptance ${x.evidence.reviewId}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn} · statement ${x.evidence.statementId} · review ${x.evidence.reviewId}` : `milestone ${x.evidence.milestoneId}`
-                          : `snapshot ${x.snapshotId}`}{' '}
+                        {invoiceReviewLineDescription(x)}{' '}
                         · {x.currency} {x.amount}
                       </li>
                     ))}
@@ -626,6 +694,10 @@ const InvoiceApprovalEngagement = ({
               </button>
             </fieldset>
           )}
+          <button type="button" disabled={busy || !!pending} onClick={() => loadApprovals(null, !overdueOnly)}>
+            {overdueOnly ? 'Show all invoice reviews' : 'Show overdue invoice reviews'}
+          </button>
+          {overdueOnly && <p role="status">{approvals.length ? 'Showing overdue invoice review stages.' : 'No overdue invoice reviews for this engagement.'}</p>}
           <label>
             Retained review
             <select
@@ -646,7 +718,7 @@ const InvoiceApprovalEngagement = ({
             </select>
           </label>
           {approvalNext && (
-            <button type="button" disabled={busy || !!pending} onClick={moreApprovals}>
+            <button type="button" disabled={busy || !!pending} onClick={() => loadApprovals(approvalNext, overdueOnly)}>
               More invoice reviews
             </button>
           )}
@@ -663,7 +735,7 @@ const InvoiceApprovalEngagement = ({
                 {inspected.batch.lines.map((x) => (
                   <li key={x.id}>
                     Item {x.itemId} · event {x.eventId} ·{' '}
-                    {'sourceType' in x && x.sourceType==='FULL_LINE_REVERSAL' ? `${x.evidence.adjustmentKind ?? 'correction'} for line ${x.evidence.originalLineId} · reversal decision ${x.evidence.decisionId}` : 'sourceType' in x ? x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment} due ${x.evidence.dueOn} · contract version ${x.evidence.contractVersionId}` : x.sourceType==='MANAGED_SERVICE_PERIOD' ? `fixed period ${x.evidence.startsOn} through ${x.evidence.endsOn} · contract version ${x.evidence.contractVersionId} · review ${x.evidence.reviewId}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.quantity} at ${x.evidence.unitPrice} · acceptance ${x.evidence.reviewId}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn} · statement ${x.evidence.statementId} · review ${x.evidence.reviewId}` : `milestone ${x.evidence.milestoneId}` : `snapshot ${x.snapshotId}`} ·{' '}
+                    {invoiceReviewLineDescription(x)} ·{' '}
                     {x.currency} {x.amount}
                   </li>
                 ))}
@@ -672,6 +744,21 @@ const InvoiceApprovalEngagement = ({
                 Review {chosen?.id} · {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
                 {chosen?.ownerUserId} · preparer {chosen?.preparerUserId}.
               </p>
+              {pendingReview && !chosen.current && (
+                <p role="status">
+                  {canWithdraw
+                    ? 'This review is stale. Withdraw it, inspect the draft again and submit a fresh review under the effective policy.'
+                    : 'This review is stale. The original requester can withdraw it and submit a fresh review.'}
+                </p>
+              )}
+              <StageDeadline deadline={chosen?.stageDeadline} />
+              {chosen && <CanonicalDelegationEvidence bindings={chosen.delegations} transitions={chosen.transitions}/>}
+              {chosen?.stageNoticeDeliveries?.length ? <section aria-label="Invoice stage delivery history">
+                <h4>Invoice stage delivery history</h4>
+                {chosen.stageNoticeDeliveries.map(row => <p key={`${row.stage}/${row.kind}`}>
+                  Stage {row.stage+1} · {row.kind} · {row.status} · Attempts {row.attempts}
+                </p>)}
+              </section> : null}
               {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Decide the inspected stage</legend>
@@ -700,7 +787,7 @@ const InvoiceApprovalEngagement = ({
                   </button>
                 </fieldset>
               )}
-              {canSubmit && chosen?.state.status === 'Pending' && (
+              {canWithdraw && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Withdraw pending review</legend>
                   <label>
@@ -711,7 +798,7 @@ const InvoiceApprovalEngagement = ({
                       onChange={(e) => setWithdrawReason(e.target.value)}
                     />
                   </label>
-                  <button type="button" onClick={withdraw}>
+                  <button type="button" disabled={withdrawReason.trim().length < 3} onClick={withdraw}>
                     Withdraw invoice review
                   </button>
                 </fieldset>

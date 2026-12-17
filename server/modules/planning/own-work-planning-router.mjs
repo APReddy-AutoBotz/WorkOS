@@ -4,11 +4,16 @@ import {z} from 'zod';
 import {validCapacityRange} from '../../../shared/worker-capacity.mjs';
 import {validCapabilityDate} from '../../../shared/workforce-capabilities.mjs';
 import {calculateScopedCapacity} from './worker-capacity-service.mjs';
+import {createOwnWorkActionsHandler} from './own-work-actions.mjs';
+import {createOwnPlannedLoadHandler} from './own-planned-load.mjs';
 export const OWN_WORK_PLANNING_VERSION='own-work-planning/1';
 const date=z.string().refine(validCapabilityDate),hash=z.string().regex(/^[a-f0-9]{64}$/),cursor=z.string().regex(/^\d{4}-\d{2}-\d{2}\|[a-f0-9-]{36}$/i).refine(v=>validCapabilityDate(v.slice(0,10))&&z.string().uuid().safeParse(v.slice(11)).success);
 export const createOwnWorkPlanningRouter=({pool,requireDatabase,requireAuth,requirePermission,buildEmployeeScopeWhere,buildProjectScopeWhere,logError=e=>console.error('Own work planning read failed',e?.code||'UNKNOWN')})=>{
- const router=Router();router.use(requireDatabase,requireAuth,requirePermission('employee_workspace.view'),requirePermission('timesheets.submit'),requirePermission('employees.view'),requirePermission('projects.view'));
- router.get('/',async(req,res)=>{let c,begun=false;try{
+ const router=Router();router.use(requireDatabase,requireAuth,requirePermission('employee_workspace.view'),requirePermission('timesheets.submit'),requirePermission('employees.view'));
+ router.get('/actions',createOwnWorkActionsHandler({pool,buildEmployeeScopeWhere,logError}));
+ router.get('/current-load',requirePermission('projects.view'),
+   createOwnPlannedLoadHandler({pool,buildEmployeeScopeWhere,buildProjectScopeWhere,logError}));
+ router.get('/',requirePermission('projects.view'),async(req,res)=>{let c,begun=false;try{
   const parsed=z.object({startsOn:date,endsOn:date,afterAssignment:z.string().min(1).max(200).optional(),beforeWork:cursor.optional(),expectedOwnerKey:hash.optional()}).strict().refine(v=>validCapacityRange(v.startsOn,v.endsOn)).safeParse(req.query);if(!parsed.success){res.status(400).json({error:'Choose an explicit period of at most366 ISO dates and valid page cursors.',code:'OWN_WORK_PLANNING_INVALID'});return;}
   const q=parsed.data;c=await pool.connect();await c.query('begin isolation level repeatable read');begun=true;const p=[],ew=buildEmployeeScopeWhere(req,p,'e');p.push(req.user.sub);const worker=(await c.query(`select e.id,e.employee_id code,e.name,e.status from users u join employees e on e.id=u.employee_record_id where ${ew} and u.id=$${p.length}`,p)).rows[0];
   if(!worker){await c.query('rollback');begun=false;res.status(409).json({error:'The authenticated account has no worker binding available in this scope. Select the linked scope or request the normal account-linking process.',code:'OWN_WORKER_UNAVAILABLE'});return;}

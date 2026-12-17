@@ -1,2 +1,6 @@
 * text=auto
 *.md text eol=lf whitespace=-trailing-space
+
+# The migration ledger fingerprints these committed bytes.
+server/schema.sql text eol=lf
+server/migrations/*.sql text eol=lf

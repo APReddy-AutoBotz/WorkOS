@@ -6,6 +6,19 @@ import {commercialFixture, migrateCommercialDatabase, seedCommercialIdentities, 
 import {runMigrations} from '../server/migration-runner.mjs';
 import {randomUUID} from 'node:crypto';
 
+async function readContractCreationEvidence(pool, id) {
+  const {rows}=await pool.query(`
+    select a.id,a.user_id,a.active_role,a.source,a.organization_id,a.legal_entity_id,a.operation_id,a.correlation_id,
+      a.old_value,a.new_value,e.id as event_id,e.actor_id,e.active_role as event_role,e.operation_id as event_operation,
+      e.correlation_id as event_correlation,e.before_value,e.after_value,e.reason as protected_reason
+    from audit_logs a join commercial_draft_events e on e.id=a.new_value->>'commercialEventId'
+      and (e.organization_id,e.legal_entity_id,e.entity_id,e.action)=(a.organization_id,a.legal_entity_id,a.entity_id,a.action)
+    where a.module='Commercial Drafting' and a.entity_type='Contract' and a.action='Create Draft' and a.entity_id=$1`,[id]);
+  assert.equal(rows.length,1);
+  return rows[0];
+}
+
+
 for (const historical082p of [false,true]) await withCommercialDatabase(async source => {
   if (historical082p) {
     await withCommercialMigrationsThrough('082p_wos06_retainer_credit',rootDir=>runMigrations({pool:source.pool,rootDir,logger:{log(){}}}));
@@ -26,13 +39,17 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
     assert.equal(saved.status,201);
     contractId = saved.body.id;
   });
+  const sourceEvidence = await readContractCreationEvidence(source.pool,contractId);
   const profile = {skills:[{skill:'Synthetic recovery skill',proficiency:'Experienced'}],certifications:[],availabilityNote:null};
   if (historical082p) {
     await source.pool.query(`insert into workforce_capability_versions(id,organization_id,legal_entity_id,employee_id,sequence,contract_version,
       profile,actor_id,active_role,source,reason) values($1,$2,$3,$4,1,'workforce-capabilities/1',$5,$6,'Admin','Web','Synthetic historical archive')`,
       [randomUUID(),commercialFixture.organizationId,commercialFixture.legalEntityId,commercialFixture.ownerId,profile,identities.manager.id]);
   }
-  await verifyRestoredArchive(source,historical082p ? '082p archive recovery' : 'Commercial contract recovery',async (target,expected) => {
+  await verifyRestoredArchive(source,historical082p ? '082p archive recovery' : 'Commercial contract recovery',async target => {
+    assert.deepEqual(await readContractCreationEvidence(target.pool,contractId),sourceEvidence);
+    await target.pool.query(`insert into user_permission_grants(user_id,permission_key)
+      select $1,unnest($2::text[]) on conflict do nothing`,[identities.reader.id,['audit.view','reports.export']]);
     await withCommercialApi({...target, identities}, async ({request}) => {
       if (historical082p) assert.deepEqual((await target.pool.query('select profile from workforce_capability_versions')).rows,[{profile}]);
       const read = await request('/contracts/'+contractId,{identity:identities.reader});
@@ -42,13 +59,39 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
       assert.equal((await request('/workspace',{identity:identities.reader,scope:{
         organizationId:commercialFixture.organizationId,legalEntityId:commercialFixture.otherLegalEntityId,
       }})).status,403);
-      const created = await request('/contracts', {
-        method: 'POST', body: {...input, number: 'SYN-RECOVERED', name: 'After recovery'},
-      });
+      const postRestore = {...input,number:'SYN-RECOVERED',name:'After recovery',reason:'Synthetic post-restore reason'};
+      const created = await request('/contracts', {method:'POST',body:postRestore});
       assert.equal(created.status, 201);
       assert.notEqual(created.body.id, contractId);
-      const audit = await target.pool.query('select count(*)::int count from public.audit_logs');
-      assert.ok(audit.rows[0].count > expected.audit_logs.count);
+      const audit=await readContractCreationEvidence(target.pool,created.body.id);
+      assert.deepEqual([audit.user_id,audit.actor_id,audit.active_role,audit.event_role,audit.source,
+        audit.organization_id,audit.legal_entity_id],
+        [identities.manager.id,identities.manager.id,identities.manager.role,identities.manager.role,'Web',
+          commercialFixture.organizationId,commercialFixture.legalEntityId]);
+      const operation=created.response.headers.get('x-operation-id'),correlation=created.response.headers.get('x-correlation-id');
+      assert.ok(operation && correlation);
+      assert.deepEqual([audit.operation_id,audit.event_operation,audit.correlation_id,audit.event_correlation],
+        [operation,operation,correlation,correlation]);
+      assert.equal(audit.old_value,null);
+      assert.equal(audit.before_value,null);
+      assert.deepEqual(audit.new_value,{commercialEventId:audit.event_id,snapshot:'after'});
+      assert.deepEqual(audit.after_value,created.body);
+      assert.equal(audit.protected_reason,postRestore.reason);
+
+      const history=await request('/api/v1/audit-logs',{identity:identities.reader});
+      assert.equal(history.status,200);
+      const rows=history.body.filter(row=>[sourceEvidence.id,audit.id].includes(row.id));
+      assert.equal(rows.length,2);
+      assert.deepEqual(rows.find(row=>row.id===audit.id).new_value,audit.new_value);
+      assert.equal((await request('/api/v1/audit-logs',{identity:identities.denied})).status,403);
+      const csv=await request('/api/v1/audit-logs/export',{method:'POST',identity:identities.reader,body:{rowIds:rows.map(row=>row.id)}});
+      assert.equal(csv.status,200);
+      assert.equal(csv.body.recordCount,2);
+      assert.ok(csv.body.csv.includes(created.body.id));
+      for (const content of [JSON.stringify(rows),csv.body.csv]) {
+        assert(!content.includes(postRestore.value));
+        assert(!content.includes(postRestore.reason));
+      }
     });
   },{historical082p,checkHistoricalMismatch:!historical082p});
 });

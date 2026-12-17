@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {chromium} from 'playwright';
+import {journeyFixture as fixture, withImportAuditJourney} from './support/import-audit-journey.mjs';
+
+const employeeCode = 'SYN-PILOT-IMPORT-WORKER';
+const employeeName = 'Synthetic buyer import worker';
+const clientId = 'synthetic-pilot-import-client';
+const clientName = 'Synthetic buyer import client';
+const projectCode = 'SYN-PILOT-IMPORT-PROJECT';
+const allocationId = 'synthetic-pilot-import-allocation';
+const sourceNamespace = 'synthetic-pilot-cutover';
+const externalId = 'SYN-PILOT-TIME-001';
+const correctionId = 'SYN-PILOT-TIME-002';
+const previewActions = {
+  employees: 'Dry Run Employee Master Import',
+  clients: 'Dry Run Client Import',
+  projects: 'Dry Run Project Import',
+  allocations: 'Dry Run Allocation Control Import',
+  timesheets: 'Dry Run Timesheet Import',
+};
+const fixtureTime = Date.now();
+const day = (offset) => new Date(fixtureTime + offset * 86_400_000).toISOString().slice(0, 10);
+const firstWeek = day(-7);
+const secondWeek = day(-14);
+
+await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, reviewer}) => {
+  async function request(path, {
+    method = 'GET', identity = producer, legalEntityId = fixture.legalEntityId, body, idempotencyKey,
+  } = {}) {
+    const response = await fetch(browserUrl + path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${identity.token}`,
+        'X-Organization-Id': fixture.organizationId,
+        'X-Legal-Entity-Id': legalEntityId,
+        ...(body && {'Content-Type': 'application/json'}),
+        ...(idempotencyKey && {'Idempotency-Key': idempotencyKey}),
+      },
+      body: body && JSON.stringify(body),
+    });
+    return {response, body: await response.json()};
+  }
+
+  const count = async () => (await pool.query(`select
+    (select count(*)::int from employees where employee_id=$1) workers,
+    (select count(*)::int from clients where id=$2) clients,
+    (select count(*)::int from projects where project_code=$3) projects,
+    (select count(*)::int from project_allocations where id=$4) assignments,
+    (select count(*)::int from timesheets t join employees e on e.id=t.employee_id
+      where e.employee_id=$1) timesheets,
+    (select count(*)::int from work_entry_source_claims where namespace=$5) source_claims`,
+    [employeeCode, clientId, projectCode, allocationId, sourceNamespace])).rows[0];
+
+  const batches = [];
+  async function importRows(route, schemaVersion, rows, outcomes = {}) {
+    const {valid = rows.length, errors = [], status = 'Success', transform = rows => rows} = outcomes;
+    const fileName = route === 'employees' ? 'Employee Master import.csv' : `synthetic-pilot-${route}.csv`;
+    const apply = (dryRun, idempotencyKey = randomUUID()) => request(`/api/v1/imports/${route}/apply`, {
+      method: 'POST', idempotencyKey, body: {fileName, schemaVersion, dryRun, rows: transform(rows, dryRun)},
+    });
+    const before = await count();
+    const preview = await apply(true);
+    assert.equal(preview.response.status, 200, JSON.stringify(preview.body));
+    assert.deepEqual([preview.body.status, preview.body.validRows, preview.body.errorRows], ['Dry Run', valid, errors.length], JSON.stringify(preview.body));
+    assert.deepEqual(await count(), before, `${route} preview preserves business data`);
+    const key = randomUUID();
+    const applied = await apply(false, key);
+    assert.equal(applied.response.status, 200, JSON.stringify(applied.body));
+    assert.deepEqual([applied.body.status, applied.body.validRows, applied.body.errorRows], [status, valid, errors.length], JSON.stringify(applied.body));
+    assert.deepEqual(applied.body.errors.map(({code}) => code), errors);
+    for (const [result, expectedStatus] of [[preview, 'Dry Run'], [applied, status]]) {
+      const operationId = result.response.headers.get('x-operation-id');
+      const correlationId = result.response.headers.get('x-correlation-id');
+      const batchId = result.body.log.id;
+      assert.ok(operationId && correlationId && batchId);
+      const {rows: receipts} = await pool.query(`select user_id, active_role, organization_id, legal_entity_id,
+        operation_id, correlation_id, import_batch_id, import_processing_result, new_value
+        from audit_logs where entity_type='ImportBatch' and entity_id=$1 and action=$2`,
+      [batchId, expectedStatus === 'Dry Run' ? previewActions[route] : 'Record Import Batch Outcome']);
+      assert.equal(receipts.length, 1, `${route} outcome receipt for ${expectedStatus}`);
+      const receipt = receipts[0];
+      assert.deepEqual([receipt.user_id, receipt.active_role, receipt.organization_id, receipt.legal_entity_id,
+        receipt.operation_id, receipt.correlation_id, receipt.import_batch_id, receipt.import_processing_result],
+      [producerId, 'Admin', fixture.organizationId, fixture.legalEntityId, operationId, correlationId, batchId, expectedStatus]);
+      assert.deepEqual([receipt.new_value.schemaVersion, receipt.new_value.totalRows,
+        receipt.new_value.validRows, receipt.new_value.errorRows], [schemaVersion, rows.length, valid, errors.length]);
+      batches.push(batchId);
+    }
+    const after = await count();
+    const replay = await apply(false, key);
+    assert.equal(replay.response.status, 200, JSON.stringify(replay.body));
+    const {replayed, ...retained} = replay.body;
+    const {replayed: original, ...firstResult} = applied.body;
+    assert.deepEqual(retained, firstResult);
+    if (route === 'employees') assert.deepEqual([original, replayed], [false, true]);
+    assert.deepEqual(await count(), after, `${route} replay preserves reconciled counts`);
+    return applied.body;
+  }
+
+  const initialPassword = randomBytes(24).toString('base64url') + 'Aa!9';
+  await importRows('employees', 'employee-master/1', [{
+    employeeId: employeeCode, name: employeeName, email: 'synthetic-pilot-worker@example.test',
+    designation: 'Analyst', department: 'Delivery', country: 'US', primaryCountryDirectorId: 'director-journey',
+    utilizationEligible: true, standardWeeklyHours: 40, joiningDate: day(-28), status: 'Active',
+  }], {transform: (rows, dryRun) => rows.map(row => ({...row,
+    ...(dryRun ? {initialPasswordPresent: true} : {initialPassword}),
+  }))});
+  const {rows: [employee]} = await pool.query('select id from employees where employee_id=$1', [employeeCode]);
+  assert.ok(employee);
+
+  await importRows('clients', 'client-master/1', [{
+    id: clientId, name: clientName, accountOwnerId: fixture.managerId, status: 'Active',
+  }]);
+  await importRows('projects', 'project-master/1', [{
+    projectCode, name: 'Synthetic buyer import project', clientId, client: clientName, managerId: fixture.managerEmployeeId,
+    startDate: day(-21), endDate: day(28), status: 'Active', projectType: 'Delivery', billable: true, country: 'US',
+  }]);
+  const {rows: [project]} = await pool.query('select id from projects where project_code=$1', [projectCode]);
+  assert.ok(project);
+  await importRows('allocations', 'allocation-control/1', [{
+    id: allocationId, employeeId: employee.id, projectId: project.id, percentage: 60, roleOnProject: 'Analyst',
+    startDate: day(-21), endDate: day(14), billable: true, status: 'Active',
+  }]);
+
+  for (const [periodId, weekEnd] of [['synthetic-pilot-01', secondWeek], ['synthetic-pilot-02', firstWeek]]) {
+    await pool.query(`insert into reporting_periods
+      (id,organization_id,legal_entity_id,code,name,starts_on,ends_on,status,frequency)
+      values ($1,$2,$3,$1,'Synthetic buyer reporting week',$4::date-6,$4,'Open','Weekly')`,
+    [periodId, fixture.organizationId, fixture.legalEntityId, weekEnd]);
+  }
+
+  const workRow = (worker, week, hours, id) => ({
+    employeeId: worker, weekEnding: week, date: week, projectId: projectCode, workType: 'Project Work',
+    hours, billable: true, status: 'Submitted', sourceNamespace, externalWorklogId: id,
+  });
+  const first = workRow(employeeCode, firstWeek, 4, externalId);
+  const unresolved = workRow('SYN-PILOT-WORKER-MISSING', secondWeek, 2, correctionId);
+  await importRows('timesheets', 'timesheet-import/1', [first, unresolved], {
+    valid: 1, errors: ['WORKLOG_WORKER_MAPPING_MISSING'], status: 'Partial',
+  });
+  assert.deepEqual(await count(), {workers: 1, clients: 1, projects: 1, assignments: 1, timesheets: 1, source_claims: 1});
+  await importRows('timesheets', 'timesheet-import/1', [{...unresolved, employeeId: employeeCode}]);
+  assert.deepEqual(await count(), {workers: 1, clients: 1, projects: 1, assignments: 1, timesheets: 2, source_claims: 2});
+
+  const {rows: ledger} = await pool.query(`select e.id employee, c.id client, p.id project, a.id allocation,
+    t.id timesheet, t.week_ending::text week, t.status, t.total_hours::text total, t.billable_hours::text billable,
+    w.id entry_id, w.hours::text entry_hours, w.project_id entry_project, s.external_id
+    from employees e join project_allocations a on a.employee_id=e.id and a.organization_id=e.organization_id
+      and a.legal_entity_id=e.legal_entity_id
+    join projects p on p.id=a.project_id and p.organization_id=a.organization_id and p.legal_entity_id=a.legal_entity_id
+    join clients c on c.id=p.client_id and c.organization_id=p.organization_id and c.legal_entity_id=p.legal_entity_id
+    join timesheets t on t.employee_id=e.id and t.organization_id=e.organization_id and t.legal_entity_id=e.legal_entity_id
+    join timesheet_entries w on w.timesheet_id=t.id and w.project_id=p.id
+    join work_entry_source_claims s on s.timesheet_id=t.id and s.organization_id=t.organization_id
+      and s.legal_entity_id=t.legal_entity_id
+    where e.employee_id=$1 and s.namespace=$2 order by t.week_ending desc`, [employeeCode, sourceNamespace]);
+  assert.deepEqual(ledger.map(row => [row.employee, row.client, row.project, row.allocation, row.entry_project,
+    row.week, row.status, Number(row.total), Number(row.billable), Number(row.entry_hours), row.external_id]), [
+    [employee.id, clientId, project.id, allocationId, project.id, firstWeek, 'Submitted', 4, 4, 4, externalId],
+    [employee.id, clientId, project.id, allocationId, project.id, secondWeek, 'Submitted', 2, 2, 2, correctionId],
+  ]);
+
+  const utilizationPath = '/api/reports/actual-utilization?date=' + firstWeek;
+  const submitted = await request(utilizationPath);
+  assert.equal(submitted.response.status, 200, JSON.stringify(submitted.body));
+  assert.equal(submitted.body.rows.find(row => row.id === employee.id)?.latest_approved_week, null);
+  for (const {timesheet} of ledger) {
+    const decision = await request(`/api/timesheets/${timesheet}/status`, {method: 'PATCH', body: {status: 'Approved'}});
+    assert.equal(decision.response.status, 200, JSON.stringify(decision.body));
+  }
+  const {rows: [approved]} = await pool.query(`select
+    count(*)::int weeks, sum(billable_hours)::int hours from timesheets
+    where employee_id=$1 and status='Approved'`, [employee.id]);
+  assert.deepEqual(approved, {weeks: 2, hours: 6});
+  const utilization = await request(utilizationPath);
+  assert.equal(utilization.response.status, 200);
+  const reported = utilization.body.rows.find(row => row.id === employee.id);
+  assert.ok(reported);
+  assert.deepEqual([Number(reported.planned_utilization), Number(reported.actual_utilization),
+    reported.active_project_count, reported.latest_approved_week.slice(0, 10), utilization.body.expectedWeeklyHours],
+  [60, 10, 1, firstWeek, 40]);
+
+  const localHistory = await request('/api/import-export-logs');
+  assert.equal(localHistory.response.status, 200);
+  assert.deepEqual(localHistory.body.map(row => row.id).sort(), batches.sort());
+  const otherScope = {identity: reviewer, legalEntityId: fixture.otherLegalEntityId};
+  const otherHistory = await request('/api/import-export-logs', otherScope);
+  assert.equal(otherHistory.response.status, 200);
+  assert.deepEqual(otherHistory.body, []);
+  const otherUtilization = await request(utilizationPath, otherScope);
+  assert.equal(otherUtilization.response.status, 200);
+  assert.deepEqual(otherUtilization.body.rows, []);
+
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage();
+    await page.addInitScript(({token, session, scope}) => {
+      sessionStorage.setItem('workos_api_token', token);
+      sessionStorage.setItem('workos_session', JSON.stringify(session));
+      sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+    }, producer);
+    const reportResponse = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/reports/data-quality');
+    await page.goto(browserUrl + '/reports/data-quality');
+    const report = await reportResponse;
+    assert.equal(report.status(), 200);
+    const quality = await report.json();
+    assert.equal(quality.totalRecords, 2, 'the seeded manager and imported worker are the complete scoped population');
+    const workerIssues = quality.issues.filter(row => row.entity_id === employee.id);
+    assert.ok(workerIssues.some(row => row.issue_type === 'Demo data remnant'));
+    const linkedRows = new Set([allocationId, ...ledger.map(row => row.entry_id)]);
+    assert.ok(!quality.issues.some(row => linkedRows.has(row.entity_id)),
+      'valid imported assignments and approved entries have no date or coverage issues');
+    await page.getByRole('heading', {name: 'Data Quality', exact: true}).waitFor();
+    await page.getByRole('row').filter({hasText: employeeName}).first().waitFor();
+    const otherQuality = await request('/api/reports/data-quality', otherScope);
+    assert.equal(otherQuality.response.status, 200);
+    assert.equal(otherQuality.body.totalRecords, 0);
+    assert.deepEqual(otherQuality.body.issues, []);
+    console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped receipts.');
+  } finally {
+    await browser.close();
+  }
+});

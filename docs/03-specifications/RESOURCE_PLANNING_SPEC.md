@@ -28,6 +28,8 @@ In production planning, annual available hours sum daily capacity for the calend
 - Actual: approved included work divided by effective available capacity.
 - Forecast: future approved/planned assignments over configured horizons.
 
+Employee self-service shows current planned load for the UTC date from the server. It uses the same effective capacity, dated project authority and fixed-hours distribution as planning. If a required source is unavailable in the worker scope, the combined load is unavailable. Eligible capacity of zero has no utilization percentage. Assignment cards display the original unit.
+
 Reports identify bench, underload, overload, unstaffed demand and roll-off using explicit thresholds and as-of dates.
 
 ## Lifecycle and history

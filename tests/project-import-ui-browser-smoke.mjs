@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
@@ -30,20 +30,17 @@ const assertNoFailureReferences = async () => {
     'fresh requests and successful results clear failed attempt references');
 };
 const syntheticHistoryByScope = new Map();
-let deferNextGenericLogWrite = false;
-let resolveGenericLogWriteStarted;
-let releaseGenericLogWrite;
-let genericLogWriteStarted = Promise.resolve();
-let genericLogWriteGate = Promise.resolve();
+let deferNextCatalogExport = false;
+let releaseCatalogExport;
+let catalogExportGate = Promise.resolve();
 let deferNextScopeValidation = false;
 let resolveScopeValidationStarted;
 let releaseScopeValidation;
 let scopeValidationStarted = Promise.resolve();
 let scopeValidationGate = Promise.resolve();
-const prepareDeferredGenericLogWrite = () => {
-  deferNextGenericLogWrite = true;
-  genericLogWriteStarted = new Promise(resolve => { resolveGenericLogWriteStarted = resolve; });
-  genericLogWriteGate = new Promise(resolve => { releaseGenericLogWrite = resolve; });
+const prepareDeferredCatalogExport = () => {
+  deferNextCatalogExport = true;
+  catalogExportGate = new Promise(resolve => { releaseCatalogExport = resolve; });
 };
 const prepareDeferredScopeValidation = () => {
   deferNextScopeValidation = true;
@@ -64,6 +61,9 @@ const delayedErrorApplyRequestSeen = new Promise(resolve => { delayedErrorApplyR
 page.on('pageerror', error => pageErrors.push(error.message));
 await page.addInitScript(() => {
   sessionStorage.setItem('workos_api_token', 'synthetic-token');
+  sessionStorage.setItem('workos_session', JSON.stringify({id:'synthetic-import-user',userName:'synthetic-import-user',
+    name:'Synthetic import operator',email:'synthetic-import-operator@example.test',availableRoles:['Admin'],
+    role:'Admin',permissionRole:'Admin',permissions:['imports.manage','reports.export']}));
   if (!sessionStorage.getItem('workos_organization_scope')) {
     sessionStorage.setItem('workos_organization_scope', JSON.stringify({organizationId: 'org-synthetic', legalEntityId: 'entity-synthetic'}));
   }
@@ -167,19 +167,25 @@ await page.route('**/api/**', async route => {
     }])});
     return;
   }
+  if (path === '/api/reports/employee-directory/export' && request.method() === 'POST') {
+    assert.deepEqual(request.postDataJSON(), {});
+    const entity = request.headers()['x-legal-entity-id'];
+    const csv = 'id,name\n' + entity + ',Synthetic employee';
+    const file = {fileName:'employees.csv',formatVersion:'workos.employee-directory/1',
+      sourceDate:'2026-01-01',generatedAt:'2026-01-01T00:00:00Z',recordCount:1,
+      sha256:createHash('sha256').update(csv).digest('hex'),csv};
+    if (deferNextCatalogExport) {
+      deferNextCatalogExport = false;
+      await catalogExportGate;
+    }
+    try { await route.fulfill({status:200,json:file}); }
+    catch { /* A full-page scope reload may cancel this in-flight export. */ }
+    return;
+  }
   if (path === '/api/import-export-logs' && request.method() === 'POST') {
     genericLogWrites += 1;
     genericLogBodies.push(request.postDataJSON());
-    if (deferNextGenericLogWrite) {
-      deferNextGenericLogWrite = false;
-      resolveGenericLogWriteStarted();
-      await genericLogWriteGate;
-    }
-    try {
-      await route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify({id: 'unexpected-log'})});
-    } catch {
-      // A full-page scope reload may cancel this synthetic in-flight request.
-    }
+    await route.fulfill({status:200,json:{id:'unexpected-log'}});
     return;
   }
   if (path === '/api/import-export-logs') {
@@ -780,35 +786,43 @@ try {
   await page.getByText('The previous-scope import apply may have completed. Switch back to the original scope and check Import History before retrying.', {exact: true}).waitFor();
   await page.getByRole('region', {name: 'Import / Export History'}).getByText('projects-scope-pending.csv', {exact: true}).waitFor();
   await page.getByRole('button', {name: 'Data Exports'}).click();
-  prepareDeferredGenericLogWrite();
-  const exportDownload = page.waitForEvent('download', {timeout: 5000});
+  const catalogueDownloads = [];
+  page.on('download',file=>catalogueDownloads.push(file));
+  prepareDeferredCatalogExport();
+  const catalogRequest = () => page.waitForRequest(request=>new URL(request.url()).pathname==='/api/reports/employee-directory/export');
+  const scopeSelector = page.getByLabel('Organization context');
+  const originalCatalogScope = await scopeSelector.inputValue();
+  const alternateCatalogScope = originalCatalogScope === 'org-synthetic:entity-synthetic'
+    ? 'org-synthetic-next:entity-synthetic-next' : 'org-synthetic:entity-synthetic';
+  const firstCatalogRequest = catalogRequest();
   await page.getByTitle('Download Employee Master Export').click();
-  await genericLogWriteStarted;
-  assert.equal((await exportDownload).suggestedFilename(), 'employees.csv',
-    'the synthetic export starts downloading before the saved-history request resolves');
+  assert.equal((await firstCatalogRequest).headers()['x-legal-entity-id'], originalCatalogScope.split(':')[1]);
   const scopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-  await page.getByLabel('Organization context').selectOption('org-synthetic-next:entity-synthetic-next');
+  await scopeSelector.selectOption(alternateCatalogScope);
   await scopeReload;
-  releaseGenericLogWrite();
+  releaseCatalogExport();
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_import_export_scope_switch_notice')), null,
     'the export warning survives the real organization selector reload and is consumed');
 
   await page.goto(`${baseUrl}/tests/fixtures/project-import-ui.html?view=reports`);
   await page.getByLabel('Organization context').waitFor();
-  prepareDeferredGenericLogWrite();
-  const reportDownload = page.waitForEvent('download', {timeout: 5000});
+  prepareDeferredCatalogExport();
+  const secondCatalogRequest = catalogRequest();
   await page.getByRole('button', {name: 'CSV'}).first().click();
-  await genericLogWriteStarted;
-  assert.equal((await reportDownload).suggestedFilename(), 'employees.csv',
-    'the Reports Center export starts downloading before the saved-history request resolves');
+  assert.equal((await secondCatalogRequest).headers()['x-legal-entity-id'], alternateCatalogScope.split(':')[1]);
   const reportScopeReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-  await page.getByLabel('Organization context').selectOption('org-synthetic:entity-synthetic');
+  await scopeSelector.selectOption(originalCatalogScope);
   await reportScopeReload;
-  releaseGenericLogWrite();
+  releaseCatalogExport();
   await page.getByText('An export was in progress when the organization/entity scope changed. It may have been canceled or downloaded under the original scope; check Import History there before retrying.', {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem('workos_import_export_scope_switch_notice')), null,
     'the Reports Center export warning survives the real organization selector reload and is consumed');
+  const nextDownload = page.waitForEvent('download', {timeout: 5000});
+  await page.getByRole('button', {name: 'CSV'}).first().click();
+  assert.equal((await nextDownload).suggestedFilename(), 'employees.csv');
+  assert.equal(catalogueDownloads.length, 1, 'only the new-scope export reaches the browser');
+  assert.equal(genericLogWrites, 0, 'server exports already recorded history');
   assert.deepEqual(pageErrors, []);
   console.log('Employee, project, client, allocation, and timesheet import browser smoke passed: first-result Employee retries, server preview gates, stable retries, fresh keys, saved diagnostics, and invalid-row no-apply cases.');
 } finally {

@@ -6,15 +6,40 @@ import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,
 import {workPermissions} from './support/work-assignment-test.mjs';
 import {seedCategory,categoryCatalog} from './support/work-category-test.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url)),path='/api/v1/work-categories/catalogs';
-await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercialDatabase(pool);const{identities,today}=await seedCategory(pool);await withCommercialApi({databaseUrl,identities},async({baseUrl:apiUrl,request,tokenFor})=>{
+
+class CategoryFixtureDateChanged extends Error {}
+
+const runJourney = () => withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercialDatabase(pool);const{identities,today}=await seedCategory(pool);await withCommercialApi({databaseUrl,identities},async({baseUrl:apiUrl,request,tokenFor})=>{
+ const assertFixtureDate = serverDate => {
+  assert.match(serverDate,/^\d{4}-\d{2}-\d{2}$/);
+  if (serverDate > today) throw new CategoryFixtureDateChanged(`Work category fixture day ${today} elapsed before the server read on ${serverDate}.`);
+  assert.equal(serverDate,today,'The browser fixture and server use the same UTC day');
+ };
+ const checkFixtureDate = async () => {
+  const catalog = await request(path);
+  assert.equal(catalog.status,200,JSON.stringify(catalog.body));
+  assertFixtureDate(catalog.body.serverDate);
+ };
  assert.equal((await request('/api/allocations',{method:'POST',body:{employee_id:f.ownerId,project_id:f.projectId,percentage:20,start_date:today,end_date:today,billable:true,status:'Active'}})).status,200);assert.equal((await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:null,enabledModes:['daily','weekly']}})).status,201);
  const fixtureServer=await startFixtureServer({root,fixtures:['work-category'],apiUrl,publicEnv:{VITE_APP_MODE:'production',VITE_ALLOW_TEST_FALLBACK:'false'}});let browser;
  try{const baseUrl=fixtureServer.url;browser=await chromium.launch({headless:true});const make=async identity=>{const c=await browser.newContext({viewport:{width:1800,height:1200},timezoneId:'Pacific/Kiritimati'});await c.addInitScript(({session,scope,token})=>{sessionStorage.setItem('workos_session',JSON.stringify(session));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);},{session:{id:identity===identities.reader?f.ownerId:identity.id,employeeId:identity.employeeId??identity.id,name:'Synthetic category operator',role:identity.role,permissionRole:identity.role,permissions:identity===identities.reader?['timesheets.submit','projects.view','employees.view']:workPermissions},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identity)});const p=await c.newPage();p.setDefaultTimeout(20000);return{c,p};},admin=await make(identities.manager),worker=await make(identities.reader),errors=[],external=[];for(const p of[admin.p,worker.p]){p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==baseUrl)external.push(r.url());});}const reply=(p,path,method='POST')=>p.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()===method),mutate=async(p,name,path='/api/timesheets',method='POST')=>{const r=reply(p,path,method);await p.getByRole('button',{name,exact:true}).click();const v=await r;assert.equal(v.status(),200,await v.text());return v.json();};
- await admin.p.goto(baseUrl+'/tests/fixtures/work-category.html');await admin.p.getByRole('button',{name:'Configure work categories',exact:true}).click();const panel=admin.p.getByRole('region',{name:'Work categories',exact:true});await panel.getByText('No catalog: legacy work remains unmapped.',{exact:true}).waitFor();assert.equal(await panel.getByLabel('Category catalog action',{exact:true}).inputValue(),'');await panel.getByLabel('Category catalog action',{exact:true}).selectOption('on');
+ await admin.p.goto(baseUrl+'/tests/fixtures/work-category.html');
+ const [initialCatalog] = await Promise.all([
+  reply(admin.p,path,'GET'),
+  admin.p.getByRole('button',{name:'Configure work categories',exact:true}).click(),
+ ]);
+ assert.equal(initialCatalog.status(),200,await initialCatalog.text());
+ assertFixtureDate((await initialCatalog.json()).serverDate);
+ const panel=admin.p.getByRole('region',{name:'Work categories',exact:true});await panel.getByText('No catalog: legacy work remains unmapped.',{exact:true}).waitFor();assert.equal(await panel.getByLabel('Category catalog action',{exact:true}).inputValue(),'');await panel.getByLabel('Category catalog action',{exact:true}).selectOption('on');
  // The real settings form creates all seven explicitly entered definitions.
  for(let i=0;i<categoryCatalog.categories.length;i++){const c=categoryCatalog.categories[i];await panel.getByRole('button',{name:'Add category definition',exact:true}).click();const row=panel.getByRole('group',{name:`Category definition ${i+1}`,exact:true});await row.getByLabel('Stable code',{exact:true}).fill(c.code);await row.getByLabel('Category label',{exact:true}).fill(c.label);await row.getByLabel('Category kind',{exact:true}).selectOption(c.kind);await row.getByLabel('Active definition',{exact:true}).selectOption(String(c.active));for(const context of c.contexts)await row.getByLabel(context.replaceAll('_',' '),{exact:true}).check();await row.getByLabel('Billability constraint',{exact:true}).selectOption(c.billability);await row.getByLabel('Utilization inclusion input',{exact:true}).selectOption(String(c.includeInUtilization));}
- await panel.getByLabel('Category Weekly activation date',{exact:true}).selectOption(today);await panel.getByLabel('Category adoption reason',{exact:true}).fill('Synthetic seven-kind browser adoption');let pending=reply(admin.p,path);await panel.getByRole('button',{name:'Append category catalog',exact:true}).click();const adopted=await pending;assert.equal(adopted.status(),201,await adopted.text());await panel.getByRole('button',{name:'Reload categories',exact:true}).click();await panel.getByText(/Catalog 1, effective/).waitFor();
- await worker.p.goto(baseUrl+'/tests/fixtures/work-category.html');const ready=()=>worker.p.getByRole('button',{name:'Save Draft',exact:true}).waitFor({state:'visible'});await ready();await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('daily');const opts=await worker.p.getByLabel('Work date',{exact:true}).locator('option').allTextContents();const selected=await worker.p.getByLabel('Work date',{exact:true}).inputValue();assert.match(opts[Number(selected)],new RegExp(today));
+ await panel.getByLabel('Category Weekly activation date',{exact:true}).selectOption(today);await panel.getByLabel('Category adoption reason',{exact:true}).fill('Synthetic seven-kind browser adoption');let pending=reply(admin.p,path);await panel.getByRole('button',{name:'Append category catalog',exact:true}).click();const adopted=await pending;
+ if (adopted.status() === 409 && (await adopted.json()).code === 'WORK_CATEGORY_STALE') await checkFixtureDate();
+ assert.equal(adopted.status(),201,await adopted.text());await panel.getByRole('button',{name:'Reload categories',exact:true}).click();await panel.getByText(/Catalog 1, effective/).waitFor();
+ await worker.p.goto(baseUrl+'/tests/fixtures/work-category.html');const ready=()=>worker.p.getByRole('button',{name:'Save Draft',exact:true}).waitFor({state:'visible'});await ready();await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('daily');const opts=await worker.p.getByLabel('Work date',{exact:true}).locator('option').allTextContents();const selected=await worker.p.getByLabel('Work date',{exact:true}).inputValue();
+ const selectedDay = opts[Number(selected)] ?? '';
+ if (!selectedDay.includes(today)) await checkFixtureDate();
+ assert.match(selectedDay,new RegExp(today));
  const dayName=['Saturday','Sunday','Monday','Tuesday','Wednesday','Thursday','Friday'][Number(selected)];let row=worker.p.locator('tbody tr').first();await row.getByLabel('Category '+dayName,{exact:true}).selectOption('BILL');await row.getByPlaceholder('0.0',{exact:true}).fill('1');await worker.p.getByRole('button',{name:'Add Client Misc Task',exact:true}).click();row=worker.p.locator('tbody tr').last();await row.getByPlaceholder('Client Name...',{exact:true}).fill('Synthetic descriptive category client');await row.getByLabel('Category '+dayName,{exact:true}).selectOption('NONBILL');await row.getByPlaceholder('0.0',{exact:true}).fill('0.5');await worker.p.getByRole('button',{name:'Add Non-client Work',exact:true}).click();row=worker.p.locator('tbody tr').last();await row.getByLabel('Category '+dayName,{exact:true}).selectOption('CAT0');let saved=await mutate(worker.p,'Save Draft');await worker.p.getByText('Draft timesheet saved.',{exact:true}).waitFor();assert.equal(saved.entries.length,3);assert.deepEqual(saved.entries.map(e=>e.category_code),['BILL','NONBILL','CAT0']);const original=saved.entries.map(e=>({code:e.category_code,ref:e.category_reference,type:e.work_type,hours:e.hours}));await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('weekly');saved=await mutate(worker.p,'Save Draft');assert.deepEqual(saved.entries.map(e=>({code:e.category_code,ref:e.category_reference,type:e.work_type,hours:e.hours})),original);await worker.p.getByRole('button',{name:'Reload work',exact:true}).click();await ready();await worker.p.getByRole('region',{name:'Preserved off-grid entries',exact:true}).getByText(/Synthetic CAT0/).waitFor();
  // A valid partial initial period ends today: named API submit, real approver rejection,
  // named API correction/resubmit, real approver approval and retained UI inspection.
@@ -26,4 +51,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await admin.c.close();await worker.c.close();
  }finally{await browser?.close();await fixtureServer.close();}
 });});
+
+try {
+ await runJourney();
+} catch (error) {
+ if (!(error instanceof CategoryFixtureDateChanged)) throw error;
+ console.log(`${error.message} Repeating once with a fresh disposable database.`);
+ await runJourney();
+}
 console.log('Category actual settings seven-kind adoption, named Employee daily and whole-header weekly Drafts with hidden weekend/zero preservation, actual CSV preview/apply, named API submit/correct and real approver rejection/approval/retained history passed. Synthetic session/navigation only; no fake clock, UI-submission or UAT claim.');

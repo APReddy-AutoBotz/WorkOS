@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {riskNoticePolicyAuditValues} from './risk-notice-policy-audit.mjs';
 
 export const retainerRiskConfigureGrant='commercial.retainer_risk.configure';
 const policyFields=`id,version,effective_from::text "effectiveFrom",locale,title,body,
@@ -34,7 +35,8 @@ export async function retainerRiskPolicy(client,req,input,audit) {
     returning ${policyFields}`,[id,...scope,input.expectedVersion+1,input.effectiveFrom,input.manager.userId,input.manager.role,
     input.finance.userId,input.finance.role,input.locale,input.title,input.body,actor,role,req.operationId,input.reason]);
   await audit(client,req,{module:'Commercial Notifications',action:'Configure Retainer Risk Notices',entityType:'Retainer Risk Policy',
-    entityId:id,details:'Versioned retainer version notice policy.',oldValue:last?{policyId:last.id}:null,newValue:{policyId:id},source:'Web',
+    entityId:id,details:'Versioned retainer version notice policy.',source:'Web',
+    ...await riskNoticePolicyAuditValues(client,'retainer',saved,last,req.organizationScope),
     reason:'Approved recipient configuration and reason retained on the scoped policy.'});
   return {versionId:req.params.id,latest:saved};
 }

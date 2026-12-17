@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
 import {fail} from './contracts.mjs';
+import {riskRoutingAssignmentAuditValues} from './risk-routing-assignment-audit.mjs';
 
 export const assignmentCommand=z.object({
   expectedVersion:z.number().int().nonnegative(),engagementIds:z.array(z.string().min(1).max(200)).max(200)
@@ -30,7 +31,8 @@ export async function orderAssignments(client,req,command,audit) {
       await client.query(`insert into po_risk_engagement_assignments(id,organization_id,legal_entity_id,purchase_order_id,version,engagement_ids,actor_id,active_role,operation_id,reason)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,[id,...scope,version+1,ids,req.user.sub,req.user.activeRole,req.operationId,command.reason]);
       await audit(client,req,{module:'Commercial Notifications',action:'Assign PO Risk Engagements',entityType:'Purchase Order Risk Assignment',
-        entityId:id,oldValue:last?{versionId:last.id}:null,newValue:{versionId:id},details:'Scoped engagement relationships retained in the assignment version.',
+        entityId:id,details:'Scoped engagement relationships retained in the assignment version.',
+        ...await riskRoutingAssignmentAuditValues(client,'purchase_order',id,last,req.organizationScope),
         reason:'Buyer reason retained on the protected assignment.'});
     }
     return orderAssignments(client,req);

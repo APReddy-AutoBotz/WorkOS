@@ -2,6 +2,7 @@ import {startPeriodicWorker} from '../../runtime-lifecycle.mjs';
 import {randomUUID} from 'node:crypto';
 import {evaluateRetainerRisks} from './retainer-risk-register.mjs';
 import {processRiskTransaction} from './fixed-fee-risk-worker.mjs';
+import {enqueueCommercialRiskChannels} from '../notifications/protected-approval-channel-queue.mjs';
 
 async function evaluateNext(client) {
   const {rows:[v]}=await client.query(`select v.id,v.organization_id,v.legal_entity_id,v.contract_id,c.number,v.version,
@@ -58,6 +59,7 @@ async function dispatchNext(client) {
     }
     await client.query('update retainer_risk_dispatch set attempts=attempts+1,policy_id=$2,delivered_at=clock_timestamp(),failure=null where event_id=$1',
       [event.id,policy.id]);
+    await enqueueCommercialRiskChannels(client, 'RetainerRisk', event);
     // The receipt-set constraint requires the final dispatch row and every recipient.
     await client.query('set constraints all immediate');
   } catch {

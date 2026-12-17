@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {syntheticCredential} from './support/synthetic-values.mjs';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {adminService, employeeService} from '../src/services/api.ts';
+import {adminService} from '../src/services/api.ts';
 import {resetBackendCheck} from '../src/services/apiClient.ts';
 import {filterAcceptedImportRows, redactCredentialEchoes} from '../src/lib/importOperation.ts';
 import {downloadAuditedCsv, downloadReportExport} from '../src/lib/reportExport.ts';
@@ -31,6 +32,13 @@ let historyWriteStarted = Promise.resolve();
 let historyWriteGate = Promise.resolve();
 let failNextAuditWrite = false;
 const downloadedFiles = [];
+const generatedBlobs = [];
+let controlledUtilizationExport;
+let controlledCatalogExport;
+let catalogResponseStarted;
+let mismatchedCatalogDigest = false;
+const employeeCsv = 'id,name\nsynthetic-worker,Synthetic Employee';
+const utilizationCsv = '"employeeId","sourceDate"\n"SYN-1","2026-12-08"';
 globalThis.document = {createElement: () => ({
   click() { downloadedFiles.push(this.download); },
   href: '',
@@ -38,7 +46,10 @@ globalThis.document = {createElement: () => ({
 })};
 const originalCreateObjectURL = URL.createObjectURL;
 const originalRevokeObjectURL = URL.revokeObjectURL;
-URL.createObjectURL = () => 'blob:synthetic-export';
+URL.createObjectURL = value => {
+  generatedBlobs.push(value);
+  return 'blob:synthetic-export';
+};
 URL.revokeObjectURL = () => {};
 const prepareDeferredHealthCheck = () => {
   deferNextHealthCheck = true;
@@ -61,6 +72,21 @@ globalThis.fetch = async (url, init = {}) => {
   }
   const body = JSON.parse(init.body);
   calls.push({url, init, body});
+  if (url === '/api/reports/employee-directory/export') {
+    if (controlledCatalogExport) {
+      catalogResponseStarted();
+      await controlledCatalogExport;
+    }
+    return Response.json({formatVersion:'workos.employee-directory/1',fileName:'employees.csv',
+      sourceDate:'2026-12-08',generatedAt:'2026-12-08T15:00:00.000Z',recordCount:1,
+      sha256:mismatchedCatalogDigest ? '0'.repeat(64) : createHash('sha256').update(employeeCsv).digest('hex'),csv:employeeCsv});
+  }
+  if (url === '/api/reports/utilization-analysis/export') {
+    if (controlledUtilizationExport) await controlledUtilizationExport;
+    return Response.json({formatVersion:'workos.utilization-analysis/1', fileName:'Synthetic-utilization-report.csv',
+      sourceDate:'2026-12-08', generatedAt:'2026-12-08T15:00:00.000Z', recordCount:1,
+      sha256:'0'.repeat(64), csv:utilizationCsv});
+  }
   if (url === '/api/import-export-logs' && failNextAuditWrite) {
     failNextAuditWrite = false;
     calls.at(-1).failed = true;
@@ -321,29 +347,57 @@ assert.equal(await unconfirmedCsvExport, 'history-unconfirmed',
 assert.deepEqual(downloadedFiles, ['scope-bound-export.csv', 'audit-unconfirmed-export.csv', 'unconfirmed-export.csv']);
 
 sessionValues.set('workos_organization_scope', JSON.stringify(originalScope));
-const originalEmployeeGetAll = employeeService.getAll;
-let resolveEmployeeReadStarted;
-let resolveEmployeeRows;
-const employeeReadStarted = new Promise(resolve => { resolveEmployeeReadStarted = resolve; });
-employeeService.getAll = () => {
-  resolveEmployeeReadStarted();
-  return new Promise(resolve => { resolveEmployeeRows = resolve; });
-};
-try {
-  const scopeBoundReportExport = downloadReportExport('master_emp');
-  await employeeReadStarted;
-  sessionValues.set('workos_organization_scope', JSON.stringify({organizationId: 'org-export-changed', legalEntityId: 'entity-export-changed'}));
-  resolveEmployeeRows([]);
-  assert.equal(await scopeBoundReportExport, 'cancelled',
-    'an export whose scoped read finishes after a scope change is discarded before download or history write');
-} finally {
-  employeeService.getAll = originalEmployeeGetAll;
-}
+sessionValues.set('workos_session', JSON.stringify({id:'synthetic-user',userName:'synthetic-exporter',
+  role:'Admin',permissionRole:'Admin',permissions:['reports.view_utilization','reports.export']}));
+const startedCatalogExport = new Promise(resolve=>{ catalogResponseStarted=resolve; });
+let releaseCatalogExport;
+controlledCatalogExport = new Promise(resolve=>{ releaseCatalogExport=resolve; });
+const scopeBoundReportExport = downloadReportExport('master_emp');
+await startedCatalogExport;
+const originalDownloadCount = downloadedFiles.length;
+sessionValues.set('workos_organization_scope', JSON.stringify({organizationId:'org-export-changed',legalEntityId:'entity-export-changed'}));
+releaseCatalogExport();
+assert.equal(await scopeBoundReportExport,'cancelled');
+assert.equal(downloadedFiles.length,originalDownloadCount);
+const [catalogCall] = calls.filter(call=>call.url==='/api/reports/employee-directory/export');
+assert.deepEqual(catalogCall.body,{});
+assert.equal(catalogCall.init.headers['X-Legal-Entity-Id'],originalScope.legalEntityId);
+
+controlledCatalogExport = undefined;
+sessionValues.set('workos_organization_scope', JSON.stringify(originalScope));
+mismatchedCatalogDigest = true;
+await assert.rejects(downloadReportExport('master_emp'),/export could not be confirmed/);
+assert.equal(downloadedFiles.length,originalDownloadCount);
+mismatchedCatalogDigest = false;
+assert.equal(await downloadReportExport('master_emp'),'completed');
+assert.equal(downloadedFiles.at(-1),'employees.csv');
+assert.equal(await generatedBlobs.at(-1).text(),employeeCsv);
 assert.equal(calls.filter(call => call.url === '/api/import-export-logs').length, 3,
   'the completed export and two intentional audit-failure cases each write a scoped history row');
 assert.equal(calls.filter(call => call.url === '/api/audit-events').length, 0,
   'history and audit are persisted by one server command');
 assert.equal(calls.filter(call => call.url === '/api/import-export-logs' && call.failed).length, 2);
+
+resetBackendCheck();
+assert.equal(await downloadReportExport('util_report'),'completed');
+assert.equal(downloadedFiles.at(-1),'Synthetic-utilization-report.csv');
+assert.equal(await generatedBlobs.at(-1).text(),utilizationCsv);
+const utilizationCalls=()=>calls.filter(call=>call.url==='/api/reports/utilization-analysis/export');
+assert.equal(utilizationCalls().length,1);
+assert.deepEqual(utilizationCalls()[0].body,{});
+assert.equal(utilizationCalls()[0].init.headers['X-Legal-Entity-Id'],originalScope.legalEntityId);
+assert.equal(calls.filter(call=>call.url==='/api/import-export-logs').length,3,'the server records utilization history before returning bytes');
+
+const oldDownloadCount=downloadedFiles.length;
+let releaseUtilization;
+controlledUtilizationExport=new Promise(resolve=>{releaseUtilization=resolve;});
+const switchedUtilization=downloadReportExport('util_report');
+await Promise.resolve();
+assert.equal(utilizationCalls().length,2);
+sessionValues.set('workos_organization_scope',JSON.stringify({organizationId:'org-next',legalEntityId:'scope-next'}));
+releaseUtilization();
+assert.equal(await switchedUtilization,'cancelled');
+assert.equal(downloadedFiles.length,oldDownloadCount);
 
 URL.createObjectURL = originalCreateObjectURL;
 URL.revokeObjectURL = originalRevokeObjectURL;

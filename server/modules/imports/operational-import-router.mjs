@@ -8,9 +8,9 @@ import {resolveWorkSourceIdentityAliases} from '../../../shared/work-source-iden
 import {validateWorkSourceReplacement} from '../work-capture/work-source-identity.mjs';
 import {readSubmissionTiming,assertSubmissionTiming} from '../work-capture/submission-deadline.mjs';
 import {prospectiveImportOvertimeWarnings} from '../work-capture/overtime-policy.mjs';
-import {checkDuplicateEntries,readDuplicateEntryCheck} from '../work-capture/duplicate-entry-check.mjs';
-import {createCsvWorklogProvider} from './worklog-provider.mjs';
-import {resolveWorkEntryMetadataReplacement,readWorkEvidenceAudit} from '../work-capture/work-evidence.mjs';
+import {createCsvWorklogProvider,worklogMappingCodes} from './worklog-provider.mjs';
+import {recordAppliedImportBatch} from './import-batch-audit.mjs';
+import {resolveWorkEntryMetadataReplacement, readWorkEntryAudit, workEntryAudit} from '../work-capture/work-evidence.mjs';
 import {validateCapturePolicy,assertCaptureReplacementPeriods} from '../work-capture/capture-policy.mjs';
 import {canonicalHours,sumHours} from '../work-capture/work-hours.mjs';
 import {lockWorkPolicy,validateAssignmentPolicy,validateWorkEntries,assertWorkActorScope,assertTimesheetEditable,validateImportWorkStatus,retainWorkSubmission,WorkPolicyError} from '../work-capture/assignment-work-policy.mjs';
@@ -43,6 +43,18 @@ const responseFromBatch = (row, versioned) => ({
   ...(Array.isArray(row.capture_warnings)?{captureWarnings:row.capture_warnings}:{}),
   log: versioned ? row : legacyImportLog(row),
 });
+
+async function worklogCandidatesVisible(client,req,candidates,employeeId) {
+  for (const {id} of candidates) {
+    try {
+      await assertWorkActorScope(client,req,employeeId ?? id,employeeId ? id : null);
+    } catch (error) {
+      if (error instanceof WorkPolicyError && error.code === 'WORK_SCOPE_DENIED') return false;
+      throw error;
+    }
+  }
+  return true;
+}
 
 const optionalImportEnum = values => z.preprocess(
   value => typeof value === 'string' && value.trim() === '' ? undefined : value,
@@ -194,7 +206,6 @@ export const createOperationalImportRouter = ({
   attachImportErrorSourceIdentifiers,
   isAfterToday,
   isWorkDateInsideWeek,
-  toIsoDate,
   round1,
   getSetting,
   assertReportingPeriodAllows,
@@ -207,7 +218,7 @@ export const createOperationalImportRouter = ({
 }) => {
   const requiredFunctions = [requireDatabase, requireAuth, requirePermission, audit, parseBoolean,
     collectDuplicateImportRows, resolveImportApplyRowNumbers, attachImportErrorSourceIdentifiers,
-    isAfterToday, isWorkDateInsideWeek, toIsoDate, round1, getSetting, assertReportingPeriodAllows, sendReportingPeriodError, logError];
+    isAfterToday, isWorkDateInsideWeek, round1, getSetting, assertReportingPeriodAllows, sendReportingPeriodError, logError];
   if (!pool || typeof pool.connect !== 'function'
       || !requiredFunctions.every(value => typeof value === 'function')
       || typeof importErrorRowSchema?.safeParse !== 'function'
@@ -300,7 +311,7 @@ export const createOperationalImportRouter = ({
         }
 
         const previous = row.id
-          ? (await client.query(`select pa.* from project_allocations pa
+          ? (await client.query(`select pa.*,pa.start_date::text,pa.end_date::text from project_allocations pa
             join projects p on p.id=pa.project_id and p.organization_id=pa.organization_id
             join employees e on e.id=pa.employee_id and e.organization_id=pa.organization_id
             where pa.id=$1 and pa.organization_id=$2 and pa.legal_entity_id=$3 and p.legal_entity_id=$3 and e.legal_entity_id=$3 limit 1`,
@@ -344,8 +355,8 @@ export const createOperationalImportRouter = ({
             for (const staged of stagedAllocationChanges) {
               if (staged.previous?.status === 'Active'
                   && staged.previous.employee_id === employee.id
-                  && toIsoDate(staged.previous.start_date) <= row.endDate
-                  && toIsoDate(staged.previous.end_date) >= row.startDate) {
+                  && staged.previous.start_date <= row.endDate
+                  && staged.previous.end_date >= row.startDate) {
                 total -= parseFloat(staged.previous.percentage || 0);
               }
               if (staged.employeeId === employee.id && staged.next.status === 'Active'
@@ -400,7 +411,7 @@ export const createOperationalImportRouter = ({
             comments = excluded.comments,
             updated_at = now()
           where project_allocations.organization_id=excluded.organization_id and project_allocations.legal_entity_id=excluded.legal_entity_id
-          returning *
+          returning *,start_date::text,end_date::text
         `, [
           previous?.id || row.id || null,
           employee.id,
@@ -450,6 +461,7 @@ export const createOperationalImportRouter = ({
       `, [importBatchId, parsed.data.fileName, status, totalRows, saved, errors.length,
         errors.length ? JSON.stringify(responseErrors) : null, req.user.username, scope.organizationId,
         scope.legalEntityId, versioned ? parsed.data.schemaVersion : null, dryRun,assignmentPolicyWarnings.length?JSON.stringify(assignmentPolicyWarnings):null]);
+      if (!dryRun) await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Allocation Control CSV');
       if (versioned) await persistIdempotency({client, scope, context: idempotency, channel, requestHash});
       await client.query('commit');
       transactionOpen = false;
@@ -531,31 +543,49 @@ export const createOperationalImportRouter = ({
           rowErrors.push({rowNumber, field: 'date', message: `Entry work date ${row.date} must fall within the seven-day period ending ${row.weekEnding}.`});
         }
 
-        const employee = (await client.query(`
+        const {rows:employeeMatches} = await client.query(`
           select id, employee_id, name, status
           from employees
           where (id = $1 or employee_id = $1)
             and organization_id = $2 and legal_entity_id = $3
-
-          limit 1
-        `, [row.employeeId, scope.organizationId, scope.legalEntityId])).rows[0];
+          limit 2 for share
+        `, [row.employeeId, scope.organizationId, scope.legalEntityId]);
+        const employee = employeeMatches.length === 1 ? employeeMatches[0] : null;
         const key = employee ? weekKey(employee.id, row.weekEnding) : null;
-        if (!employee) rowErrors.push({rowNumber, field: 'employeeId', message: 'Timesheet must reference an active employee.'});
+        if (employeeMatches.length > 1) {
+          // The unresolved row may belong to either week. Do not replace either with a partial import.
+          for (const match of employeeMatches) invalidWeeks.add(weekKey(match.id, row.weekEnding));
+        }
+        if (!employee) {
+          const ambiguous = employeeMatches.length > 1 && await worklogCandidatesVisible(client,req,employeeMatches);
+          rowErrors.push({rowNumber, field:'employeeId',
+            ...((ambiguous || versioned) && {code:ambiguous ? worklogMappingCodes.worker.ambiguous : worklogMappingCodes.worker.missing}),
+            message:ambiguous ? 'The worker reference matches more than one record. Use an unambiguous worker ID or code.'
+              : 'Timesheet must reference an active employee.'});
+        }
 
         let project = null;
         if (row.workType === 'Project Work') {
-          if (!row.projectId) rowErrors.push({rowNumber, field: 'projectId', message: 'Project Work entries require a project.'});
-          else {
-            project = (await client.query(`
+          if (row.projectId) {
+            const {rows:projectMatches} = await client.query(`
               select id, name, status
               from projects
               where (id = $1 or project_code = $1)
                 and organization_id = $2 and legal_entity_id = $3
-
-              limit 1
-            `, [row.projectId, scope.organizationId, scope.legalEntityId])).rows[0];
-            if (!project) rowErrors.push({rowNumber, field: 'projectId', message: 'Project Work entries must reference active, proposed, or on-hold projects.'});
-
+              limit 2 for share
+            `, [row.projectId, scope.organizationId, scope.legalEntityId]);
+            if (projectMatches.length === 1) project = projectMatches[0];
+            else {
+              const ambiguous = projectMatches.length > 1 && employee &&
+                await worklogCandidatesVisible(client,req,projectMatches,employee.id);
+              rowErrors.push({rowNumber, field:'projectId',
+                ...((ambiguous || versioned) && {code:ambiguous ? worklogMappingCodes.project.ambiguous : worklogMappingCodes.project.missing}),
+                message:ambiguous ? 'The project reference matches more than one record. Use an unambiguous project ID or code.'
+                  : 'Project Work entries must reference active, proposed, or on-hold projects.'});
+            }
+          } else {
+            rowErrors.push({rowNumber, field:'projectId',...(versioned && {code:worklogMappingCodes.project.missing}),
+              message:'Project Work entries require a project.'});
           }
         }
         if (row.workType === 'Client Misc Task' && !row.clientName) rowErrors.push({rowNumber, field: 'clientName', message: 'Client Misc Task entries require a client name.'});
@@ -621,14 +651,13 @@ export const createOperationalImportRouter = ({
           continue;
         }
         let policyEntries,submissionTiming,sourceKeys;
-        let previous,previousEvidence,previousDuplicateCheck;
+        let previous, previousEntries;
         try {
           if(group.entries.length>100)throw new WorkPolicyError('WORK_ENTRY_LIMIT','A work period may contain at most 100 entries.');
           await lockWorkPolicy(client,req,[group.employee.id]);
           previous=(await client.query('select * from timesheets where organization_id = $1 and legal_entity_id = $2 and employee_id = $3 and week_ending = $4 for update',[scope.organizationId,scope.legalEntityId,group.employee.id,group.weekEnding])).rows[0];
           assertTimesheetEditable(previous);
-          previousEvidence=await readWorkEvidenceAudit(client,previous?.id);
-          previousDuplicateCheck=await readDuplicateEntryCheck(client,previous?.id);
+          previousEntries = await readWorkEntryAudit(client, previous?.id);
           await assertCaptureReplacementPeriods(client,req,previous?.id);
           policyEntries=await validateWorkEntries(client,req,group.employee.id,group.entries.map(entry=>({project_id:entry.projectId,work_type:entry.workType,client_name:entry.clientName,category:entry.category,category_code:entry.categoryCode,remark:entry.remark,evidence_url:entry.evidenceUrl,work_reference:entry.workReference,source_identity:entry.sourceIdentity,work_date:entry.workDate,hours:entry.hours,billable:entry.billable})));
           policyEntries=await applyWorkCategories(client,req,group.employee.id,await resolveWorkEntryMetadataReplacement(client,previous?.id,policyEntries));
@@ -686,15 +715,15 @@ export const createOperationalImportRouter = ({
           timesheet=(await client.query("update timesheets set status='Submitted',submitted_at=now(),updated_at=now() where id=$1 returning *",[timesheet.id])).rows[0];
           await retainWorkSubmission(client,req,{...timesheet,week_ending:group.weekEnding},savedEntries,'Timesheet Import CSV');
           if(typeof upsertWorkApproval!=='function')throw new Error('Work import submission requires an approval writer.');
-          await upsertWorkApproval(client,req,{entityType:'Timesheet',entityId:String(timesheet.id),subjectEmployeeId:group.employee.id,requesterId:group.employee.id,requesterName:group.employee.name,status:'Pending',source:'Timesheet Import CSV'});
+          await upsertWorkApproval(client,req,{entityType:'Timesheet',entityId:String(timesheet.id),subjectEmployeeId:group.employee.id,requesterId:group.employee.id,requesterName:group.employee.name,status:'Pending',source:'Timesheet Import CSV',importBatchId});
         }
         await audit(client, req, {
           module: 'Import',
           action: previous ? 'Import Update Timesheet' : 'Import Create Timesheet',
           entityType: 'Timesheet',
           entityId: String(timesheet.id),
-          oldValue: previous?{...previous,entryEvidence:previousEvidence,duplicateEntryCheck:previousDuplicateCheck}:null,
-          newValue: {...timesheet,entryEvidence:savedEntries.map(entry=>({id:entry.id,evidence_url:entry.evidence_url,work_reference:entry.work_reference,source_identity:entry.source_identity,...(entry.category_reference?{category_code:entry.category_code,category_reference:entry.category_reference}:{})})),duplicateEntryCheck:checkDuplicateEntries(savedEntries)},
+          oldValue: previous ? {...previous, ...previousEntries} : null,
+          newValue: {...timesheet, ...workEntryAudit(savedEntries)},
           details: `${previous ? 'Updated' : 'Created'} ${group.status} timesheet for ${group.employee.employee_id}, week ending ${group.weekEnding} from ${parsed.data.fileName}`,
           reason: group.rejectionReason,
           source: 'Timesheet Import CSV',
@@ -724,6 +753,7 @@ export const createOperationalImportRouter = ({
       `, [importBatchId, parsed.data.fileName, status, totalRows, validEntryRows, errors.length,
         errors.length ? JSON.stringify(responseErrors) : null, req.user.username, scope.organizationId,
         scope.legalEntityId, versioned ? parsed.data.schemaVersion : null, dryRun, JSON.stringify(captureWarnings),JSON.stringify(deadlineGroups),JSON.stringify({version:'work-source/1',mode:dryRun?'preview':'apply',linkedEntries:stagedSourceKeys.size})]);
+      if (!dryRun) await recordAppliedImportBatch(audit, client, req, logResult.rows[0], 'Timesheet Import CSV');
       if (versioned) await persistIdempotency({client, scope, context: idempotency, channel, requestHash});
       await client.query('commit');
       transactionOpen = false;

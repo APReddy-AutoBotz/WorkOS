@@ -3,8 +3,8 @@ import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { KPIStrip } from '../components/ui/KPIStrip';
 import { Badge } from '../components/ui/Badge';
-import { timesheetService, adminService, utilizationReportService } from '../services/api';
-import type { Employee, TimesheetSummary, KPIData, SystemSettings } from '../types';
+import { timesheetService, adminService, utilizationReportService, type ActualWorklogFilters } from '../services/api';
+import type { Employee, TimesheetSummary, KPIData, SystemSettings, UtilizationReport } from '../types';
 import { ApiClientError, resetBackendCheck } from '../services/apiClient';
 import {
   Download,
@@ -22,20 +22,15 @@ import { cn } from '../lib/utils';
 import { getUtilizationEligibleEmployees } from '../services/calculations';
 import { formatHours, formatPercent, roundMetric } from '../lib/format';
 import { downloadAuditedCsv } from '../lib/reportExport';
+import { downloadCsvText } from '../lib/csv';
+import { captureRateContext, hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
+import {
+  actualWorklogFilename, actualWorklogSelection, approvedWorklogPercent as approvedPercent,
+  matchesWorklogMonth, matchesWorklogSearch, matchesWorklogStatus, worklogPercent as logPercent,
+  worklogPercentLabel as logPercentLabel,
+} from '../../shared/actual-worklog-report.mjs';
 
-function approvedPercent(hours: number, count: number, weeklyHours: number | undefined) {
-  if (!weeklyHours || !Number.isFinite(weeklyHours) || weeklyHours <= 0 || count <= 0 || !Number.isFinite(hours)) return null;
-  return hours / (count * weeklyHours) * 100;
-}
-function logPercent(sheet: TimesheetSummary, weeklyHours: number | undefined) {
-  return sheet.status === 'Approved' ? approvedPercent(sheet.billableHours, 1, weeklyHours) : null;
-}
-function logPercentLabel(sheet: TimesheetSummary, actual: number | null) {
-  if (sheet.status !== 'Approved') return 'Not approved';
-  return actual === null ? 'Unavailable' : formatPercent(actual);
-}
-
-function MissingLogWorkers({ workers }: { workers: Employee[] }) {
+function MissingLogWorkers({ workers }: { workers: Pick<Employee,'id'|'name'>[] }) {
   const [page, setPage] = useState<number | null>(null);
   const pageSize = 25;
   if (!workers.length) return null;
@@ -56,10 +51,18 @@ function MissingLogWorkers({ workers }: { workers: Employee[] }) {
 }
 
 type ActualStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
-type ActualSnapshot = { employees: Employee[]; timesheets: TimesheetSummary[]; settings: SystemSettings };
+type ActualSnapshot = {
+  employees: Employee[];
+  timesheets: TimesheetSummary[];
+  settings: SystemSettings;
+  unavailablePlans: NonNullable<UtilizationReport['unavailablePlans']>;
+  sourceDate: string;
+  localDemo?: true;
+};
 type ActualResult = {
   generation: number;
-} & ({ status: 'ready'; snapshot: ActualSnapshot } | { status: Exclude<ActualStatus, 'ready'>; snapshot: null });
+} & ({ status: 'ready'; snapshot: ActualSnapshot; context: RateContext | null }
+  | { status: Exclude<ActualStatus, 'ready'>; snapshot: null });
 
 // Keep the existing report, timesheet (including employee names) and settings readers.
 export const readActualUtilization = async (): Promise<ActualSnapshot> => {
@@ -73,7 +76,8 @@ export const readActualUtilization = async (): Promise<ActualSnapshot> => {
   if (!report || !Array.isArray(report.rows) || !Array.isArray(timesheets) || !settings) {
     throw new TypeError('Report response unavailable');
   }
-  return { employees: report.rows, timesheets, settings };
+  return { employees: report.rows, timesheets, settings, unavailablePlans: report.unavailablePlans ?? [],
+    sourceDate:report.sourceDate, localDemo:report.localDemo };
 };
 
 export const ActualUtilizationStatus = ({ status, retry }: { status: ActualStatus; retry: () => void }) => {
@@ -105,13 +109,19 @@ export const ActualUtilization = () => {
   const [result, setResult] = useState<ActualResult>({ status: 'loading', generation: 0, snapshot: null });
   const requestVersion = useRef(0);
   const mounted = useRef(false);
+  const exportInFlight = useRef(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const loadReport = useCallback(() => {
     // Invalidate before rerender so previously captured export callbacks also fail closed.
     const generation = ++requestVersion.current;
     setResult({ status: 'loading', generation, snapshot: null });
+    setExportError('');
     const current = () => mounted.current && generation === requestVersion.current;
+    const context = captureRateContext(current);
     void Promise.resolve().then(() => current() ? readActualUtilization() : null).then(snapshot => {
-      if (current() && snapshot) setResult({ status: 'ready', generation, snapshot });
+      if (current() && snapshot && (!context || isRateContextCurrent(context)))
+        setResult({ status: 'ready', generation, snapshot, context });
     }).catch(error => {
       if (!current()) return;
       const status = error instanceof ApiClientError
@@ -126,8 +136,10 @@ export const ActualUtilization = () => {
   const employees = snapshot?.employees || [];
   const timesheets = snapshot?.timesheets || [];
   const settings = snapshot?.settings || null;
-  const hasData = status === 'ready' && (employees.length > 0 || timesheets.length > 0);
-  const canExport = status === 'ready' && mounted.current && result.generation === requestVersion.current;
+  const hasData = status === 'ready' && (employees.length > 0 || timesheets.length > 0 || Boolean(snapshot?.unavailablePlans.length));
+  const canExport = result.status === 'ready' && mounted.current && result.generation === requestVersion.current
+    && !exporting && (result.snapshot.localDemo === true || Boolean(result.context
+      && isRateContextCurrent(result.context) && hasRatePermission('reports.export')));
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [statusFilter, setStatusFilter] = useState<'Consolidated' | 'Approved Only' | 'Pending Review'>('Consolidated');
@@ -135,7 +147,19 @@ export const ActualUtilization = () => {
   useEffect(() => {
     mounted.current = true;
     loadReport();
-    return () => { mounted.current = false; requestVersion.current += 1; };
+    const invalidate = () => {
+      const generation = ++requestVersion.current;
+      setResult({status:'loading',generation,snapshot:null});
+      setExportError('');
+    };
+    window.addEventListener('workos:organization-scope-switch-requested', invalidate);
+    window.addEventListener('workos:organization-scope-changed', loadReport);
+    return () => {
+      window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
+      window.removeEventListener('workos:organization-scope-changed', loadReport);
+      mounted.current = false;
+      requestVersion.current += 1;
+    };
   }, [loadReport]);
 
   const monthOptions = useMemo(() => {
@@ -153,23 +177,24 @@ export const ActualUtilization = () => {
     }
   }, [monthOptions, selectedMonth]);
 
-  const periodTimesheets = useMemo(() => selectedMonth === 'all' ? timesheets :
-    timesheets.filter(sheet => sheet.weekEnding.startsWith(selectedMonth)), [timesheets, selectedMonth]);
+  const reportMonth = selectedMonth === 'all' || monthOptions.some(option => option.value === selectedMonth)
+    ? selectedMonth : monthOptions[0]?.value ?? 'all';
+  const periodTimesheets = useMemo(() => timesheets.filter(sheet => matchesWorklogMonth(sheet, reportMonth)),
+    [timesheets, reportMonth]);
   const eligibleWorkers = useMemo(() => getUtilizationEligibleEmployees(employees), [employees]);
   const missingWorkers = useMemo(() => {
     const logged = new Set(periodTimesheets.map(sheet => sheet.employeeId));
-    return eligibleWorkers.filter(worker => !logged.has(worker.id)).sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  }, [eligibleWorkers, periodTimesheets]);
-  const scopedTimesheets = useMemo(() => periodTimesheets.filter(sheet => statusFilter === 'Consolidated'
-    || (statusFilter === 'Approved Only' && sheet.status === 'Approved')
-    || (statusFilter === 'Pending Review' && sheet.status === 'Submitted')), [periodTimesheets, statusFilter]);
+    return [...eligibleWorkers,...(snapshot?.unavailablePlans ?? [])].filter(worker => !logged.has(worker.id)).sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  }, [eligibleWorkers, periodTimesheets, snapshot]);
+  const scopedTimesheets = useMemo(() => periodTimesheets.filter(sheet => matchesWorklogStatus(sheet, statusFilter)),
+    [periodTimesheets, statusFilter]);
 
   const filteredLogs = useMemo(() => {
-    return scopedTimesheets.filter(ts => ts.employeeName.toLowerCase().includes(searchQuery.toLowerCase()));
+    return scopedTimesheets.filter(ts => matchesWorklogSearch(ts, searchQuery));
   }, [scopedTimesheets, searchQuery]);
 
   const kpis = useMemo<KPIData[]>(() => {
-    if (employees.length === 0) return [];
+    if (employees.length === 0 && !snapshot?.unavailablePlans.length) return [];
 
     const active = eligibleWorkers;
 
@@ -191,7 +216,8 @@ export const ActualUtilization = () => {
       const actual = logPercent(latestApprovedByEmployee.get(employee.id)!, settings?.expectedWeeklyHours);
       return actual === null ? [] : [Math.abs(employee.plannedUtilization - roundMetric(actual))];
     });
-    const loggingVariance = variances.length ? variances.reduce((sum, gap) => sum + gap, 0) / variances.length : null;
+    const incompleteVariance = snapshot?.unavailablePlans.some(worker=>latestApprovedByEmployee.has(worker.id));
+    const loggingVariance = !incompleteVariance && variances.length ? variances.reduce((sum, gap) => sum + gap, 0) / variances.length : null;
 
     return [
       { title: 'Avg. Actual Util.', value: avgActual === null ? 'Unavailable' : formatPercent(avgActual), icon: 'Zap' },
@@ -201,18 +227,19 @@ export const ActualUtilization = () => {
       { title: 'Logging Variance', value: loggingVariance === null ? 'Unavailable' : formatPercent(loggingVariance), icon: 'AlertTriangle' },
       { title: 'Workers Without Logs', value: missingWorkers.length, icon: 'Clock' }
     ];
-  }, [employees, eligibleWorkers, missingWorkers, scopedTimesheets, settings]);
+  }, [employees, eligibleWorkers, missingWorkers, scopedTimesheets, settings, snapshot]);
 
   const weeklyReconciliation = useMemo(() => {
     const active = eligibleWorkers;
     const activeById = new Map(active.map(employee => [employee.id, employee]));
+    const eligibleIds = new Set([...activeById.keys(), ...(snapshot?.unavailablePlans.map(worker=>worker.id) ?? [])]);
     const weeks = Array.from(new Set<string>(scopedTimesheets.map(timesheet => timesheet.weekEnding)))
       .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
       .slice(0, 6);
 
     return weeks.map(weekEnding => {
       const weekSheets = scopedTimesheets.filter(timesheet => timesheet.weekEnding === weekEnding);
-      const submittedSheets = periodTimesheets.filter(sheet => sheet.weekEnding === weekEnding && sheet.status !== 'Draft' && activeById.has(sheet.employeeId));
+      const submittedSheets = periodTimesheets.filter(sheet => sheet.weekEnding === weekEnding && sheet.status !== 'Draft' && eligibleIds.has(sheet.employeeId));
       const approvedSheets = weekSheets.filter(timesheet => timesheet.status === 'Approved');
       const submittedEmployeeIds = new Set<string>(submittedSheets.map(timesheet => timesheet.employeeId));
       const approvedEmployeeIds = new Set<string>(approvedSheets.map(timesheet => timesheet.employeeId));
@@ -231,11 +258,11 @@ export const ActualUtilization = () => {
         planned: planned === null ? null : Math.round(planned),
         actual: actual === null ? null : Math.round(actual),
         gap: actual === null || planned === null ? null : Math.round(actual - planned),
-        coverage: active.length ? Math.round((submittedEmployeeIds.size / active.length) * 100) : null,
+        coverage: eligibleIds.size ? Math.round((submittedEmployeeIds.size / eligibleIds.size) * 100) : null,
         pending: weekSheets.filter(timesheet => timesheet.status === 'Submitted').length,
       };
     });
-  }, [eligibleWorkers, periodTimesheets, scopedTimesheets, settings]);
+  }, [eligibleWorkers, periodTimesheets, scopedTimesheets, settings, snapshot]);
 
   const varianceWatchlist = useMemo(() => {
     const expectedWeeklyHours = settings?.expectedWeeklyHours;
@@ -269,46 +296,37 @@ export const ActualUtilization = () => {
     ? (scopedTimesheets.filter(timesheet => timesheet.status === 'Approved').length / submittedTimesheets.length) * 100
     : 0;
 
-  const exportActualRows = (fileName: string, rows: object[]) => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    void downloadAuditedCsv(fileName, rows, 'Actual Utilization');
+  const exportActualRows = async (mode: 'global' | 'visible') => {
+    if (result.status !== 'ready' || !mounted.current || result.generation !== requestVersion.current || exportInFlight.current) return;
+    const {context, snapshot} = result;
+    if (!snapshot.localDemo && (!context || !isRateContextCurrent(context) || !hasRatePermission('reports.export'))) return;
+    const base = {sourceDate:snapshot.sourceDate, month:reportMonth, status:statusFilter};
+    const filters: ActualWorklogFilters = mode === 'global' ? {...base,mode} : {...base,mode,search:hasData ? searchQuery : ''};
+    exportInFlight.current = true;
+    setExporting(true);
+    setExportError('');
+    try {
+      const selection = actualWorklogSelection(snapshot.timesheets, filters, snapshot.settings.expectedWeeklyHours);
+      if (snapshot.localDemo) {
+        await downloadAuditedCsv(actualWorklogFilename(mode), selection.rows, 'Actual Utilization');
+      } else if (context) {
+        const file = await utilizationReportService.exportActual(filters, selection, context);
+        if (file && isRateContextCurrent(context)) downloadCsvText(file.fileName,file.csv);
+      }
+    } catch (error) {
+      if (context && isRateContextCurrent(context)) {
+        setExportError(error instanceof ApiClientError && error.status === 409
+          ? 'Actual utilization changed. Refresh the report before exporting.'
+          : 'Actual utilization export could not be confirmed. Check export history before retrying.');
+      }
+    } finally {
+      exportInFlight.current = false;
+      if (mounted.current) setExporting(false);
+    }
   };
 
-  const handleGlobalReport = () => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    exportActualRows(
-      'actual-utilization-global-report.csv',
-      scopedTimesheets.map(timesheet => ({
-        employeeId: timesheet.employeeId,
-        employeeName: timesheet.employeeName,
-        weekEnding: timesheet.weekEnding,
-        totalHours: timesheet.totalHours,
-        billableHours: timesheet.billableHours,
-        actualUtilization: logPercentLabel(timesheet, logPercent(timesheet, settings?.expectedWeeklyHours)),
-        status: timesheet.status,
-        submittedAt: timesheet.submittedAt || '',
-        approvedAt: timesheet.approvedAt || '',
-        rejectedAt: timesheet.rejectedAt || '',
-        rejectionReason: timesheet.rejectionReason || '',
-      }))
-    );
-  };
-
-  const handleAuditExport = () => {
-    if (status !== 'ready' || !mounted.current || result.generation !== requestVersion.current) return;
-    exportActualRows(
-      'actual-utilization-visible-logs.csv',
-      filteredLogs.map(timesheet => ({
-        employeeId: timesheet.employeeId,
-        employeeName: timesheet.employeeName,
-        weekEnding: timesheet.weekEnding,
-        totalHours: timesheet.totalHours,
-        billableHours: timesheet.billableHours,
-        status: timesheet.status,
-        entries: JSON.stringify(timesheet.entries),
-      }))
-    );
-  };
+  const handleGlobalReport = () => void exportActualRows('global');
+  const handleAuditExport = () => void exportActualRows('visible');
 
   if(basis==='governed')return <div><PageHeader title="Governed actual utilization" subtitle="Approved included work divided by effective eligible available capacity." breadcrumb={['Reports','Actual utilization']}/><button className="rounded border p-2" onClick={()=>setBasis('compatibility')}>Use compatibility report</button><GovernedActualWork mode="report"/></div>;
   return (
@@ -326,7 +344,7 @@ export const ActualUtilization = () => {
                 <label className="px-4 flex items-center gap-2 border-r border-gray-100 h-full py-1.5 cursor-pointer hover:bg-slate-50 transition-colors rounded-l-lg">
                    <Calendar size={14} className="text-primary" />
                    <select
-                     value={selectedMonth}
+                     value={reportMonth}
                      onChange={(event) => setSelectedMonth(event.target.value)}
                      className="bg-transparent text-heading outline-none cursor-pointer uppercase tracking-widest font-bold"
                      aria-label="Select actual utilization period"
@@ -365,6 +383,8 @@ export const ActualUtilization = () => {
 
       <p>Compatibility report: retained legacy billable/global-hours figures. The governed selected-period calculation is separate.</p><button className="rounded border p-2" onClick={()=>setBasis('governed')}>Use governed period</button>
       <ActualUtilizationStatus status={status} retry={loadReport} />
+      {exportError && <p role="alert" className="rounded-xl bg-orange-50 p-4 text-sm text-heading">{exportError}</p>}
+      {Boolean(snapshot?.unavailablePlans.length) && <p role="status">Approved actuals remain available. Plan comparisons require complete project visibility for each worker.</p>}
       {status === 'ready' && !hasData && (
         <div className="space-y-4 rounded-2xl border border-border-light bg-white p-8 text-center text-sm font-bold text-slate-600">
           <p role="status">No actual utilization data was returned.</p>

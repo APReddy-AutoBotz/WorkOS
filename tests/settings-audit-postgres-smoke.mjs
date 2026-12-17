@@ -1,11 +1,85 @@
 import assert from 'node:assert/strict';
+import {checkReportingPeriodDates, checkSetupRetirementDates} from './support/setup-business-dates.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
+import {commercialFixture as fixture, withCommercialApi, withCommercialDraftingApi} from './support/commercial-drafting-test.mjs';
 
 const hours = rows => rows.find(row => row.key === 'expectedWeeklyHours')?.value;
 const settings = count => ({
   expectedWeeklyHours: count, utilizationThresholdHigh: 100, utilizationThresholdLow: 80, benchThreshold: 20,
 });
+
+async function verifyLegalEntityProfileAudit({pool,databaseUrl,identities}){
+  await withCommercialApi({databaseUrl,identities,timeZone:'Asia/Kolkata'},async({request})=>{
+    const base='/api/v1/organization-setup/legal-entities';
+    const {today,tomorrow}=(await pool.query(`select (now() at time zone 'UTC')::date::text today,
+      ((now() at time zone 'UTC')::date+1)::text tomorrow`)).rows[0];
+    const originalDate='2000-01-01';
+    const fields={code:'SYN-LEGAL-DATE-AUDIT',legalName:'Synthetic original legal name',
+      reportingCurrency:'USD',address:{line1:'Synthetic registered address',city:'Synthetic city',countryCode:'US'},
+      status:'Active',registrationIdentifier:'SYN-LEGAL-AUDIT-REG',taxIdentifier:'SYN-LEGAL-AUDIT-TAX',effectiveFrom:originalDate};
+    const created=await request(base,{method:'POST',body:fields});
+    assert.equal(created.status,201,JSON.stringify(created.body));
+    const id=created.body.id;
+    const scope={organizationId:fixture.organizationId,legalEntityId:id};
+    const path=base+'/'+id;
+    const scheduled={...fields,legalName:'Synthetic successor legal name',effectiveFrom:tomorrow};
+    const publish=(body=scheduled,options={})=>request(path,{method:'PUT',scope,body,...options});
+    const readProfiles=async()=> (await pool.query(`select id,effective_from::text,effective_to::text,legal_name
+      from legal_entity_profile_versions where legal_entity_id=$1 order by effective_from`,[id])).rows;
+    const readAudit=async()=> (await pool.query(`select action,id,old_value,new_value,user_id,active_role,source,operation_id,
+      organization_id,legal_entity_id from audit_logs where entity_type='Legal Entity' and entity_id=$1`,[id])).rows;
+    const before=await readProfiles(),previous=before[0];
+    const originalAudit=await readAudit();
+    assert.deepEqual(originalAudit.map(row=>[row.action,row.organization_id,row.legal_entity_id]),
+      [['Create Legal Entity',fixture.organizationId,null]]);
+    assert.equal((await request(path,{method:'PUT',body:scheduled})).status,404);
+    assert.equal((await publish(scheduled,{identity:identities.reader})).status,403);
+    await pool.query(`create trigger refuse_legal_entity_publication_audit before insert on audit_logs for each row
+      when (new.action='Update Legal Entity') execute function refuse_setup_publication_audit()`);
+    assert.equal((await publish()).status,500);
+    assert.deepEqual(await readProfiles(),before);
+    assert.deepEqual(await readAudit(),originalAudit);
+    await pool.query('drop trigger refuse_legal_entity_publication_audit on audit_logs');
+    const successor=await request(path.replace('/api/v1/','/api/'),{method:'PUT',scope,body:scheduled});
+    assert.equal(successor.status,200,JSON.stringify(successor.body));
+    assert.equal((await request(path+'?asOf='+today,{scope})).body.legal_name,fields.legalName);
+    assert.equal((await request(path+'?asOf='+tomorrow,{scope})).body.legal_name,scheduled.legalName);
+    const versions=await readProfiles();
+    assert.deepEqual(versions[0],{...previous,effective_to:today});
+    assert.equal(versions[1].effective_from,tomorrow);
+    const audits=await readAudit();
+    assert.equal(audits.length,3);
+    const closure=audits.find(row=>row.action==='Close Superseded Legal Entity Profile');
+    const publication=audits.find(row=>row.action==='Update Legal Entity');
+    assert.deepEqual(closure.old_value,{id:previous.id,effective_from:originalDate,effective_to:null});
+    assert.deepEqual(closure.new_value,{...closure.old_value,effective_to:today});
+    assert.equal(publication.new_value.profile.id,versions[1].id);
+    assert.equal(publication.new_value.profile.effective_from,tomorrow);
+    assert.deepEqual(publication.old_value.entity,publication.new_value.entity,'future scheduling preserves current entity authority');
+    assert.ok(closure.operation_id);
+    assert.equal(closure.operation_id,publication.operation_id);
+    for(const row of [closure,publication]){
+      assert.equal(row.user_id,identities.manager.id);
+      assert.equal(row.active_role,'Admin');
+      assert.equal(row.source,'Web');
+      assert.equal(row.organization_id,fixture.organizationId);
+      assert.equal(row.legal_entity_id,id);
+    }
+    const selectedAudit=await request('/api/v1/audit-logs',{scope});
+    assert.equal(selectedAudit.status,200);
+    assert.ok(selectedAudit.body.some(row=>row.id===closure.id));
+    const originalScopeAudit=await request('/api/v1/audit-logs');
+    assert.equal(originalScopeAudit.status,200);
+    assert.ok(!originalScopeAudit.body.some(row=>row.id===closure.id));
+    assert.equal((await publish({...fields,effectiveFrom:'1999-01-01'})).status,409);
+    const corrected=await publish({...fields,legalName:'Synthetic same-date correction'});
+    assert.equal(corrected.status,200,JSON.stringify(corrected.body));
+    assert.deepEqual((await readProfiles()).map(row=>[row.effective_from,row.effective_to]),
+      [[originalDate,today],[tomorrow,null]]);
+    assert.equal((await readAudit()).filter(row=>row.action===closure.action).length,1);
+  });
+  console.log('Legal entity version audit scope, rollback and live-date boundaries passed with an Asia/Kolkata API.');
+}
 
 await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => {
   await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
@@ -94,6 +168,215 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
       assert.deepEqual(event.new_value,response.value.body);
     }
   }
+  const catalogPath='/api/v1/organization-setup/catalogs/department';
+  const catalogCode='SYN-CATALOG-SUPERSESSION';
+  const publishCatalog=(name,effectiveFrom,options={})=>request(options.path??catalogPath,{
+    method:'POST',identity:options.identity,body:{code:catalogCode,name,effectiveFrom,...options.fields},
+  });
+  const original=await publishCatalog('Synthetic original department','2030-01-01');
+  assert.equal(original.status,201,JSON.stringify(original.body));
+  assert.equal(original.body.effective_from,'2030-01-01');
+  assert.equal((await publishCatalog('Synthetic unauthorized department','2030-02-01',{identity:identities.reader})).status,403);
+  assert.equal((await publishCatalog('Synthetic out-of-scope department','2030-02-01',{fields:{legalEntityId:fixture.otherLegalEntityId}})).status,403);
+  const storedCatalog=()=>pool.query(`select id,effective_to::text,active from organization_catalog_items
+    where organization_id=$1 and legal_entity_id=$2 and catalog_type='department' and code=$3 order by effective_from`,
+  [fixture.organizationId,fixture.legalEntityId,catalogCode]);
+  const storedOriginal=(await storedCatalog()).rows;
+  await pool.query(`create function refuse_catalog_close_audit() returns trigger language plpgsql as $$
+    begin raise exception 'Synthetic catalog audit failure'; end $$;
+    create trigger refuse_catalog_close_audit before insert on audit_logs for each row
+    when (new.action='Close Superseded Catalog Version') execute function refuse_catalog_close_audit()`);
+  assert.equal((await publishCatalog('Synthetic rolled back department','2030-02-01')).status,500);
+  assert.deepEqual((await storedCatalog()).rows,storedOriginal);
+  await pool.query('drop trigger refuse_catalog_close_audit on audit_logs');
+  const catalogRace=await Promise.all([
+    publishCatalog('Synthetic department from versioned API','2030-02-01'),
+    publishCatalog('Synthetic department from compatibility API','2030-02-01',{path:'/api/organization-setup/catalogs/department'}),
+  ]);
+  assert.deepEqual(catalogRace.map(response=>response.status).sort(),[201,409],JSON.stringify(catalogRace.map(r=>r.body)));
+  const successor=catalogRace.find(response=>response.status===201).body;
+  assert.deepEqual((await storedCatalog()).rows,[{id:original.body.id,effective_to:'2030-01-31',active:true},
+    {id:successor.id,effective_to:null,active:true}]);
+  const catalogAudit=(await pool.query(`select action,entity_id,user_id,active_role,source,reason,operation_id,
+    organization_id,legal_entity_id,old_value,new_value from audit_logs where entity_type='department' and entity_id=any($1::text[])`,
+  [[original.body.id,successor.id]])).rows;
+  assert.equal(catalogAudit.length,3);
+  const closure=catalogAudit.find(row=>row.action==='Close Superseded Catalog Version');
+  const creation=catalogAudit.find(row=>row.entity_id===successor.id);
+  assert.equal(closure.entity_id,original.body.id);
+  assert.deepEqual(closure.old_value,original.body);
+  const {updated_at:updatedAt,...closedRecord}=closure.new_value;
+  const {updated_at:originalUpdatedAt,...originalRecord}=original.body;
+  assert.deepEqual(closedRecord,{...originalRecord,effective_to:'2030-01-31'});
+  const priorCatalog=await request(catalogPath+'?asOf=2030-01-31');
+  assert.equal(priorCatalog.status,200);
+  assert.deepEqual(priorCatalog.body.find(row=>row.id===original.body.id),closure.new_value);
+  assert.ok(updatedAt>=originalUpdatedAt);
+  assert.equal(creation.action,'Create Catalog Item');
+  assert.deepEqual(creation.new_value,successor);
+  assert.ok(closure.operation_id);
+  assert.equal(closure.operation_id,creation.operation_id);
+  for(const row of [closure,creation]){
+    assert.equal(row.user_id,actorId);
+    assert.equal(row.active_role,'Admin');
+    assert.equal(row.source,'Web');
+    assert.equal(row.organization_id,fixture.organizationId);
+    assert.equal(row.legal_entity_id,fixture.legalEntityId);
+  }
+  assert.equal(closure.reason,'New catalog version takes effect.');
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values('Admin','audit.view',true)
+    on conflict(role_name,permission_key) do update set enabled=true`);
+  const scopedAudit=await request('/api/v1/audit-logs');
+  assert.equal(scopedAudit.status,200,JSON.stringify(scopedAudit.body));
+  assert.ok(scopedAudit.body.some(row=>row.entity_id===original.body.id
+    && row.action===closure.action && row.operation_id===closure.operation_id));
+  const otherScopeAudit=await request('/api/v1/audit-logs',{scope:{organizationId:fixture.organizationId,legalEntityId:fixture.otherLegalEntityId}});
+  assert.equal(otherScopeAudit.status,403);
+
+  const calendarPath='/api/v1/organization-setup/calendars';
+  const calendarAlias='/api/organization-setup/calendars';
+  const crossScope={organizationId:fixture.organizationId,legalEntityId:fixture.otherLegalEntityId};
+  const calendarAuditFor=async(type,ids)=>(await pool.query(`select action,entity_id,old_value,new_value,
+    user_id,active_role,source,operation_id,organization_id,legal_entity_id from audit_logs
+    where entity_type=$1 and entity_id=any($2::text[])`,[type,ids])).rows;
+  const verifyCalendarAudit=(rows,closeAction,publishAction,previous,current,dayBefore)=>{
+    assert.equal(rows.length,3);
+    const closed=rows.find(row=>row.action===closeAction);
+    const published=rows.find(row=>row.action===publishAction&&row.new_value.id===current.id);
+    assert.deepEqual(closed.old_value,previous);
+    assert.deepEqual(closed.new_value,
+      {...previous,effective_to:dayBefore});
+    assert.deepEqual(published.new_value,current);
+    assert.ok(closed.operation_id);
+    assert.equal(closed.operation_id,published.operation_id);
+    for(const row of [closed,published]){
+      assert.equal(row.user_id,actorId);
+      assert.equal(row.active_role,'Admin');
+      assert.equal(row.source,'Web');
+      assert.equal(row.organization_id,fixture.organizationId);
+      assert.equal(row.legal_entity_id,fixture.legalEntityId);
+    }
+  };
+  const {country_code:countryCode}=(await pool.query('select country_code from legal_entities where id=$1',[fixture.legalEntityId])).rows[0];
+  let legalCalendar;
+  for(const applicability of [{type:'legal_entity'},{type:'country',countryCode},
+    {type:'worker_group',workerGroupId:fixture.businessUnitId}]){
+    const code='SYN-AUDIT-'+applicability.type.toUpperCase();
+    const fields={code,name:'Synthetic calendar',timezone:'UTC',workingDays:[1,2,3,4,5],
+      hoursPerDay:8,effectiveFrom:'2030-01-01',applicability};
+    const initial=await request(calendarPath,{method:'POST',body:fields});
+    assert.equal(initial.status,201,JSON.stringify(initial.body));
+    assert.equal(initial.body.effective_from,fields.effectiveFrom);
+    const replacement={...fields,hoursPerDay:7.5,effectiveFrom:'2030-02-01'};
+    if(applicability.type==='legal_entity'){
+      assert.equal((await request(calendarPath,{method:'POST',body:replacement,identity:identities.reader})).status,403);
+      assert.equal((await request(calendarAlias,{method:'POST',body:replacement,scope:crossScope})).status,403);
+      await pool.query(`create function refuse_setup_publication_audit() returns trigger language plpgsql as $$
+        begin raise exception 'Synthetic setup publication audit failure'; end $$;
+        create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
+        when (new.action='Version Calendar') execute function refuse_setup_publication_audit()`);
+      assert.equal((await request(calendarPath,{method:'POST',body:replacement})).status,500);
+      await pool.query('drop trigger refuse_calendar_publish_audit on audit_logs');
+      assert.deepEqual((await pool.query('select id,effective_to from working_calendars where organization_id=$1 and code=$2',
+        [fixture.organizationId,code])).rows,[{id:initial.body.id,effective_to:null}]);
+      assert.equal((await calendarAuditFor('Working Calendar',[initial.body.id])).length,1);
+    }
+    const current=await request(calendarAlias,{method:'POST',body:replacement});
+    assert.equal(current.status,201,JSON.stringify(current.body));
+    assert.equal((await request(calendarPath,{method:'POST',body:replacement})).status,409);
+    if(applicability.type==='legal_entity')legalCalendar=current.body.id;
+    verifyCalendarAudit(await calendarAuditFor('Working Calendar',[initial.body.id,current.body.id]),
+      'Close Superseded Calendar Version','Version Calendar',initial.body,current.body,'2030-01-31');
+    for(const [date,id] of [['2030-01-31',initial.body.id],['2030-02-01',current.body.id]]){
+      const dated=await request(calendarPath+'?asOf='+date);
+      assert.equal(dated.status,200);
+      assert.deepEqual(dated.body.filter(row=>row.code===code).map(row=>row.id),[id]);
+    }
+  }
+  const holidayPath=calendarPath+'/'+legalCalendar+'/holidays';
+  const holidayFields={holidayDate:'2030-05-10',label:'Synthetic company holiday',holidayType:'Company',effectiveFrom:'2030-02-10'};
+  const holiday=await request(holidayPath,{method:'POST',body:holidayFields});
+  assert.equal(holiday.status,201,JSON.stringify(holiday.body));
+  assert.deepEqual([holiday.body.holiday_date,holiday.body.effective_from],[holidayFields.holidayDate,holidayFields.effectiveFrom]);
+  const reviseHoliday=holidayPath+'/'+holiday.body.holiday_id;
+  const newHoliday={...holidayFields,label:'Synthetic revised company holiday',effectiveFrom:'2030-03-01'};
+  await pool.query(`create trigger refuse_calendar_publish_audit before insert on audit_logs for each row
+    when (new.action='Update Calendar Holiday') execute function refuse_setup_publication_audit()`);
+  assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,500);
+  await pool.query('drop trigger refuse_calendar_publish_audit on audit_logs');
+  assert.equal((await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id])).length,1);
+  assert.deepEqual((await pool.query('select id,effective_to from working_calendar_holidays where holiday_id=$1',[holiday.body.holiday_id])).rows,
+    [{id:holiday.body.id,effective_to:null}]);
+  const holidayUpdate=await request(reviseHoliday.replace(calendarPath,calendarAlias),{method:'PUT',body:newHoliday});
+  assert.equal(holidayUpdate.status,200,JSON.stringify(holidayUpdate.body));
+  assert.deepEqual([holidayUpdate.body.holiday_date,holidayUpdate.body.effective_from],[newHoliday.holidayDate,newHoliday.effectiveFrom]);
+  assert.equal((await request(reviseHoliday,{method:'PUT',body:newHoliday})).status,409);
+  verifyCalendarAudit(await calendarAuditFor('Calendar Holiday',[holiday.body.holiday_id]),
+    'Close Superseded Calendar Holiday Version','Update Calendar Holiday',holiday.body,holidayUpdate.body,'2030-02-28');
+
+  const configurationDate='2040-01-01';
+  await checkReportingPeriodDates(pool, request, identities, fixture);
+  await checkSetupRetirementDates(pool, request);
+  const terminology=Object.fromEntries(['employee','manager','teamLead','businessUnit','region','regionalOwner','engagement','project','worklog']
+    .map(key=>[key,{singular:'Synthetic '+key,plural:'Synthetic '+key+'s',helpText:'Synthetic configuration'}]));
+  const termPath='/api/v1/organization-setup/terminology';
+  const stagedTerminology=await request(termPath,{method:'POST',body:{terms:terminology,effectiveFrom:'2039-12-01'}});
+  assert.equal(stagedTerminology.status,201,JSON.stringify(stagedTerminology.body));
+  for(const configuration of [
+    {name:'profile',method:'PUT',table:'organization_profile_versions',status:200,
+      publication:'Update Organization Profile',closure:'Close Superseded Organization Profile',
+      body:{name:'Synthetic planned organization name',legalName:'Synthetic planned legal name',
+        productDisplayName:'Synthetic planned product',supportContact:'support@example.invalid',defaultLocale:'en-US',
+        defaultTimeZone:'UTC',baseCurrency:'USD',fiscalYearStart:'01-01',defaultWeekStart:1,effectiveFrom:configurationDate}},
+    {name:'terminology',method:'POST',table:'terminology_versions',status:201,
+      publication:'Version Terminology',closure:'Close Superseded Terminology Version',
+      body:{terms:{...terminology,employee:{singular:'Synthetic worker',plural:'Synthetic workers',helpText:'Synthetic updated label'}},
+        effectiveFrom:configurationDate}},
+  ]){
+    const setupPath='/api/v1/organization-setup/'+configuration.name;
+    const publish=(path,options={})=>request(path,{method:configuration.method,body:configuration.body,...options});
+    const history=async()=> (await pool.query(`select to_jsonb(v) version from ${configuration.table} v
+      where organization_id=$1 order by effective_from`,[fixture.organizationId])).rows.map(row=>row.version);
+    const events=async()=> (await pool.query(`select * from audit_logs where organization_id=$1 and action in ($2,$3)`,
+      [fixture.organizationId,configuration.closure,configuration.publication])).rows;
+    const before=await history(),beforeEvents=await events();
+    const predecessor=before.at(-1);
+    assert.equal(predecessor.effective_to,null);
+    assert.equal((await publish(setupPath,{identity:identities.reader})).status,403);
+    assert.equal((await publish(setupPath,{scope:crossScope})).status,403);
+    await pool.query(`create trigger refuse_configuration_publish_audit before insert on audit_logs for each row
+      when (new.action='${configuration.publication}') execute function refuse_setup_publication_audit()`);
+    assert.equal((await publish(setupPath)).status,500);
+    assert.deepEqual(await history(),before);
+    assert.deepEqual((await events()).map(row=>row.id).sort(),beforeEvents.map(row=>row.id).sort());
+    await pool.query('drop trigger refuse_configuration_publish_audit on audit_logs');
+    const published=await publish(setupPath.replace('/api/v1/','/api/'));
+    assert.equal(published.status,configuration.status,JSON.stringify(published.body));
+    const after=await history();
+    const closed={...predecessor,effective_to:'2039-12-31'};
+    assert.deepEqual(after.slice(-2,-1),[closed]);
+    const saved=(await events()).filter(row=>!beforeEvents.some(previous=>previous.id===row.id));
+    assert.equal(saved.length,2);
+    const closureAudit=saved.find(row=>row.action===configuration.closure);
+    const publicationAudit=saved.find(row=>row.action===configuration.publication);
+    assert.equal(closureAudit.old_value.id,predecessor.id);
+    assert.equal(closureAudit.old_value.effective_to,null);
+    assert.deepEqual(closureAudit.new_value,{...closureAudit.old_value,effective_to:closed.effective_to});
+    assert.equal(publicationAudit.new_value.id,after.at(-1).id);
+    assert.equal(publicationAudit.new_value.effective_from,configurationDate);
+    assert.equal(closureAudit.operation_id,publicationAudit.operation_id);
+    assert.ok(closureAudit.operation_id);
+    for(const row of saved){
+      assert.equal(row.user_id,actorId);
+      assert.equal(row.active_role,'Admin');
+      assert.equal(row.source,'Web');
+      assert.equal(row.legal_entity_id,null);
+    }
+    const scoped=await request('/api/v1/audit-logs');
+    assert.equal(scoped.status,200);
+    assert.ok(!scoped.body.some(row=>saved.some(event=>event.id===row.id)));
+  }
+
   const permissionKey='projects.view';
   await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('Admin','permissions.manage',true) on conflict(role_name,permission_key) do update set enabled=true");
   await pool.query("delete from role_permissions where role_name='Employee' and permission_key=$1",[permissionKey]);
@@ -228,5 +511,5 @@ await withCommercialDraftingApi(async ({pool, request, identities, actorId}) => 
   assert.equal((await save(42)).status,500);
   assert.deepEqual((await request('/api/settings')).body,before);
   assert.equal((await audit()).rowCount,3);
-});
+},{timeZone:'Asia/Kolkata',afterApi:verifyLegalEntityProfileAudit});
 console.log('Concurrent settings, catalog, role-permission and individual grant audit history, per-save responses and atomic rollback passed.');

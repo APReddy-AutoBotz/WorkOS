@@ -62,6 +62,7 @@ const guardedAuditRead = readFileSync('src/components/audit/useAuditRead.ts', 'u
 const deploymentAuditHistory = readFileSync('src/components/audit/DeploymentAuditHistory.tsx', 'utf8');
 const sidebar = readFileSync('src/components/Layout/Sidebar.tsx', 'utf8');
 const header = readFileSync('src/components/Layout/Header.tsx', 'utf8');
+const workspaceSearch = readFileSync('src/services/workspaceSearch.ts', 'utf8');
 const productConfig = readFileSync('src/config/productConfig.ts', 'utf8');
 
 const routeSource = (start, end) => {
@@ -111,8 +112,9 @@ assert.match(calendarAuthorityMigration,/enforce_working_calendar_worker_group[\
 assert.match(calendarAuthorityMigration,/working_calendar_versions_no_overlap[\s\S]*applicability_type with =[\s\S]*daterange/,'calendar versions must remain non-overlapping per applicability scope');
 assert.match(calendarAuthorityMigration,/working_calendar_holidays[\s\S]*holiday_type in \('Public','Company'\)[\s\S]*working_calendar_holiday_date_authority_no_overlap/,'public/company holiday authority must prevent ambiguous same-date versions');
 assert.match(service,/CALENDAR_COUNTRY_NOT_FOUND[\s\S]*catalog_type='business_unit'[\s\S]*CALENDAR_WORKER_GROUP_NOT_FOUND/,'calendar applicability must fail closed against persisted country and worker-group authority');
-assert.match(service,/if\(latest&&parsed\.data\.effectiveFrom<=dateOnly\(latest\.effective_from\)\)[\s\S]*CALENDAR_VERSION_CONFLICT/,'stale and same-date calendar versions must remain fail-closed');
-assert.match(service,/if\(latest&&latest\.effective_to==null\)await client\.query\('update working_calendars set effective_to=\$2::date-1 where id=\$1',[\s\S]*insert into working_calendars[\s\S]*await audit\(client,req,/,'an open prior calendar must close before insert and first calendar authoring must safely reach insert and audit without a prior row');
+assert.match(service,/select \*, effective_from::text, effective_to::text from working_calendars[\s\S]*if\(latest&&parsed\.data\.effectiveFrom<=latest\.effective_from\)[\s\S]*CALENDAR_VERSION_CONFLICT/,'stale and same-date calendar versions must be refused against the stored business date');
+const calendarPublishSource=service.slice(service.indexOf("router.post('/calendars'"),service.indexOf("router.post('/calendars/:id/retire'"));
+assert.match(calendarPublishSource,/if\(latest&&latest\.effective_to==null\)\{[\s\S]*update working_calendars set effective_to=\$2::date-1 where id=\$1 returning \*[\s\S]*Close Superseded Calendar Version[\s\S]*insert into working_calendars[\s\S]*Version Calendar/,'calendar creation must follow the guarded prior-version closure and retain both audit events');
 assert.doesNotMatch(service,/if\(latest\?\.effective_to==null\)/,'calendar authoring must not dereference an absent prior version');
 assert.match(service,/router\.post\('\/calendars\/:calendarId\/holidays'[\s\S]*router\.put\('\/calendars\/:calendarId\/holidays\/:holidayId'[\s\S]*Retire Calendar Holiday/,'holidays must support governed create, update, and retirement');
 assert.match(service,/CALENDAR_HOLIDAY_CONFLICT[\s\S]*Retire Calendar Holiday[\s\S]*oldValue:previous,newValue:/,'holiday conflicts and changes must be stable and audited with before/after values');
@@ -155,7 +157,8 @@ assert.match(legalEntityAuthorityMigration,/update legal_entity_profile_versions
 assert.match(service,/join legal_entity_profile_versions lp[\s\S]*lp\.status='Active'[\s\S]*coalesce\(lp\.authority_effective_to,'infinity'::date\)/,'scope authorization must resolve current effective profile authority rather than future base-table facts');
 assert.match(service,/lp\.legal_name legal_entity_name,lp\.status legal_entity_status[\s\S]*lp\.authority_effective_to legal_entity_effective_to/,'context must expose only the selected as-of legal-entity version');
 assert.match(service,/select le\.id,le\.organization_id,le\.code,p\.legal_name name,p\.country_code,p\.status[\s\S]*p\.authority_effective_to effective_to/,'legal-entity reads must resolve profile, country, status, and lifecycle end as of the requested date');
-assert.match(service,/LEGAL_ENTITY_CODE_IMMUTABLE[\s\S]*select \* from legal_entity_profile_versions[\s\S]*LEGAL_ENTITY_VERSION_CONFLICT[\s\S]*with changed as \(update legal_entities set[\s\S]*where id=\$1 and \$6::date<=current_date/,'stale legal-entity versions must fail before mutation and future versions must not rewrite the base projection');
+const legalEntityMutationSource=service.slice(service.indexOf('const mutateLegalEntity='),service.indexOf("router.post('/legal-entities'"));
+assert.match(legalEntityMutationSource,/LEGAL_ENTITY_CODE_IMMUTABLE[\s\S]*select \*,effective_from::text effective_from,effective_to::text effective_to,[\s\S]*from legal_entity_profile_versions[\s\S]*LEGAL_ENTITY_VERSION_CONFLICT[\s\S]*with changed as \(update legal_entities set[\s\S]*where id=\$1 and \$6::date<=current_date/,'stale legal-entity dates are calendar dates and must fail before mutation without rewriting the projection for future versions');
 assert.match(service,/insert into legal_entity_profile_versions\(legal_entity_id,organization_id,legal_name,country_code,status,authority_effective_to[\s\S]*on conflict\(legal_entity_id,effective_from\) do update/,'same-date legal-entity replay must update one effective-dated authority version deterministically');
 assert.match(service,/exists\(select 1 from legal_entities le join legal_entity_profile_versions lp[\s\S]*lp\.status='Active'[\s\S]*lp\.authority_effective_to/,'setup readiness must use current-effective legal-entity lifecycle authority');
 
@@ -259,7 +262,8 @@ assert.match(employeeImportRoute, /previous\?\.status === 'Exited' && targetStat
 assert.match(employeeSaveRoute, /pg_advisory_xact_lock\(hashtext\(\$1\)\)[\s\S]*employee:\$\{req\.organizationScope\.organizationId\}:\$\{parsed\.data\.employee_id\}[\s\S]*select \* from employees where employee_id = \$1 and organization_id = \$2 and legal_entity_id = \$3 for update/, 'employee save must serialize the organization-scoped unique key and re-read locked employee state');
 assert.match(employeeImportRoute, /pg_advisory_xact_lock\(hashtext\(\$1\)\)[\s\S]*employee:\$\{req\.organizationScope\.organizationId\}:\$\{row\.employeeId\}[\s\S]*select \* from employees where employee_id = \$1 and organization_id = \$2 and legal_entity_id = \$3 limit 1 for update/, 'employee import must serialize the organization-scoped unique key and re-read locked employee state');
 assert.match(employeeDeleteRoute, /select employee_id from employees[\s\S]*pg_advisory_xact_lock[\s\S]*employee:\$\{req\.organizationScope\.organizationId\}:\$\{employeeKey\.employee_id\}[\s\S]*select \* from employees where id=\$1 and organization_id=\$2 and legal_entity_id=\$3 for update/, 'employee deactivation must share the lifecycle lock before its locked status read');
-assert.match(service, /const employeeKey=\(await client\.query[\s\S]*select employee_id from employees[\s\S]*employee:\$\{req\.organizationScope\.organizationId\}:\$\{employeeKey\.employee_id\}[\s\S]*select e\.\*,wp\.lifecycle_status[\s\S]*for update/, 'canonical worker transitions must share the organization-scoped employee-code lock before their locked status read');
+const setupWorkerTransition=service.slice(service.indexOf("router.post('/workers/:id/transition'"),service.indexOf("router.get('/workers/:id/history'"));
+assert.match(setupWorkerTransition,/buildEmployeeScopeWhere\(req,workerParams,'e'\)[\s\S]*select e\.employee_id from employees e[\s\S]*where e\.id=\$1 and \(\$\{visible\}\)[\s\S]*employee:\$\{req\.organizationScope\.organizationId\}:\$\{employeeKey\.employee_id\}[\s\S]*where e\.id=\$1 and \(\$\{visible\}\) for update/,'setup transitions must share the worker lock and recheck the relationship on the locked status read');
 assert.match(employeeSaveRoute, /legal_entity_id is distinct from \$3[\s\S]*EMPLOYEE_SCOPE_CONFLICT/, 'employee save must fail with a stable conflict when its organization-scoped code belongs to another legal entity');
 assert.match(employeeImportRoute, /legal_entity_id is distinct from \$3[\s\S]*EMPLOYEE_SCOPE_CONFLICT[\s\S]*continue/, 'employee import must report a cross-legal code collision as a row error');
 assert.match(employeeImportRoute, /const reactivationSavepoint = previous\?\.status === 'Exited' && targetStatus !== 'Exited'[\s\S]*savepoint \$\{reactivationSavepoint\}[\s\S]*const employeeResult/, 'employee import must savepoint a reactivation row before its first write');
@@ -311,7 +315,8 @@ assert.match(service, /idempotencyKey/, 'worker lifecycle retries must be idempo
 assert.match(service, /Catalog versions must be added after the latest version/, 'backdated catalog versions must fail before mutation');
 assert.match(service, /Worker transition conflicts with existing history/, 'backdated worker transitions must return a stable conflict');
 assert.match(service, /catalog_type=\$3 and legal_entity_id=\$4 for update/, 'catalog retirement must match type and legal scope');
-assert.match(service, /e\.legal_entity_id=\$3 and wp\.organization_id=\$2 and wp\.legal_entity_id=\$3/, 'worker mutations must match persisted legal scope');
+assert.match(setupWorkerTransition,/wp\.organization_id=e\.organization_id and wp\.legal_entity_id=e\.legal_entity_id/,'the locked worker profile and employee must have the same legal ownership');
+assert.match(setupWorkerTransition,/historyScope=\[worker\.id,req\.organizationScope\.organizationId,req\.organizationScope\.legalEntityId\][\s\S]*where employee_id=\$1 and organization_id=\$2 and legal_entity_id=\$3 and effective_to is null/,'history closure must use the authorized worker and exact legal scope');
 assert.match(service, /from worker_history h[\s\S]*h\.legal_entity_id=\$3/, 'worker history rows must be scoped by version ownership');
 assert.doesNotMatch(service, /router\.get\('\/workers\/:id\/history'[\s\S]*join worker_profiles/, 'history authorization must not depend on the worker current legal entity');
 assert.match(closureMigration, /employee_record_id[\s\S]*uq_users_employee_record/, 'identity must use an unambiguous employee record link');
@@ -444,17 +449,18 @@ assert.match(auditTrail, /useDeploymentAuditHistory\(canViewDeploymentAudit,[\s\
 assert.match(deploymentAuditHistory, /useAuditRead\(enabled, auditKey[\s\S]*useAuditRead\(enabled, integrationKey/, 'deployment histories must retain independent current-request state');
 assert.match(auditTrail, /canViewDeploymentAudit && <button[\s\S]*auditView === 'deployment-integration'[\s\S]*>Integration events/, 'the deployment integration tab must be hidden unless the current user has the protected deployment audit permission');
 assert.match(auditTrail, /auditView === 'deployment-integration'[\s\S]*canViewDeploymentAudit \? deploymentIntegrationLogs : \[\]/, 'the integration tab must render only its dedicated result while the current user retains the protected permission');
-assert.match(auditTrail, /selectedLog && \(auditView !== 'organization' \|\| organizationAudit\.ready\) && \(auditView !== 'scope' \|\| canExportScopedAudit\)/, 'organization and selected-scope detail readiness checks must remain intact');
+assert.match(auditTrail, /selectedLog && \(auditView !== 'organization' \|\| organizationAudit\.ready\) && \(auditView !== 'scope' \|\| scopedAuditReady\)/, 'detail readiness must preserve read-only selected-scope access');
 assert.match(auditTrail, /auditView !== 'deployment' \|\| canViewDeploymentAudit && deploymentAudit\.audit\.ready/, 'deployment audit detail requires effective permission and current loaded evidence');
 assert.match(auditTrail, /auditView !== 'deployment-integration' \|\| canViewDeploymentAudit && deploymentAudit\.integration\.ready/, 'deployment integration detail requires effective permission and current loaded evidence');
 assert.match(auditTrail, /selectedLogState && selectedLogState\.key === detailKey && selectedLogState\.revision === detailRevision/, 'every audit detail must retain its current actor and attempt identity');
 assert.match(auditTrail, /auditView === 'deployment-integration'[\s\S]*Identity fields and bearer action URLs are redacted/, 'the view must explain the null-scope boundary and redaction');
-assert.match(auditTrail, /const exportLogs = \(\) => \{\s*if \(auditView !== 'scope' \|\| !canExportScopedAudit \|\| !scopedAudit\.isCurrent\(\)\) return;/, 'deployment integration history must remain unavailable for export');
-assert.match(auditTrail, /const exportSelectedLog = \(\) => \{\s*if \(!selectedLog \|\| auditView !== 'scope' \|\| !canExportScopedAudit \|\| !scopedAudit\.isCurrent\(\)\) return;/, 'single deployment integration events must also remain unavailable for export');
+assert.match(auditTrail, /const exportLogs = async \(logs:[^\n]+\) => \{\s*if \(auditView !== 'scope' \|\| !canExportScopedAudit \|\| !scopedAudit\.isCurrent\(\)/, 'deployment and organization history must remain unavailable for export');
+assert.match(auditTrail, /onClick=\{\(\)=>void exportLogs\(\[selectedLog\]\)\}\s*disabled=\{!canExportScopedAudit \|\| exporting\}/, 'single-entry export must use the shared scoped export guard');
 assert.match(sidebar, /name: 'Audit Trail', path: '\/audit-trail',[\s\S]*roles: ROUTE_ROLES\.auditTrail/, 'explicitly designated auditors must retain a sidebar path to the audit page');
 assert.match(header, /id: 'page-audit',[\s\S]*path: '\/audit-trail',[\s\S]*roles: ROUTE_ROLES\.auditTrail/, 'explicitly designated auditors must retain the audit page in navigation search');
-assert.match(header, /canLoadScopedWorkspaceData = canFetchScopedWorkspaceData\([\s\S]*Boolean\(getOrganizationScope\(\)\)[\s\S]*isDemoFallbackAllowed\(\)/, 'the application header must make its scoped preload decision from the validated scope and safe demo mode rules');
-assert.match(header, /if \(!canLoadScopedWorkspaceData\)[\s\S]*setAllEmployees\(\[\]\)[\s\S]*return;/, 'the application header must not request scoped workspace data when the helper denies it');
+assert.match(header, /useWorkspaceSearch\(searchQuery\.trim\(\),\s*isSearchOpen/, 'the application header searches only when the search control is open');
+assert.match(workspaceSearch, /canFetchScopedWorkspaceData\(user, Boolean\(scope\), isDemoFallbackAllowed\(\)\)/, 'record search must use the selected scope and controlled demo mode rules');
+assert.match(workspaceSearch, /if \(!enabled\) return;[\s\S]*if \(!context\.scope\) return publish\(\[\], 'unavailable'\);[\s\S]*api\.requestWithContext/, 'search must omit backend requests without the selected scope');
 assert.match(scopeGate, /\/api\/auth\/organization-scopes[\s\S]*status === 'choosing'[\s\S]*data-testid=\{`organization-scope-option-/, 'the scope gate must render authorized choices before mounting protected application content');
 assert.match(scopeGate, /No active organization access/, 'users with no currently authorized scope must fail closed');
 assert.match(runtimeTerminology, /if \(!getOrganizationScope\(\)\)[\s\S]*applyPersistedTerminology\(\{\}\)/, 'runtime profile data must not be requested before a scope is chosen');
@@ -479,8 +485,11 @@ const makeReactivationClient = ({
       if (sql.includes('select lifecycle_status, effective_from')) {
         return profileMissing ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ lifecycle_status: lifecycleStatus, effective_from: profileEffectiveFrom }] };
       }
-      if (sql.includes('select status, effective_from, effective_to')) {
+      if (sql.includes('select status, effective_from::text effective_from, effective_to::text effective_to')) {
         return historyMissing ? { rowCount: 0, rows: [] } : { rowCount: 1, rows: [{ status: historyStatus, effective_from: historyEffectiveFrom, effective_to: historyEffectiveTo }] };
+      }
+      if (sql.includes('update worker_history')) {
+        return {rowCount:1,rows:[{id:'synthetic-worker-history',status:historyStatus,effective_from:historyEffectiveFrom,effective_to:'2026-10-02'}]};
       }
       if (sql.includes('update user_organization_scopes')) return { rowCount: scopeRowCount, rows: [] };
       if (sql.includes('update users')) return { rowCount: 1, rows: [{ id: 'user-a' }] };
@@ -490,13 +499,13 @@ const makeReactivationClient = ({
 };
 for (const [previousStatus, nextStatus] of [['Exited', 'Active'], ['Disabled', 'On Leave']]) {
   const { client: reactivationClient, queries: reactivationQueries } = makeReactivationClient({ lifecycleStatus: previousStatus });
-  assert.equal(await synchronizeWorkerReactivation(reactivationClient, {
+  assert.deepEqual(await synchronizeWorkerReactivation(reactivationClient, {
     ...workerInput,
     effectiveFrom: '2026-10-03',
     status: nextStatus,
     reason: 'Reactivation regression test',
     source: 'Employee save',
-  }), true);
+  }), {id:'synthetic-worker-history',status:previousStatus,effective_from:'2026-09-01',effective_to:'2026-10-02'});
   assert.equal(reactivationQueries.length, 7, 'reactivation must close history, append a version, update profile, and restore identity/scope');
   assert.match(reactivationQueries[0].sql, /worker_profiles[\s\S]*for update/);
   assert.match(reactivationQueries[1].sql, /worker_history[\s\S]*for update/);

@@ -1,3 +1,4 @@
+import {appendManagedServiceAudit} from './managed-service-audit.mjs';
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {assertCommercialAuthority} from './service.mjs';
@@ -14,9 +15,6 @@ const where='organization_id=$1 and legal_entity_id=$2 and engagement_id=$3';
 async function mark(client,req,id) {
   await client.query("select set_config('workos.service_valuation',$1,true)",[JSON.stringify({id,actor:req.user.sub,operation:req.operationId})]);
 }
-async function log(client,req,audit,kind,id,material) {
-  await audit(client,req,{module:'Commercial Drafting',action:'Recorded',entityType:kind,entityId:id,oldValue:null,newValue:material,source:'Web',details:'Operational management valuation record.'});
-}
 export async function servicePolicy(client,req,command,audit) {
   await assertCommercialAuthority(client,req,policyGrant);
   const scope=keys(req);
@@ -32,7 +30,11 @@ export async function servicePolicy(client,req,command,audit) {
     (organization_id,legal_entity_id,engagement_id,id,effective_from,profile,precision_digits,reason,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning ${policyFields}`,[...scope,id,command.effectiveFrom,command.profile,command.precision,command.reason,req.user.sub,req.user.activeRole,req.operationId]);
   const {profile,precision,effectiveFrom,reason}=record;
-  await log(client,req,audit,'Service Valuation Policy',id,{engagementId:req.params.id,effectiveFrom,profile,precision,reason});
+  const oldValue=latest && {policyId:latest.id,engagementId:req.params.id,effectiveFrom:latest.effectiveFrom,
+    profile:latest.profile,precision:latest.precision};
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Recorded',entityType:'Service Valuation Policy',
+    entityId:id,oldValue:null,newValue:{engagementId:req.params.id,effectiveFrom,profile,precision,reason},
+    source:'Web',details:'Operational management valuation policy recorded.'},oldValue??null);
   return record;
 }
 export async function serviceValue(client,req,command,audit) {
@@ -51,6 +53,8 @@ export async function serviceValue(client,req,command,audit) {
   const {rows:[record]}=await client.query(`insert into commercial_service_unit_valuations
     (organization_id,legal_entity_id,engagement_id,evidence_id,review_id,policy_id,id,actor_id,active_role,operation_id)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning ${valueFields}`,[...scope,command.reviewId,command.policyId,id,req.user.sub,req.user.activeRole,req.operationId]);
-  const {id:recordId,...material}=record;await log(client,req,audit,'Service Unit Valuation',recordId,material);
+  const {id:recordId,...material}=record;
+  await appendManagedServiceAudit(client,req,audit,{module:'Commercial Drafting',action:'Recorded',entityType:'Service Unit Valuation',
+    entityId:recordId,oldValue:null,newValue:material,source:'Web',details:'Operational management valuation record.'});
   return record;
 }

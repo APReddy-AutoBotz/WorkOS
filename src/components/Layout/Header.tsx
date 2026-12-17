@@ -1,24 +1,21 @@
 import { Search, Bell, User, Settings as SettingsIcon, LogOut, Users, BriefcaseBusiness, Building2, BarChart3, ShieldCheck, Database, KeyRound, X, ClipboardCheck, CalendarDays, CheckCircle2, MailCheck, Link as LinkIcon, Download, type LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { authService } from '../../services/authService';
 import { useNavigate } from 'react-router-dom';
-import { adminService, allocationService, clientService, employeeService, projectService } from '../../services/api';
-import { canFetchScopedWorkspaceData, hasRouteRole, ROUTE_ROLES } from '../../services/accessControl';
+import { hasRouteRole, ROUTE_ROLES } from '../../services/accessControl';
 import { EnterpriseFeatureFlag, isEnterpriseFeatureEnabled } from '../../config/featureFlags';
-import { filterEmployeesByOrgVisibility, filterProjectsByOrgVisibility } from '../../services/orgChart';
+import { useWorkspaceSearch } from '../../services/workspaceSearch';
 import type { UserRole } from '../../types';
 
 import { productConfig } from '../../config/productConfig';
 import { term, termPluralTitle, termTitle } from '../../config/terminology';
-import { api, getOrganizationScope, isDemoFallbackAllowed, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
+import { api, getOrganizationScope, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
 type SearchResult = {
   id: string;
   title: string;
   subtitle: string;
   path: string;
   icon: LucideIcon;
-  keywords: string;
-  feature?: EnterpriseFeatureFlag;
 };
 
 
@@ -28,57 +25,20 @@ export const Header = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isPasswordOpen, setIsPasswordOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  const passwordForm = useRef<HTMLFormElement>(null);
   const [passwordNotice, setPasswordNotice] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [switchingRole, setSwitchingRole] = useState<string | null>(null);
   const [organizationScopes, setOrganizationScopes] = useState<OrganizationScope[]>([]);
   const [organizationScope, setOrganizationScopeState] = useState(getOrganizationScope());
+  const [switchingScope, setSwitchingScope] = useState(false);
   const user = authService.getCurrentUser();
-  const canLoadScopedWorkspaceData = canFetchScopedWorkspaceData(
-    user,
-    Boolean(getOrganizationScope()),
-    isDemoFallbackAllowed(),
-  );
   const navigate = useNavigate();
   const isPasswordChangeRequired = Boolean(user?.mustChangePassword);
+  const {results: entityMatches, status: searchStatus} = useWorkspaceSearch(searchQuery.trim(),
+    isSearchOpen && !switchingRole && !switchingScope && !isPasswordChangeRequired);
 
   useEffect(() => { api.get<OrganizationScope[]>('/api/auth/organization-scopes').then(setOrganizationScopes).catch(() => setOrganizationScopes([])); }, []);
-
-  // Async data for search
-  const [allEmployees, setAllEmployees] = useState<any[]>([]);
-  const [allProjects, setAllProjects] = useState<any[]>([]);
-  const [allocations, setAllocations] = useState<any[]>([]);
-  const [allClients, setAllClients] = useState<any[]>([]);
-  const [allDirectors, setAllDirectors] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (!canLoadScopedWorkspaceData) {
-      setAllEmployees([]);
-      setAllProjects([]);
-      setAllocations([]);
-      setAllClients([]);
-      setAllDirectors([]);
-      return;
-    }
-    const load = async () => {
-      const [emps, projs, allocs, clients, directors] = await Promise.all([
-        employeeService.getAll().catch(() => []),
-        projectService.getAll().catch(() => []),
-        allocationService.getAll().catch(() => []),
-        clientService.getAll().catch(() => []),
-        adminService.getCountryDirectors().catch(() => []),
-      ]);
-      setAllEmployees(emps);
-      setAllProjects(projs);
-      setAllocations(allocs);
-      setAllClients(clients);
-      setAllDirectors(directors);
-    };
-    load();
-  }, [canLoadScopedWorkspaceData]);
 
   useEffect(() => {
     if (isPasswordChangeRequired) {
@@ -101,7 +61,7 @@ export const Header = () => {
 
   const searchResults = useMemo<SearchResult[]>(() => {
     const query = searchQuery.trim().toLowerCase();
-    const pages: Array<SearchResult & { roles?: readonly UserRole[] }> = [
+    const pages: Array<SearchResult & {keywords: string; feature?: EnterpriseFeatureFlag; roles?: readonly UserRole[]}> = [
       { id: 'page-dashboard', title: 'Overview Dashboard', subtitle: 'Company and regional utilization command center', path: '/', icon: BarChart3, keywords: 'dashboard overview kpi country director clients operations', roles: ROUTE_ROLES.dashboard },
       { id: 'page-pm-workspace', title: 'PM Workspace', subtitle: 'Managed projects, team allocation, approvals, and risks', path: '/pm-workspace', icon: BriefcaseBusiness, keywords: 'pm workspace project manager team allocation approvals risks', roles: ROUTE_ROLES.projectManagerWorkspace },
       { id: 'page-planning-workspace', title: 'Planning Workspace', subtitle: 'Capacity signals and embedded allocation controls', path: '/planning', icon: ClipboardCheck, keywords: 'planning workspace resource allocation capacity availability bench roll off overload underload', roles: ROUTE_ROLES.planningWorkspace, feature: 'planning' },
@@ -130,80 +90,22 @@ export const Header = () => {
       { id: 'page-admin', title: 'Admin Settings', subtitle: 'Roles, directors, thresholds, policies', path: '/admin', icon: SettingsIcon, keywords: 'admin settings roles country directors thresholds', roles: ['Admin', 'HR'] },
     ];
 
-    const visibleEmployees = filterEmployeesByOrgVisibility({
-      user,
-      employees: allEmployees,
-      allocations,
-      projects: allProjects,
+    const visiblePages = pages.filter(page => canAccess(page.roles) && (!page.feature || isEnterpriseFeatureEnabled(page.feature)));
+    if (!query) return visiblePages.slice(0, 6);
+    const filteredPages = visiblePages.filter(page => [page.title, page.subtitle, page.keywords].some(text => text.toLowerCase().includes(query)));
+    const records = entityMatches.map(match => {
+      const id = encodeURIComponent(match.id);
+      const targets = {
+        worker: {path: `/employees/${id}`, icon: Users},
+        project: {path: `/projects/${id}`, icon: BriefcaseBusiness},
+        client: {path: `/clients?client=${encodeURIComponent(match.title)}`, icon: Building2},
+        director: {path: `/employees?countryDirectorId=${id}`, icon: Users},
+      };
+      return {...targets[match.kind], id: `${match.kind}-${match.id}`, title: match.title,
+        subtitle: match.kind === 'director' ? `${match.subtitle} ${term('regionalOwner').toLowerCase()} scope` : match.subtitle};
     });
-    const visibleProjects = filterProjectsByOrgVisibility({
-      user,
-      projects: allProjects,
-      allocations,
-      employees: allEmployees,
-    });
-
-    const employees = visibleEmployees.map(employee => ({
-      id: `employee-${employee.id}`,
-      title: employee.name,
-      subtitle: `${employee.employeeId} - ${employee.designation} - ${employee.department}`,
-      path: `/employees/${employee.id}`,
-      icon: Users,
-      keywords: `${employee.name} ${employee.employeeId} ${employee.email} ${employee.designation} ${employee.department} ${employee.country}`,
-    }));
-
-    const projects = visibleProjects.map(project => ({
-      id: `project-${project.id}`,
-      title: project.name,
-      subtitle: `${project.projectCode} - ${project.client} - ${project.status}`,
-      path: `/projects/${project.id}`,
-      icon: BriefcaseBusiness,
-      keywords: `${project.name} ${project.projectCode} ${project.client} ${project.managerName} ${project.status}`,
-    }));
-
-    const visibleClientNames = new Set(visibleProjects.map(project => project.client));
-    const clients = canAccess(ROUTE_ROLES.clients)
-      ? allClients
-        .filter(client => client.status === 'Active' && visibleClientNames.has(client.name))
-        .map(client => ({
-      id: `client-${client.id}`,
-      title: client.name,
-      subtitle: `${client.industry} - client projects and assigned resource coverage`,
-      path: `/clients?client=${encodeURIComponent(client.name)}`,
-      icon: Building2,
-      keywords: `${client.name} ${client.industry} client customer account projects resources`,
-        }))
-      : [];
-
-    const visibleDirectors = (() => {
-      if (!user) return [];
-      if (['Admin', 'HR'].includes(user.role)) return allDirectors;
-      if (user.role === 'CountryDirector' && user.cdId) return allDirectors.filter(director => director.id === user.cdId);
-      const directorIds = new Set(visibleEmployees.flatMap(employee => [employee.primaryCountryDirectorId, ...employee.mappedCountryDirectorIds]));
-      return allDirectors.filter(director => directorIds.has(director.id));
-    })();
-
-    const countryDirectors = canAccess(ROUTE_ROLES.employees) ? visibleDirectors.map(director => ({
-      id: `director-${director.id}`,
-      title: director.name,
-      subtitle: `${director.region} country director scope`,
-      path: `/employees?countryDirectorId=${director.id}`,
-      icon: Users,
-      keywords: `${director.name} ${director.region} country director cd`,
-    })) : [];
-
-    const allResults = [
-      ...pages.filter(page => canAccess(page.roles) && (!page.feature || isEnterpriseFeatureEnabled(page.feature))),
-      ...employees,
-      ...projects,
-      ...clients,
-      ...countryDirectors,
-    ];
-    if (!query) return allResults.slice(0, 6);
-    return allResults
-      .filter(result => result.title.toLowerCase().includes(query) || result.subtitle.toLowerCase().includes(query) || result.keywords.toLowerCase().includes(query))
-      .slice(0, 8);
-  }, [searchQuery, user, allEmployees, allProjects, allocations, allClients, allDirectors]);
+    return [...filteredPages, ...records].slice(0, 8);
+  }, [searchQuery, user, entityMatches]);
 
   const goToResult = (path: string) => {
     setSearchQuery('');
@@ -221,9 +123,7 @@ export const Header = () => {
   };
 
   const resetPasswordForm = () => {
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    passwordForm.current?.reset();
     setPasswordNotice(null);
     setIsChangingPassword(false);
   };
@@ -236,7 +136,14 @@ export const Header = () => {
     setIsPasswordOpen(false);
   };
 
-  const submitPasswordChange = async () => {
+  const submitPasswordChange = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isChangingPassword) return;
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const currentPassword = String(values.get('currentPassword') ?? '');
+    const newPassword = String(values.get('newPassword') ?? '');
+    const confirmPassword = String(values.get('confirmPassword') ?? '');
     if (newPassword !== confirmPassword) {
       setPasswordNotice({ type: 'danger', message: 'New password and confirmation do not match.' });
       return;
@@ -253,14 +160,13 @@ export const Header = () => {
       return;
     }
     setPasswordNotice({ type: 'success', message: 'Password changed successfully.' });
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    form.reset();
     setIsPasswordOpen(false);
   };
 
   const handleRoleSwitch = async (role: string) => {
     if (!user || role === user.role) return;
+    setIsSearchOpen(false);
     setSwitchingRole(role);
     const next = await authService.switchRole(role as UserRole);
     setSwitchingRole(null);
@@ -286,6 +192,7 @@ export const Header = () => {
           <input
             type="text"
             placeholder="Search resources, projects or insights..."
+            maxLength={120}
             value={searchQuery}
             onChange={(event) => {
               setSearchQuery(event.target.value);
@@ -322,20 +229,35 @@ export const Header = () => {
                     );
                   })}
                 </div>
-              ) : (
+              ) : searchStatus === 'idle' || searchStatus === 'available' ? (
                 <div className="p-5 text-center">
                   <p className="text-xs font-bold text-heading">No matching workspace item</p>
                   <p className="text-[10px] text-body/50 mt-1">Try an employee, project, client, director, or page name.</p>
                 </div>
-              )}
+              ) : null}
+              {searchStatus === 'loading' && <p role="status" className="p-3 text-xs text-body">Searching workspace…</p>}
+              {searchStatus === 'unavailable' && <p role="status" className="p-3 text-xs text-body">Workspace search is unavailable.</p>}
             </div>
           )}
         </div>
       </div>
 
       <div className="flex items-center gap-8">
-        {organizationScopes.length > 1 && <select aria-label="Organization context" value={organizationScope ? `${organizationScope.organizationId}:${organizationScope.legalEntityId}` : ''}
-          onChange={async event => { const next=organizationScopes.find(scope=>`${scope.organizationId}:${scope.legalEntityId}`===event.target.value); if(next){await selectOrganizationScope(next);setOrganizationScopeState(next);window.location.reload();}}}
+        {organizationScopes.length > 1 && <select aria-label="Organization context" disabled={switchingScope}
+          value={organizationScope ? `${organizationScope.organizationId}:${organizationScope.legalEntityId}` : ''}
+          onChange={async event => {
+            const next = organizationScopes.find(scope => `${scope.organizationId}:${scope.legalEntityId}` === event.target.value);
+            if (!next) return;
+            setIsSearchOpen(false);
+            setSwitchingScope(true);
+            try {
+              await selectOrganizationScope(next);
+              setOrganizationScopeState(next);
+              window.location.reload();
+            } finally {
+              setSwitchingScope(false);
+            }
+          }}
           className="rounded-lg border border-border-light bg-white px-3 py-2 text-xs font-semibold">
           <option value="" disabled>Select organization</option>{organizationScopes.map(scope=><option key={`${scope.organizationId}:${scope.legalEntityId}`} value={`${scope.organizationId}:${scope.legalEntityId}`}>{scope.organizationName || scope.organizationId} / {scope.legalEntityName || scope.legalEntityId}</option>)}
         </select>}
@@ -426,7 +348,7 @@ export const Header = () => {
       </header>
       {isPasswordOpen && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-dark/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-border-light bg-white shadow-2xl animate-in zoom-in-95 duration-200">
+          <form ref={passwordForm} onSubmit={submitPasswordChange} className="w-full max-w-md overflow-hidden rounded-3xl border border-border-light bg-white shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-6">
               <div className="flex items-start gap-4">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-primary">
@@ -456,18 +378,17 @@ export const Header = () => {
                 <span className="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-400">Current Password</span>
                 <input
                   type="password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
+                  name="currentPassword"
                   className="w-full rounded-xl border border-border-light px-4 py-3 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:ring-4 focus:ring-primary/10"
                   autoComplete="current-password"
+                  required
                 />
               </label>
               <label className="block">
                 <span className="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-400">New Password</span>
                 <input
                   type="password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
+                  name="newPassword"
                   className="w-full rounded-xl border border-border-light px-4 py-3 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:ring-4 focus:ring-primary/10"
                   autoComplete="new-password"
                 />
@@ -476,8 +397,7 @@ export const Header = () => {
                 <span className="mb-2 block text-[10px] font-black uppercase tracking-widest text-slate-400">Confirm New Password</span>
                 <input
                   type="password"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  name="confirmPassword"
                   className="w-full rounded-xl border border-border-light px-4 py-3 text-sm font-medium text-heading outline-none transition-all focus:border-primary focus:ring-4 focus:ring-primary/10"
                   autoComplete="new-password"
                 />
@@ -492,15 +412,14 @@ export const Header = () => {
                 {isPasswordChangeRequired ? 'Secure Sign Out' : 'Close'}
               </button>
               <button
-                type="button"
-                onClick={submitPasswordChange}
+                type="submit"
                 disabled={isChangingPassword}
                 className="rounded-xl bg-primary px-5 py-2.5 text-xs font-bold text-white shadow-lg shadow-orange-200 transition-colors hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isChangingPassword ? 'Updating...' : 'Update Password'}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </>

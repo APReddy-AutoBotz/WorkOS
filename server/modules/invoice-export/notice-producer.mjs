@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { enqueueInvoiceSuccessChannels } from '../notifications/protected-approval-channel-queue.mjs';
 import {
   invoiceExportRecipients,
   renderInvoiceExportNotice,
@@ -132,6 +133,9 @@ export const emitInvoiceExportNotice = async (
       );
     }
     const delivered = await fillRecipients(c, { batch, policy, eventId, kind });
+    if (delivered && kind !== 'failure') {
+      await enqueueInvoiceSuccessChannels(c, r, eventId, eventOperationId);
+    }
     if (routeBlocked && delivered)
       await c.query(
         "insert into invoice_export_notice_failures(id,event_id,code)values($1,$2,'NOTIFICATION_PERSISTENCE_UNAVAILABLE') on conflict(event_id) do nothing",
@@ -170,5 +174,9 @@ export const recoverInvoiceExportRecipients = async (c, r, { batch, policy, even
     eventOperationId: event.operation_id,
     recoveryId,
   });
-  return fillRecipients(c, { batch, policy, eventId: event.id, kind });
+  const delivered = await fillRecipients(c, { batch, policy, eventId: event.id, kind });
+  if (delivered && kind !== 'failure') {
+    await enqueueInvoiceSuccessChannels(c, r, event.id, event.operation_id);
+  }
+  return delivered;
 };

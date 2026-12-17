@@ -27,3 +27,21 @@ Original drafts, contract versions, activation events/pins, project bindings, ne
 Required evidence includes strict transport/context/permission boundaries, fresh/042-upgrade/replay preservation, concurrency and stale previews, UTC dates, exact parent adoption, child date/budget limits, future dependency protection, confidential audit isolation, transactional rollback and actual React/API/PostgreSQL acceptance. Retain all fourteen existing fixture suites and real import, drafting, lifecycle and customer-profile journeys plus all aggregate gates. Local browser/socket restrictions remain unchanged; hosted exact-head CI provides browser/HTTP proof. Exact executed results belong in the dependent Draft PR receipt.
 
 No work-date/assignment-policy convergence, retrospective repricing, billing eligibility, PO consumption/balances, automatic renewal, corporate consolidation, terminal closure, real credentials/customer data, production grants, excluded repository/PR writes, Ready, merge or deployment is included. Rollback retains the append-only ledger and disables this additive UI/routes only through a forward-compatible binary. The operations runbook is unchanged; this bounded task, backlog and traceability describe this slice only.
+
+## Staged contract term publication
+
+WOS-CTR-003, WOS-COM-014 and WOS-INT-002 cover the publication of effective-dated revisions. Migration 153 adds an opt-in policy per contract and legal entity. Configure a current scoped change owner and one to ten named reviewers with explicit decision access. The proposed revision keeps its source version, exact decimal value, dates, terms, schedules and document references. Saving sends an in-app prompt to the proposer and owner. Submission and each approved stage notify the next named reviewer. A rejection requires correction notices to both recipients in the same transaction.
+
+The proposer publishes after all stages pass. The database checks the current policy, source version, author and exact reviewed terms before inserting the immutable publication. An effective published version can be selected by new drafts. Existing lifecycle records adopt the new version through their separate amendment action. Contracts without an effective policy continue using direct append.
+
+[Populated upgrade and API acceptance](../../tests/contract-term-review-postgres-smoke.mjs) · [Chromium journey](../../tests/contract-term-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#contract-term-publication-reviews)
+
+## Budget value thresholds
+
+WOS-APR-002 and WOS-COM-014. Migration 155 lets an authorized policy operator set a minimum resulting total budget for staged review on an engagement or project. The amount is inclusive and uses the source's native currency and exact decimal precision. A policy with no threshold keeps its current review behavior. The threshold applies when the total budget is the only changed budget field. Changes to hours, expenses or labor cost continue through the configured stages, including mixed changes.
+
+The authoritative preview resolves the decision from the latest effective policy and the exact retained and proposed terms. The database rechecks the same decision when the amendment is applied. A threshold match uses the existing protected proposal path and canonical notices. An amendment below the threshold uses the existing direct adoption path and its authorization, lifecycle and audit checks. Currency ambiguity or stale source or policy evidence keeps the write guarded.
+
+Verify populated upgrade and replay, an unset threshold, values just below, at and above the boundary, and zero or fractional amounts. Exercise mixed changes, stale previews, policy rotation, nested scope denial, direct database refusal, immutable earlier approvals and the real proposer and reviewer browser flows. Keep the threshold and prior approval records when rehearsing application rollback.
+
+[PostgreSQL acceptance](../../tests/budget-approval-value-threshold-postgres-smoke.mjs) · [Chromium journey](../../tests/budget-approval-journey-browser-smoke.mjs)

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const {chromium} = await import(process.env.WORKOS_PLAYWRIGHT_MODULE || 'playwright');
 const baseUrl = process.env.WORKOS_BROWSER_BASE_URL || 'http://127.0.0.1:4177';
 const browser = await chromium.launch({headless: true,
@@ -229,9 +230,14 @@ const expectExport = async (name, source, expectedHours = 40) => {
   assert.deepEqual(await effects(), {downloads: before.downloads + 1, writes: before.writes + 1});
   const [history] = await page.evaluate(start => window.actualHarness.writes.slice(start), before.writes);
   const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
-  assert.deepEqual(history, {path: '/api/import-export-logs', scope, body: {
-    operation: 'Export', channel: 'Actual Utilization', fileName, status: 'Success',
-    totalRows: source.length, validRows: source.length, errorRows: 0,
+  const mode = name === 'Global Report' ? 'global' : 'visible';
+  const sourceDate = '2026-10-20';
+  const expectedDigest = createHash('sha256').update(JSON.stringify([
+    sourceDate, expectedHours, source.map(sheet=>sheet.id), expectedCsv(name,source,expectedHours),
+  ])).digest('hex');
+  assert.deepEqual(history,{path:'/api/reports/actual-utilization/export',scope,body:{
+    sourceDate, month:await period().inputValue(), status:await statusFilter().inputValue(), mode,
+    ...(mode === 'visible' ? {search:await search().count() ? await search().inputValue() : ''} : {}), expectedDigest,
   }});
   deliberateExports++;
 };
@@ -578,9 +584,23 @@ try {
   }
   assert.equal(await page.evaluate(() => window.actualHarness.pending.length), 0);
   assert.equal(downloads.length, deliberateExports, 'only deliberate current-ready exports downloaded files');
-  assert.equal(await page.evaluate(() => window.actualHarness.writes.length), deliberateExports, 'only completed exports wrote synthetic history plus audit');
-  assert.deepEqual(await page.evaluate(() => window.actualHarness.legacyAuditCalls), [], 'unchanged helper adds no duplicate legacy audit');
-  assert((await page.evaluate(() => window.actualHarness.healthReads.length)) > 0, 'successful export exercises actual checkBackend through synthetic health');
+  assert.equal(await page.evaluate(() => window.actualHarness.writes.length), deliberateExports, 'each complete export used one scoped server command');
+  await page.evaluate(() => window.actualHarness.refuseExport());
+  await globalButton().click();
+  await page.getByRole('alert').getByText('Actual utilization changed. Refresh the report before exporting.',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+  assert.equal(downloads.length,deliberateExports);
+  await page.evaluate(() => window.actualHarness.holdExport());
+  await auditButton().click();
+  await page.waitForFunction(count => window.actualHarness.writes.length === count,deliberateExports+2);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
+    window.actualHarness.finishExport();
+  });
+  await expectLoading();
+  assert.equal(downloads.length,deliberateExports,'a response after scope invalidation cannot download');
+  assert.deepEqual(await page.evaluate(() => window.actualHarness.legacyAuditCalls), [], 'the browser adds no duplicate audit write');
+  assert.equal(await page.evaluate(() => window.actualHarness.healthReads.length),0,'export needs no separate health or audit request');
   assert.deepEqual(await page.evaluate(() => window.actualHarness.unexpectedFetches), []);
   assert.deepEqual(unexpectedApi, [], 'all logical reader and export network boundaries stay synthetic');
   assert.deepEqual(unexpectedRemote, [], 'no provider or off-origin traffic');

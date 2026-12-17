@@ -1,6 +1,10 @@
 import {actualPercent} from '../shared/actual-work.mjs';
+import {quoteCsvCell} from '../shared/csv-cell.mjs';
+import {actualWorklogSelection} from '../shared/actual-worklog-report.mjs';
+import {forecastCheckpoints,forecastCurrentPlans,forecastExportSelection,forecastLedgerRows} from '../shared/forecast-utilization.mjs';
+import {normalizeTimesheetReportFields} from '../shared/timesheet-report-fields.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
-import {sumHours} from '../shared/work-hours.mjs';
+import {canonicalHours,sumHours} from '../shared/work-hours.mjs';
 import {expectedMigrationsFrom, includeReleaseGrant} from './support/expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
@@ -8,6 +12,7 @@ import {runMigrations} from '../server/migrate.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {withPreNativeMigrations,seedNativeForecast,adoptNativeForecast} from './support/native-forecast-test.mjs';
 import {nativeCheckpoint,readNativeForecast,nativeForecastCsv} from '../shared/native-forecast.mjs';
+import {assertWorkforceEvidenceAudit,assertWorkforceEvidenceAuditRollback} from './support/workforce-evidence-audit-test.mjs';
 const scopedLead='synthetic-native-team-lead';
 const table=async(p,t)=>(await p.query(`select to_jsonb(t) v from ${t} t order by to_jsonb(t)::text`)).rows,base='/api/v1/native-forecast/workers/',sha=v=>createHash('sha256').update(v).digest('hex');
 await withCommercialDatabase(async({pool})=>withPreNativeMigrations(async rootDir=>{await runMigrations({pool,rootDir,logger:{log(){}}});await seedNativeForecast(pool);const keep=['employees','project_allocations','assignment_versions','worker_capacity_versions','working_calendars','leave_requests','leave_calendar_evidence','actual_work_evidence','timesheets','timesheet_entries','work_submission_evidence','approval_records','role_permissions','system_settings','audit_logs'],before=Object.fromEntries(await Promise.all(keep.map(async t=>[t,await table(pool,t)])));for(const row of before.project_allocations)row.v.fixed_hours=null;
@@ -22,7 +27,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const ids=await adoptNativeForecast(request,today);let result=(await get()).body.result;readNativeForecast(result,f.ownerId,today,nativeCheckpoint(today,3),3);assert.equal(result.status,'available',JSON.stringify(result));assert.deepEqual(result.points.map(p=>p.declaredPercentageExact),['25','25','20','20']);assert.equal(result.assignments.find(a=>a.id===ids.zero).quantityExact,'0');assert.equal(result.assignments.length,4);assert.equal(result.physicalUtilization,null);assert.equal(result.endings.length,3);assert.doesNotMatch(JSON.stringify(result),/comment|cost_rate|margin|email|private leave|contractId/);
  for(const months of[1,2,3]){const native=(await get(months)).body.result,legacy=await request('/api/reports/forecast-utilization?date='+today+'&months='+months);assert.equal(legacy.status,200,JSON.stringify(legacy.body));assert.equal(Number(native.points.at(-1).declaredPercentageExact),Number(legacy.body.rows.find(x=>x.id===f.ownerId).planned_utilization),'matching native backend horizon vector');assert.equal(native.physicalUtilization,null);}
  const noWrites=['project_allocations','assignment_versions','approval_records','worker_capacity_versions','leave_requests','leave_calendar_evidence','timesheets','timesheet_entries','actual_work_evidence','audit_logs'],before=Object.fromEntries(await Promise.all(noWrites.map(async t=>[t,await table(pool,t)])));await get();for(const t of noWrites)assert.deepEqual(await table(pool,t),before[t],t+' read neutrality');
- const key=randomUUID(),saved=await retain(result,key);assert.equal(saved.status,201,JSON.stringify(saved.body));const evidence=saved.body.evidence,csv=saved.body.csv,frozen=(await pool.query('select * from native_forecast_evidence where id=$1',[evidence.id])).rows[0];assert.equal(csv,nativeForecastCsv(f,evidence.result));assert.equal(sha(csv),evidence.artifact.sha256);assert.equal(Buffer.byteLength(csv),evidence.artifact.bytes);assert.deepEqual((await retain(result,key)).body.evidence,evidence);assert.equal((await retain(result,key,'Different payload')).status,409);const race=await Promise.all([retain(result,'11111111-1111-4111-8111-111111111111'),retain(result,'11111111-1111-4111-8111-111111111111')]);assert.deepEqual(race.map(x=>x.status).sort(),[200,201]);assert.equal(race[0].body.evidence.id,race[1].body.evidence.id);await assert.rejects(pool.query('update native_forecast_evidence set reason=reason where id=$1',[evidence.id]));await assert.rejects(pool.query('delete from native_forecast_evidence where id=$1',[evidence.id]));await assert.rejects(pool.query("insert into native_forecast_evidence select gen_random_uuid(),organization_id,legal_entity_id,employee_id,99,gen_random_uuid(),request_fingerprint,starts_on,ends_on,months,calculation_version,input_canonical,source_token,result,artifact_csv,artifact_sha256,artifact_bytes,actor_id,active_role,source,reason,created_at from native_forecast_evidence where id=$1",[evidence.id]),{code:'WNF01'});
+ const key=randomUUID();
+ await assertWorkforceEvidenceAuditRollback(pool,'native_forecast_evidence',key,()=>retain(result,key));
+ const saved=await retain(result,key);
+ await assertWorkforceEvidenceAudit(pool,saved,identities.manager);
+ assert.equal(saved.status,201,JSON.stringify(saved.body));const evidence=saved.body.evidence,csv=saved.body.csv,frozen=(await pool.query('select * from native_forecast_evidence where id=$1',[evidence.id])).rows[0];assert.equal(csv,nativeForecastCsv(f,evidence.result));assert.equal(sha(csv),evidence.artifact.sha256);assert.equal(Buffer.byteLength(csv),evidence.artifact.bytes);assert.deepEqual((await retain(result,key)).body.evidence,evidence);assert.equal((await retain(result,key,'Different payload')).status,409);const race=await Promise.all([retain(result,'11111111-1111-4111-8111-111111111111'),retain(result,'11111111-1111-4111-8111-111111111111')]);assert.deepEqual(race.map(x=>x.status).sort(),[200,201]);assert.equal(race[0].body.evidence.id,race[1].body.evidence.id);await assert.rejects(pool.query('update native_forecast_evidence set reason=reason where id=$1',[evidence.id]));await assert.rejects(pool.query('delete from native_forecast_evidence where id=$1',[evidence.id]));await assert.rejects(pool.query("insert into native_forecast_evidence select gen_random_uuid(),organization_id,legal_entity_id,employee_id,99,gen_random_uuid(),request_fingerprint,starts_on,ends_on,months,calculation_version,input_canonical,source_token,result,artifact_csv,artifact_sha256,artifact_bytes,actor_id,active_role,source,reason,created_at from native_forecast_evidence where id=$1",[evidence.id]),{code:'WNF01'});
  const forged=await pool.connect();try{await forged.query('begin');await forged.query("select set_config('workos.native_forecast_context',$1,true)",[JSON.stringify({actorId:frozen.actor_id,activeRole:frozen.active_role,organizationId:frozen.organization_id,legalEntityId:frozen.legal_entity_id,employeeId:frozen.employee_id})]);await assert.rejects(forged.query("insert into native_forecast_evidence select gen_random_uuid(),organization_id,legal_entity_id,employee_id,98,gen_random_uuid(),request_fingerprint,starts_on,ends_on,months,calculation_version,input_canonical,source_token,result,artifact_csv||'changed',artifact_sha256,artifact_bytes,actor_id,active_role,source,reason,created_at from native_forecast_evidence where id=$1",[evidence.id]),{code:'WNF02'});}finally{await forged.query('rollback');forged.release();}
  const versionPath='/api/v1/assignment-versions/assignments/'+ids.primary,current=(await request(versionPath)).body.current;let edited=await request(versionPath+'/versions',{method:'POST',body:{expectedRevision:current.revision,expectedLatestId:current.versionId,definition:{...current.snapshot,quantityExact:'20.00000000000000001'},reason:'Synthetic exact native planner edit'}});assert.equal(edited.status,400,'snapshot contains immutable identity fields; command requires exact definition');const{assignmentId,employeeId,projectId,...definition}=current.snapshot;edited=await request(versionPath+'/versions',{method:'POST',body:{expectedRevision:current.revision,expectedLatestId:current.versionId,definition:{...definition,quantityExact:'20.00000000000000001'},reason:'Synthetic exact native planner edit'}});assert.equal(edited.status,201,JSON.stringify(edited.body));let changed=(await get()).body.result;assert.equal(changed.points[0].declaredPercentageExact,'25.00000000000000001');assert.equal((await retain(result)).status,409);assert.deepEqual((await retain(result,key)).body.evidence,evidence);
  const planningRelease=await request('/api/v1/organization-setup/module-releases/planning',{method:'PUT',body:{
@@ -157,6 +166,276 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const beforeQuality=await quality(scoped);
  const planPath='/api/reports/resource-planning?date='+today;
  const restrictedPlan=await request(planPath,scoped);
+ for(const mode of ['actual','planned','forecast']){
+   const path='/api/reports/'+mode+'-utilization?date='+today+'&months=1';
+   const restricted=await request(path,scoped),full=await request(path);
+   assert.equal(restricted.status,200,JSON.stringify(restricted.body));
+   assert.equal(full.status,200,JSON.stringify(full.body));
+   const worker=restricted.body.rows.find(row=>row.id===f.ownerId);
+   const fullWorker=full.body.rows.find(row=>row.id===f.ownerId);
+   assert.equal(worker.planned_utilization,null);
+   assert.equal(worker.active_project_count,null);
+   assert.equal(worker.utilization_band,'Unavailable');
+   assert.equal(restricted.body.summary.averagePlanned,null);
+   assert.equal(restricted.body.summary.bench,restricted.body.rows.filter(row=>row.utilization_band==='Bench').length);
+   assert.equal(worker.actual_utilization,fullWorker.actual_utilization);
+   assert.ok(Number(fullWorker.planned_utilization)>0);
+ }
+ const utilizationExport = '/api/reports/utilization-analysis/export';
+ const prepareExport = (date, options={}) => request(utilizationExport,{...options,method:'POST',body:{date}});
+ const auditResult = async (response, date, options={}) => {
+   assert.equal(response.status,200,JSON.stringify(response.body));
+   const {csv, recordCount, sha256, sourceDate, fileName, formatVersion} = response.body;
+   const observed = await request('/api/reports/planned-utilization?date='+date,options);
+   assert.equal(observed.status,200,JSON.stringify(observed.body));
+   const {rows,expectedWeeklyHours} = observed.body;
+   const expected = rows.map(row => [
+     row.employee_id,row.name,row.department,row.country,
+     row.planned_utilization === null ? '' : canonicalHours(row.planned_utilization),
+     row.latest_approved_week && expectedWeeklyHours>0 ? canonicalHours(row.actual_utilization) : '',
+     row.active_project_count,row.status,date,row.latest_approved_week?.slice(0,10),expectedWeeklyHours,
+   ].map(quoteCsvCell).join(','));
+   assert.equal(sourceDate,date);
+   assert.equal(formatVersion,'workos.utilization-analysis/1');
+   assert.equal(sha256,sha(csv));
+   assert.equal(recordCount,rows.length);
+   assert.deepEqual(csv.split('\n').slice(1),expected);
+   const correlationId=response.response.headers.get('x-correlation-id');
+   const {rows:[receipt]}=await pool.query(
+     `select a.new_value, a.legal_entity_id, h.file_name, h.total_rows, h.channel
+       from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+       where a.correlation_id=$1 and a.action='Export Utilization Analysis'`,[correlationId]);
+   assert.equal(receipt.legal_entity_id,f.legalEntityId);
+   assert.equal(receipt.file_name,fileName);
+   assert.equal(receipt.total_rows,recordCount);
+   assert.equal(receipt.channel,'Utilization Analysis');
+   assert.deepEqual(receipt.new_value.filters,{date,roster:'scoped eligible workers'});
+   assert.equal(receipt.new_value.sha256,sha256);
+   assert.equal(receipt.new_value.bytes,Buffer.byteLength(csv));
+   return {rows,expected,csv};
+ };
+ const restrictedExport=await auditResult(await prepareExport(today,scoped),today,scoped);
+ assert.doesNotMatch(restrictedExport.csv,/SYN-HIDDEN|confidential|synthetic-hidden-forecast-project/);
+ assert.equal(restrictedExport.rows.find(row=>row.id===f.ownerId).planned_utilization,null);
+ const measuredZero=await auditResult(await prepareExport('2020-04-05'),'2020-04-05');
+ const missingWeek=await auditResult(await prepareExport('2020-03-14'),'2020-03-14');
+ const workerCsv=(result)=>result.expected[result.rows.findIndex(row=>row.id===f.ownerId)].split(',');
+ assert.equal(workerCsv(measuredZero)[5],quoteCsvCell(0));
+ assert.equal(workerCsv(missingWeek)[5],quoteCsvCell(null));
+ assert.equal((await prepareExport(today,{authenticated:false})).status,401);
+ assert.equal((await request(utilizationExport,{method:'POST',body:{date:today,worker:f.foreignOwnerId},...scoped})).status,400);
+ await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
+ assert.equal((await prepareExport(today,scoped)).status,403);
+ await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
+ const selectedPath = '/api/reports/planned-utilization/export';
+ const fullReport = await request('/api/reports/planned-utilization?date='+today);
+ assert.equal(fullReport.status,200,JSON.stringify(fullReport.body));
+ assert.match(fullReport.body.exportToken,/^[a-f0-9]{64}$/);
+ const availableRows=fullReport.body.rows.filter(row=>row.planned_utilization!==null).slice(0,2).reverse();
+ assert.equal(availableRows.length,2);
+ const selection={date:today,expectedToken:fullReport.body.exportToken,workerIds:availableRows.map(row=>row.id)};
+ const selectExport=(body=selection,options={})=>request(selectedPath,{method:'POST',body,...options});
+ const selective=await selectExport();
+ assert.equal(selective.status,200,JSON.stringify(selective.body));
+ assert.equal(selective.body.fileName,'planned-utilization-export.csv');
+ assert.equal(selective.body.formatVersion,'workos.planned-utilization/1');
+ assert.equal(selective.body.recordCount,2);
+ assert.equal(sha(selective.body.csv),selective.body.sha256);
+ assert.deepEqual(selective.body.csv.split('\n').slice(1).map(line=>line.split(',')[0]),
+   availableRows.map(row=>quoteCsvCell(row.employee_id)));
+ const {rows:[selectionReceipt]}=await pool.query(
+   `select a.new_value,h.channel,h.total_rows from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+     where a.correlation_id=$1 and a.action='Export Planned Utilization'`,
+   [selective.response.headers.get('x-correlation-id')]);
+ assert.deepEqual(selectionReceipt.new_value.filters,{date:today,workerIds:selection.workerIds});
+ assert.equal(selectionReceipt.new_value.reportToken,selection.expectedToken);
+ assert.equal(selectionReceipt.new_value.sha256,selective.body.sha256);
+ assert.equal(selectionReceipt.channel,'Planned Utilization');
+ assert.equal(selectionReceipt.total_rows,2);
+
+ const utilisationSelectionCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Planned Utilization'")).rows[0].n;
+ const emptySelection=await selectExport({...selection,workerIds:[]});
+ assert.equal(emptySelection.status,200,JSON.stringify(emptySelection.body));
+ assert.equal(emptySelection.body.recordCount,0);
+ assert.equal(emptySelection.body.csv.split('\n').length,1);
+ const selectionHistoryBeforeRefusal=await utilisationSelectionCount();
+ const leadReport=await request('/api/reports/planned-utilization?date='+today,scoped);
+ assert.equal(leadReport.status,200,JSON.stringify(leadReport.body));
+ const incomplete=await selectExport({date:today,expectedToken:leadReport.body.exportToken,workerIds:[f.ownerId]},scoped);
+ assert.equal(incomplete.status,409);
+ assert.equal(incomplete.body.csv,undefined);
+ assert.equal((await selectExport({...selection,workerIds:[f.foreignOwnerId]})).status,409);
+ assert.equal((await selectExport({...selection,workerIds:[selection.workerIds[0],selection.workerIds[0]]})).status,400);
+ assert.equal((await selectExport(selection,scoped)).status,409);
+ const worker=availableRows[0];
+ await pool.query('update employees set name=$2 where id=$1',[worker.id,'Synthetic changed planned worker']);
+ try {
+   const stale=await selectExport();
+   assert.equal(stale.status,409,JSON.stringify(stale.body));
+   assert.equal(stale.body.csv,undefined);
+ } finally {
+   await pool.query('update employees set name=$2 where id=$1',[worker.id,worker.name]);
+ }
+ assert.equal(await utilisationSelectionCount(),selectionHistoryBeforeRefusal);
+ const actualPath='/api/reports/actual-utilization/export';
+ const sheets=okActual(await request('/api/timesheets'));
+ const employees=okActual(await request('/api/employees'));
+ function okActual(response) {
+   assert.equal(response.status,200,JSON.stringify(response.body));
+   return response.body;
+ }
+ const employeeNames=new Map(employees.map(row=>[row.id,row.name]));
+ const displayRows=sheets.map(row=>normalizeTimesheetReportFields(row,employeeNames.get(row.employee_id)));
+ const expectedWeeklyHours=fullReport.body.expectedWeeklyHours;
+ const globalFilter={sourceDate:today,month:'2020-03',status:'Approved Only',mode:'global'};
+ const globalView=actualWorklogSelection(displayRows,globalFilter,expectedWeeklyHours);
+ assert.ok(globalView.rows.length>0);
+ const ownerRow=displayRows.find(row=>row.employeeId===f.ownerId && row.entries.length>0);
+ assert.ok(ownerRow);
+ const visibleFilter={sourceDate:today,month:'all',status:'Consolidated',mode:'visible',search:ownerRow.employeeName};
+ const visibleView=actualWorklogSelection(displayRows,visibleFilter,expectedWeeklyHours);
+ assert.ok(visibleView.rows.some(row=>JSON.parse(row.entries).length>0));
+ const exportActual=(filter,view,options={})=>request(actualPath,
+   {method:'POST',body:{...filter,expectedDigest:sha(view.observation)},...options});
+ for(const [filter,view] of [[globalFilter,globalView],[visibleFilter,visibleView]]){
+   const response=await exportActual(filter,view), result=okActual(response);
+   assert.equal(result.csv,view.csv);
+   assert.equal(result.recordCount,view.rows.length);
+   assert.equal(result.sha256,sha(view.csv));
+   const {rows:[receipt]}=await pool.query(
+     `select a.new_value, a.legal_entity_id, h.total_rows from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+       where a.action='Export Actual Utilization' and a.correlation_id=$1`,
+     [response.response.headers.get('x-correlation-id')]);
+   const {sourceDate,...requestFilters}=filter;
+   assert.equal(receipt.legal_entity_id,f.legalEntityId);
+   assert.equal(receipt.total_rows,view.rows.length);
+   assert.equal(receipt.new_value.sha256,result.sha256);
+   assert.equal(receipt.new_value.sourceDate,sourceDate);
+   assert.deepEqual(receipt.new_value.filters,{...requestFilters,timesheetIds:view.ids});
+ }
+ const missingFilter={...visibleFilter,search:'Synthetic no worker match'};
+ const missingLedger=okActual(await exportActual(missingFilter,actualWorklogSelection(displayRows,missingFilter,expectedWeeklyHours)));
+ assert.equal(missingLedger.recordCount,0);
+ assert.equal(missingLedger.csv,'');
+ assert.equal((await exportActual({...globalFilter,search:'ignored'},globalView)).status,400);
+ assert.equal((await exportActual(globalFilter,globalView,{authenticated:false})).status,401);
+ await pool.query("insert into role_permissions(role_name,permission_key,enabled) values('TeamLead','timesheets.submit',true) on conflict(role_name,permission_key)do update set enabled=true");
+ assert.equal((await exportActual(visibleFilter,visibleView,scoped)).status,409);
+ const actualHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel='Actual Utilization'")).rows[0].n;
+ const actualHistory=await actualHistoryCount();
+ await pool.query("update system_settings set value=to_jsonb($1::numeric) where key='expectedWeeklyHours'",[expectedWeeklyHours+1]);
+ try {
+   const staleActual=await exportActual(globalFilter,globalView);
+   assert.equal(staleActual.status,409,JSON.stringify(staleActual.body));
+   assert.equal(staleActual.body.csv,undefined);
+ } finally {
+   await pool.query("update system_settings set value=to_jsonb($1::numeric) where key='expectedWeeklyHours'",[expectedWeeklyHours]);
+ }
+ assert.equal(await actualHistoryCount(),actualHistory);
+ const forecastPath='/api/reports/forecast-utilization/export';
+ const forecastFilter={sourceDate:today,horizonMonths:3,department:null,search:ownerRow.employeeName};
+ const forecastFromRead=async (filters,options={})=>{
+   const [readWorkers,readProjects,readAllocations,report]=await Promise.all([
+     request('/api/employees',options), request('/api/projects',options), request('/api/allocations',options),
+     request('/api/reports/forecast-utilization?'+new URLSearchParams({date:filters.sourceDate,months:filters.horizonMonths}),options),
+   ]).then(results=>results.map(okActual));
+   const unavailable=new Set(report.rows.filter(row=>row.planned_utilization===null).map(row=>row.id));
+   const workers=readWorkers.filter(row=>!unavailable.has(row.id)).map(row=>({
+     id:row.id, employeeId:row.employee_id, name:row.name, country:row.country, department:row.department,
+     designation:row.designation, status:row.status, utilizationEligible:row.utilization_eligible,
+   }));
+   const dates=row=>({id:row.id,status:row.status,startDate:row.start_date.slice(0,10),endDate:row.end_date.slice(0,10)});
+   const projects=readProjects.map(dates);
+   const allocations=readAllocations.filter(row=>!unavailable.has(row.employee_id)).map(row=>({
+     ...dates(row),employeeId:row.employee_id,projectId:row.project_id,percentage:Number(row.percentage),
+   }));
+   const settings={utilizationThresholdHigh:report.thresholds.high,utilizationThresholdLow:report.thresholds.low};
+   const points=forecastCheckpoints(filters.sourceDate,filters.horizonMonths);
+   const rows=forecastLedgerRows(forecastCurrentPlans(workers,allocations,projects,filters.sourceDate),
+     allocations,projects,points,settings,report.rows.filter(row=>!unavailable.has(row.id))
+       .map(row=>({id:row.id,plannedUtilization:Number(row.planned_utilization)})));
+   return {report,points,selection:forecastExportSelection(rows,filters,settings)};
+ };
+ const exportForecast=(filters,selection,options={})=>request(forecastPath,{
+   method:'POST',body:{...filters,expectedDigest:sha(selection.observation)},...options,
+ });
+ const forecastView=await forecastFromRead(forecastFilter);
+ assert.deepEqual(forecastView.selection.ids,[f.ownerId]);
+ assert.equal(forecastView.selection.records[0].horizonLoad,
+   Number(forecastView.report.rows.find(row=>row.id===f.ownerId).planned_utilization));
+ assert.equal(forecastView.selection.records[0]['Now'],forecastView.selection.records[0].currentPlannedUtilization);
+ const forecastResponse=await exportForecast(forecastFilter,forecastView.selection);
+ const forecastResult=okActual(forecastResponse);
+ assert.equal(forecastResult.formatVersion,'workos.forecast-utilization/1');
+ assert.equal(forecastResult.fileName,'forecast-utilization-export.csv');
+ assert.equal(forecastResult.csv,forecastView.selection.csv);
+ assert.equal(forecastResult.recordCount,1);
+ assert.equal(forecastResult.sha256,sha(forecastResult.csv));
+ const {rows:[forecastReceipt]}=await pool.query(`
+   select a.new_value,a.legal_entity_id,h.total_rows from audit_logs a join import_export_logs h on h.id=a.import_batch_id
+   where a.correlation_id=$1 and a.action='Export Forecast Utilization'`,
+   [forecastResponse.response.headers.get('x-correlation-id')]);
+ assert.equal(forecastReceipt.total_rows,1);
+ assert.equal(forecastReceipt.legal_entity_id,f.legalEntityId);
+ assert.equal(forecastReceipt.new_value.sourceDate,today);
+ assert.equal(forecastReceipt.new_value.sha256,forecastResult.sha256);
+ assert.equal(forecastReceipt.new_value.reportToken,sha(forecastView.selection.observation));
+ assert.deepEqual(forecastReceipt.new_value.filters,{
+   horizonMonths:3,search:forecastFilter.search,department:null,horizonDate:forecastView.report.asOfDate,
+   checkpointDates:forecastView.points.map(point=>point.iso),workerIds:[f.ownerId],
+   thresholds:{high:forecastView.report.thresholds.high,low:forecastView.report.thresholds.low},
+ });
+ const scopedView=await forecastFromRead(forecastFilter,scoped);
+ assert.deepEqual(scopedView.selection.ids,[],'the worker with hidden project evidence has no export row');
+ assert.equal(okActual(await exportForecast(forecastFilter,scopedView.selection,scoped)).csv,'');
+ const scopeRefusal=await exportForecast(forecastFilter,forecastView.selection,scoped);
+ assert.equal(scopeRefusal.status,409);
+ assert.equal(scopeRefusal.body.csv,undefined);
+ assert.equal((await exportForecast(forecastFilter,forecastView.selection,{authenticated:false})).status,401);
+ assert.equal((await exportForecast({...forecastFilter,horizonMonths:4},forecastView.selection)).status,400);
+ assert.equal((await exportForecast({...forecastFilter,sourceDate:'9999-11-30'},forecastView.selection)).status,400);
+ assert.equal((await exportForecast({...forecastFilter,workerIds:[f.foreignOwnerId]},forecastView.selection)).status,400);
+ await pool.query("update role_permissions set enabled=false where role_name='TeamLead' and permission_key='reports.export'");
+ try {
+   assert.equal((await exportForecast(forecastFilter,scopedView.selection,scoped)).status,403);
+ } finally {
+   await pool.query("update role_permissions set enabled=true where role_name='TeamLead' and permission_key='reports.export'");
+ }
+ const departmentFilter={...forecastFilter,department:forecastView.selection.records[0].department};
+ assert.equal((await exportForecast(departmentFilter,forecastView.selection)).status,409,'filter changes invalidate the inspected command');
+ const departmentView=await forecastFromRead(departmentFilter);
+ assert.equal(okActual(await exportForecast(departmentFilter,departmentView.selection)).csv,forecastResult.csv);
+ await pool.query("update employees set department='Synthetic new forecast department' where id=$1",[f.ownerId]);
+ try {
+   const stale=await exportForecast(departmentFilter,departmentView.selection);
+   assert.equal(stale.status,409);
+   assert.equal(stale.body.csv,undefined);
+ } finally {
+   await pool.query('update employees set department=$2 where id=$1',[f.ownerId,departmentFilter.department]);
+ }
+ const utilizationHistoryCount=async()=> (await pool.query("select count(*)::int n from import_export_logs where channel in ('Utilization Analysis','Planned Utilization','Actual Utilization','Forecast Utilization')")).rows[0].n;
+ const historyBeforeFailure=await utilizationHistoryCount();
+ await pool.query(`create function synthetic_refuse_utilization_audit() returns trigger language plpgsql
+   as $$begin raise exception 'Synthetic receipt refusal'; end$$;
+   create trigger synthetic_refuse_utilization_audit before insert on audit_logs for each row
+   when (new.action in ('Export Utilization Analysis','Export Planned Utilization','Export Actual Utilization','Export Forecast Utilization')) execute function synthetic_refuse_utilization_audit()`);
+ try {
+   const refused=await prepareExport(today,scoped);
+   assert.equal(refused.status,503);
+   assert.equal(refused.body.csv,undefined);
+   const refusedSelection=await selectExport();
+   assert.equal(refusedSelection.status,503,JSON.stringify(refusedSelection.body));
+   assert.equal(refusedSelection.body.csv,undefined);
+   const refusedActual=await exportActual(visibleFilter,visibleView);
+   assert.equal(refusedActual.status,503,JSON.stringify(refusedActual.body));
+   assert.equal(refusedActual.body.csv,undefined);
+   const refusedForecast=await exportForecast(forecastFilter,forecastView.selection);
+   assert.equal(refusedForecast.status,503,JSON.stringify(refusedForecast.body));
+   assert.equal(refusedForecast.body.csv,undefined);
+   assert.equal(await utilizationHistoryCount(),historyBeforeFailure);
+ } finally {
+   await pool.query('drop trigger synthetic_refuse_utilization_audit on audit_logs; drop function synthetic_refuse_utilization_audit()');
+ }
  assert.equal(restrictedPlan.status,200,JSON.stringify(restrictedPlan.body));
  const mixed=restrictedPlan.body.rows.find(row=>row.employee_id===f.ownerId);
  assert.ok(mixed.allocations.some(a=>a.project_id===f.projectId));

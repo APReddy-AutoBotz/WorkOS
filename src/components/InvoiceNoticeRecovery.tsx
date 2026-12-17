@@ -128,9 +128,7 @@ export const InvoiceNoticeRecovery = ({ choices }: { choices: Choice[] }) => {
         await invoiceCsv.recover(op, c, receipt);
         setPending(null);
         resetTargets();
-        setNotice(
-          'Recovery attempt recorded. Reload targets to check remaining work; no external alert was sent.',
-        );
+        setNotice('Recovery attempt recorded. Reload targets to check remaining work.');
       } catch (e) {
         if (!receipt && e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           setPending(null);
@@ -157,8 +155,7 @@ export const InvoiceNoticeRecovery = ({ choices }: { choices: Choice[] }) => {
     <section aria-label="Invoice notification recovery" className="my-4 space-y-3 rounded-xl border p-4">
       <h2>Invoice notification recovery</h2>
       <p>
-        Inspect a scoped batch and explicitly select an incomplete event. Recovery preserves the original
-        export and creates no external delivery.
+        Select an incomplete notice for a scoped invoice batch. Recovery uses the original invoice result.
       </p>
       {!allowed ? (
         <p role="status">Scoped notice recovery authority is required.</p>

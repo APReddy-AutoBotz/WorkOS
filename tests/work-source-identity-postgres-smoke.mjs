@@ -113,6 +113,91 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   const stagedSource={...source,externalId:'STAGED'},rows=await Promise.all([0,1].map(async n=>({employeeId:await worker(),weekEnding:today,workType:'Client Misc Task',clientName:'Synthetic staged '+n,date:today,hours:0.25,billable:false,status:'Draft',sourceNamespace:stagedSource.namespace,externalWorklogId:stagedSource.externalId})));const batch=(dryRun,values=rows)=>request('/api/v1/imports/timesheets/apply',{method:'POST',headers:{'Idempotency-Key':randomUUID()},body:{fileName:'synthetic-staged-source.csv',schemaVersion:'timesheet-import/1',dryRun,rows:values}});const workBefore=await workSnapshot(pool),sourceBefore=await claims(pool),preview=await batch(true);assert.equal(preview.body.validRows,1,JSON.stringify(preview.body));assert.equal(preview.body.errorRows,1);assert.deepEqual(await workSnapshot(pool),workBefore);assert.deepEqual(await claims(pool),sourceBefore);const applied=await batch(false);assert.equal(applied.body.validRows,1);assert.equal(applied.body.errorRows,1);assert.equal((await claims(pool)).length,sourceBefore.length+1);
   const partial=await batch(true,[{...rows[0],sourceNamespace:'missing',externalWorklogId:undefined}]);assert.equal(partial.body.validRows,0);assert(partial.body.errors.some(error=>error.code==='WORK_SOURCE_IDENTITY_INVALID'));
   const submitted=await post({...body,status:'Submitted'});assert.equal(submitted.status,200,JSON.stringify(submitted.body));const snapshot=(await pool.query('select * from work_submission_evidence where timesheet_id=$1',[header])).rows[0];assert.deepEqual(snapshot.entries[0].sourceIdentity,source);assert.deepEqual((await request(`/api/v1/timesheets/${header}/submissions`)).body.submissions[0].entries[0].sourceIdentity,source);assert.equal((await request(`/api/timesheets/${header}/status`,{method:'PATCH',body:{status:'Approved'}})).status,200);assert.deepEqual((await pool.query('select * from work_submission_evidence where id=$1',[snapshot.id])).rows[0],snapshot);assert.equal((await post({...body,status:'Submitted'})).status,409,'identity does not waive retained-state immutability');
+  {
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+      values('Admin','integrations.identity',true) on conflict(role_name,permission_key) do update set enabled=true`);
+    const workerById = await worker(), workerByCode = await worker();
+    const uniqueWorkerId = await worker();
+    const workerCode = 'SYNTHETIC-IMPORT-MAPPING-CODE';
+    await pool.query('update employees set employee_id=$2 where id=$1',[workerById,workerCode]);
+    await pool.query('update employees set employee_id=$2 where id=$1',[workerByCode,workerById]);
+    const projectById = f.projectId;
+    const projectByCode = 'p-synthetic-worklog-map';
+    await pool.query(`insert into projects(id,project_code,name,client_id,client,manager_id,manager_name,
+      start_date,end_date,status,organization_id,legal_entity_id)
+      values($1,$2,'Synthetic mapped project',$3,'Synthetic client',$4,'Synthetic commercial owner',
+        $5,$5,'Active',$6,$7)`,[projectByCode,projectById,f.clientId,f.ownerId,today,f.organizationId,f.legalEntityId]);
+    const row = {employeeId:workerById,weekEnding:today,workType:'Client Misc Task',
+      clientName:'Synthetic import context',date:today,hours:1,billable:false,status:'Draft'};
+    const importWork = (rows,{versioned=true,dryRun=false,requestKey=randomUUID(),clientErrors}={}) =>
+      request((versioned ? '/api/v1' : '/api')+'/imports/timesheets/apply',{
+        method:'POST',headers:versioned ? {'Idempotency-Key':requestKey} : {},
+        body:{fileName:'synthetic-private-mapping.csv',rows,...(clientErrors && {clientErrors}),
+          ...(versioned && {schemaVersion:'timesheet-import/1',dryRun})},
+      });
+    const logBefore = await workSnapshot(pool);
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+      values('TeamLead','imports.manage',true) on conflict(role_name,permission_key) do update set enabled=true`);
+    await pool.query('update users set employee_record_id=$2,employee_id=$2 where id=$1',[identities.denied.id,uniqueWorkerId]);
+    await pool.query('update employees set reporting_manager_id=$2 where id=$1',[workerById,uniqueWorkerId]);
+    const restricted = await request('/api/imports/timesheets/apply',{
+      method:'POST',identity:identities.denied,
+      body:{fileName:'synthetic-restricted-mapping.csv',rows:[row]},
+    });
+    assert.equal(restricted.status,200,JSON.stringify(restricted.body));
+    assert.equal(restricted.body.validRows,0);
+    assert.deepEqual(restricted.body.errors,[{rowNumber:2,field:'employeeId',
+      message:'Timesheet must reference an active employee.',sourceIdentifier:null}]);
+    assert.deepEqual(await workSnapshot(pool),logBefore);
+    const legacy = await importWork([row],{versioned:false});
+    assert.equal(legacy.status,200,JSON.stringify(legacy.body));
+    assert.equal(legacy.body.validRows,0,'a legacy request must never pick either ambiguous worker');
+    assert.deepEqual(legacy.body.errors.map(error=>[error.field,error.code]),[['employeeId','WORKLOG_WORKER_MAPPING_AMBIGUOUS']]);
+    assert.deepEqual(await workSnapshot(pool),logBefore);
+    const ambiguousProject = {...row,employeeId:uniqueWorkerId,workType:'Project Work',projectId:projectById};
+    const guardedRows = [row,{...row,employeeId:workerCode},{...row,employeeId:workerByCode},ambiguousProject];
+    const preview = await importWork(guardedRows,{dryRun:true});
+    const guardCodes = ['WORKLOG_WORKER_MAPPING_AMBIGUOUS','WORKLOG_PROJECT_MAPPING_AMBIGUOUS',
+      'WORK_IMPORT_WEEK_INVALID','WORK_IMPORT_WEEK_INVALID'];
+    assert.equal(preview.status,200,JSON.stringify(preview.body));
+    assert.equal(preview.body.validRows,0,'a possible match must not be replaced by a partial worksheet');
+    assert.deepEqual(preview.body.errors.map(error=>error.code),guardCodes);
+    const healthBefore = (await request('/api/integrations/health')).body.latestWorklogApply;
+    assert.equal(healthBefore.mappingGaps,undefined,'preview and legacy requests do not replace versioned applied health');
+    const clientErrors=[{rowNumber:6,field:'projectId',code:'WORKLOG_PROJECT_MAPPING_AMBIGUOUS',message:'Synthetic untrusted note'}];
+    const options={requestKey:randomUUID(),clientErrors};
+    const applied = await importWork(guardedRows,options);
+    assert.equal(applied.status,200,JSON.stringify(applied.body));
+    assert.equal(applied.body.validRows,0);
+    assert.deepEqual(applied.body.errors.map(error=>error.code),[undefined,...guardCodes]);
+    assert.deepEqual(await workSnapshot(pool),logBefore);
+    assert.deepEqual((await importWork(guardedRows,options)).body,applied.body);
+    const health = await request('/api/integrations/health');
+    assert.equal(health.status,200);
+    assert.deepEqual(health.body.latestWorklogApply.mappingGaps,{worker:1,project:1});
+    assert.equal(health.body.latestWorklogApply.errors,5);
+    const scopedHealth = JSON.stringify(health.body.latestWorklogApply);
+    for (const value of [workerById,workerByCode,projectByCode,'synthetic-private-mapping.csv','Synthetic untrusted note']) {
+      assert(!scopedHealth.includes(value));
+    }
+    assert.equal((await request('/api/integrations/health',{identity:identities.reader})).status,403);
+    assert.equal((await request('/api/integrations/health',{scope:{organizationId:f.organizationId,legalEntityId:f.otherLegalEntityId}})).status,403);
+
+    const lookup = await importWork([{...row,employeeId:workerCode}]);
+    assert.equal(lookup.body.validRows,1,'a corrected unambiguous reference is accepted under a new request');
+    assert.equal((await pool.query('select employee_id from timesheets where employee_id=$1 and week_ending=$2',
+      [workerById,today])).rowCount,1);
+    assert.equal((await pool.query('select employee_id from timesheets where employee_id=$1 and week_ending=$2',
+      [workerByCode,today])).rowCount,0);
+    const otherWorker = await worker(f.otherLegalEntityId);
+    await pool.query('update employees set employee_id=$2 where id=$1',[otherWorker,workerByCode]);
+    const distinct = await importWork([{...row,employeeId:workerByCode},{...row,employeeId:uniqueWorkerId}]);
+    assert.equal(distinct.body.validRows,2,'out-of-entity matches and two matching fields on one record do not create ambiguity');
+    assert.equal((await pool.query('select employee_id from timesheets where employee_id=$1',[otherWorker])).rowCount,0);
+    const cleanHealth = await request('/api/integrations/health');
+    assert.equal(cleanHealth.body.latestWorklogApply.errors,0);
+    assert.equal(cleanHealth.body.latestWorklogApply.mappingGaps,undefined);
+  }
  });
 });
-console.log('Work source identity real PostgreSQL/API fresh/052 upgrade/replay, exact claims/decimals, omission/history, create-conflict/SQL/concurrency, both imports/CSV aliases/staged preview/replay and retained decisions passed.');
+console.log('Work source identity real PostgreSQL/API fresh/052 upgrade/replay, exact claims/decimals, omission/history, create-conflict/SQL/concurrency, both imports/CSV aliases/staged preview/replay, scoped mapping refusals and retained decisions passed.');

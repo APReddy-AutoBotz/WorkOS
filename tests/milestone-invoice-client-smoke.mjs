@@ -355,7 +355,8 @@ raw = { ...envelope, artifact };
 assert.deepEqual(Buffer.from((await invoiceCsv.artifact(artifact.id, capture())).bytes), rendered.bytes);
 // The PostgreSQL milestone key is case-sensitive. UUID lineage is not.
 const firstEvidence = {...evidence, milestoneId: 'Milestone-A'};
-const secondEvidence = {...evidence, milestoneId: 'milestone-a', decisionId: id(73)};
+const secondEvidence = {...evidence, milestoneId: 'milestone-a', decisionId: id(73), sourceVersion:2,
+  contractAmendmentId:'synthetic-contract-amendment',engagementAmendmentId:'synthetic-engagement-amendment'};
 const first = {...csvLine, evidenceJson: JSON.stringify(firstEvidence)};
 const second = {...csvLine, sequence: 2, lineId: id(70), itemId: id(71), eventId: id(72),
   evidenceJson: JSON.stringify(secondEvidence)};
@@ -366,6 +367,11 @@ async function readPair(bytes) {
   return invoiceCsv.artifact(artifact.id, capture());
 }
 assert.deepEqual(Buffer.from((await readPair(pair.bytes)).bytes),pair.bytes);
+const missingTerms = pair.bytes.toString('utf8').split('\r\n');
+const missingTermsRow = missingTerms[2].split(',');
+missingTermsRow[9] = 'b64:'+Buffer.from(JSON.stringify({...secondEvidence,contractAmendmentId:null,engagementAmendmentId:null})).toString('base64');
+missingTerms[2] = missingTermsRow.join(',');
+await assert.rejects(readPair(Buffer.from(missingTerms.join('\r\n'))),{status:503});
 for (const [key,column] of [['milestoneId',8],['lineId',2],['itemId',4],['eventId',6]]) {
   const duplicate = {...second};
   const rows = pair.bytes.toString('utf8').split('\r\n');

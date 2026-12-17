@@ -216,6 +216,54 @@ const op = {
 assert.equal((await s.run(op, source.engagementId, capture())).id, approval.id);
 raw = { ...raw, approval: { ...approval, lineageHash: 'b'.repeat(64) } };
 await assert.rejects(s.run(op, source.engagementId, capture()), { status: 503 });
+
+const binding = {
+  id: randomUUID(),
+  delegationId: randomUUID(),
+  stage: 0,
+  delegatorUserId: approver,
+  delegateUserId: randomUUID(),
+  role: 'Admin',
+  startsAt: '2026-10-27T23:00:00.000Z',
+  endsAt: '2026-10-28T02:00:00.000Z',
+  revokedAt: null,
+  eligible: true,
+};
+const boundReview = {
+  ...approval,
+  createdAt: '2026-10-28T00:00:00.000Z',
+  delegations: [binding],
+};
+raw = { ...base, batch: source, approval: boundReview };
+assert.deepEqual((await s.inspect(approval.id, capture())).approval.delegations, [binding]);
+const decision = {
+  id: randomUUID(),
+  sequence: 1,
+  stage: 0,
+  decision: 'Approved',
+  actorId: binding.delegateUserId,
+  activeRole: binding.role,
+  requestId: randomUUID(),
+  reason: 'Synthetic delegated review',
+  createdAt: '2026-10-28T01:00:00.000Z',
+  delegationBindingId: binding.id,
+};
+const historical = {
+  ...boundReview,
+  state: { status: 'Approved', sequence: 1, currentStage: null },
+  delegations: [{ ...binding, eligible: false, revokedAt: '2026-10-28T01:05:00.000Z' }],
+  transitions: [decision],
+};
+raw = { ...raw, approval: historical };
+assert.deepEqual((await s.inspect(approval.id, capture())).approval.transitions, [decision]);
+for (const invalid of [
+  { ...historical, transitions: [{ ...decision, delegationBindingId: randomUUID() }] },
+  { ...historical, delegations: [{ ...historical.delegations[0], revokedAt: '2026-10-28T00:55:00.000Z' }] },
+]) {
+  raw = { ...raw, approval: invalid };
+  await assert.rejects(s.inspect(approval.id, capture()), { status: 503 });
+}
+
 const n = calls.length;
 globalThis.fetch = async () => {
   calls.push({});

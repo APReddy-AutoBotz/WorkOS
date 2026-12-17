@@ -2,8 +2,11 @@ import {expectedMigrationsFrom} from './expected-migrations.mjs';
 import assert from 'node:assert/strict';
 import {attestFixedFeeInBrowser,configureFixedFeeNotices,verifyFixedFeeExport} from './fixed-fee-export-journey.mjs';
 import {runMigrations} from '../../server/migrate.mjs';
-import {withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
+import {commercialFixture as scope,withCommercialMigrationsThrough,migrateCommercialDatabase} from './commercial-drafting-test.mjs';
 import {randomUUID} from 'node:crypto';
+import {executeReviewedInvoiceSource,queueInvoiceSource} from './reviewed-invoice-source-journey.mjs';
+import {withMissingInvoiceReservation} from './invoice-action-remediation.mjs';
+import {assertPoCommitmentAudit} from './invoice-po-commitment-audit-test.mjs';
 
 export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext,baseUrl,identities,engagementId,today,draftGrants,grant,createCommand,lineCommand,registered,reversalScenario,order,releaseCommand}) {
   const preparer=identities.reader,reviewer=identities.manager;
@@ -34,6 +37,30 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
     const source=ok(await act('/sources/'+batch.id,preparer),200);
     assert.equal(source.batch.total,'12000');
     assert.equal(source.batch.lines[0].eventId,registered.eventId);
+    if (reversalScenario === 'stale reviewer') {
+      const action = (path, body) => apiRequest('/api/v1/invoice-action-notices' + path, body
+        ? {identity:preparer, method:'POST', body} : {identity:preparer});
+      const inspect = async () => ok(await action('/sources/' + batch.id),200).source;
+      const healthy = await inspect();
+      assert.equal(healthy.triggerKind,null);
+      const {template} = ok(await action('/templates',{
+        expectedOwnerKey:source.ownerKey, requestId:randomUUID(), expectedLatestId:null, effectiveFrom:today,
+        definition:{entityType:'InvoiceBatch',engagementId,key:'invoice_batch.action_required',locale:'en-US',
+          subject:'Review invoice draft',body:'Check {{sourceRef}}.'},
+        reason:'Synthetic fixed-fee remediation template',
+      }));
+      const assessment = {
+        expectedOwnerKey:source.ownerKey, requestId:randomUUID(), batchId:batch.id,
+        templateId:template.id, lineageHash:healthy.lineageHash, expectedTrigger:'VALIDATION_REQUIRED',
+        reason:'Synthetic fixed-fee invoice assessment',
+      };
+      assert.equal((await action('/assessments',assessment)).status,409);
+      await withMissingInvoiceReservation(pool,batch.id,async () => {
+        assert.equal((await inspect()).triggerKind,'VALIDATION_REQUIRED');
+        assert.equal(ok(await action('/assessments',assessment)).event.triggerKind,'VALIDATION_REQUIRED');
+      });
+      assert.equal((await inspect()).triggerKind,null);
+    }
     const configure=(who,prior)=>act('/policies',preparer,{expectedOwnerKey:source.ownerKey,engagementId,requestId:randomUUID(),
       expectedLatestId:prior,effectiveFrom:today,definition:{entityType:'InvoiceBatch',engagementId,locale:'en-US',completionInApp:true,
         stages:[{userId:who.id,role:who.role}],templates:['approval.action_required','approval.rejected_or_correction_required','approval.completed']
@@ -71,11 +98,16 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await desk.getByRole('button',{name:'Inspect invoice review'}).click();
       await desk.getByText(/installment 1 due/).first().waitFor();
       const decision=reversalScenario==='approved credit'?'Approved':'Rejected';
-      await desk.getByLabel('Invoice approval decision',{exact:true}).selectOption(decision);
-      await desk.getByLabel('Invoice approval decision reason').fill('Checked the installment amount, due date and original approval');
-      const response=page.waitForResponse(r=>r.url().endsWith('/instances/'+instance+'/decisions') && r.request().method()==='POST');
-      await desk.getByRole('button',{name:'Record invoice approval decision'}).click();
-      const r=await response;assert.equal(r.status(),201,await r.text());
+      const select=()=>queueInvoiceSource(page,{engagementId,instance,evidence:/installment 1 due/,decision});
+      let reviewed=await select();
+      await change(reviewer.role,[grant],false);
+      try {
+        await executeReviewedInvoiceSource(page,reviewed,{status:403,outcome:'Denied'});
+        assert.equal((await pool.query('select 1 from invoice_batch_approval_transitions where instance_id=$1',[instance])).rowCount,0);
+      } finally {await change(reviewer.role,[grant],true);}
+      await reviewed.row.getByRole('button',{name:'Remove reviewed invoice '+instance,exact:true}).click();
+      reviewed=await select();
+      await executeReviewedInvoiceSource(page,reviewed);
       assert.equal(ok(await act('/sources/'+batch.id,preparer),200).batch.state,decision==='Approved'?'Approved':'Draft');
       if (decision==='Approved') {
         const prior=ok(await act('/sources/'+batch.id,preparer),200).batch;
@@ -127,9 +159,15 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await csv.getByRole('button',{name:'Inspect order allocation'}).click();
       await csv.getByLabel('Released order number').fill(number);
       await csv.getByLabel('Allocation reason').fill(commitment.reason);
+      const committedResponse=page.waitForResponse(r=>r.url().endsWith(poPath) && r.request().method()==='POST');
       await csv.getByRole('button',{name:'Commit invoice line'}).click();
+      const committed=await committedResponse;
+      assert.equal(committed.status(),201,await committed.text());
       await csv.getByText(/Order committed 12000.0000.*Available 300.6789.*Warning threshold reached/).waitFor();
       assert.equal(ok(await postOrder({...commitment,number}),200).replayed,true);
+      await assertPoCommitmentAudit(pool,{scope,actor:reviewer,lineId:line.line.id,batchId:batch.id,orderId:covering.id,
+        sourceType:'FIXED_FEE_INSTALLMENT',reason:commitment.reason,headers:new Headers(await committed.allHeaders()),
+        balances:['12300.6789','300.6789']});
       assert.equal((await orderEvidence()).ordersWithCommittedBalance, initialCommitted + 1);
       assert.deepEqual(await balances(),[priorHeld+installmentUnits,priorUsed,priorRemaining-installmentUnits]);
       const finance=await createContext(preparer,access);
