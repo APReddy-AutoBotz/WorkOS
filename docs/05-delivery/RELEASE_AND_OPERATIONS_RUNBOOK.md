@@ -112,6 +112,14 @@ Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-
 
 Before a bulk approval, check the count and expand the list of selected submissions. Inspect individual outcomes before retrying any failures. If a submission changed or a decision could not be confirmed, reload the queue and verify its status first. Revert the queue UI and its tests together if necessary. Existing approvals and audit history stay in place.
 
+## Rehearse commercial read access
+
+The production role rehearsal also opens Audit Trail and compares role changes with the recorded operation IDs. In the disposable database the account has a provider-mapped Admin role. Even with explicit commercial read permissions, that mapping alone cannot open the commercial workspace or invoice batches. Both paths check a current direct assignment to the active role.
+
+For buyer onboarding, verify the approved person's actual role, direct assignment, organization and legal entity. The contract workspace needs commercial contract view access. The invoice draft register also checks T&M billing, invoice draft, employee and notification view permissions. Review direct assignments separately when removing provider access. A direct assignment can survive a group change.
+
+Use the approved read-only profile to load drafts. Verify both creation actions are unavailable and retained access ends after revocation. A permission preview alone cannot establish this. The [test](../../tests/support/production-review-access.mjs) uses disposable data and removes its temporary grants. Never reproduce its database setup on buyer systems. Retain the previous evidence if reverting the test and rerun this check before handover.
+
 ## Verify approval delegation review
 
 In the approval workspace, load delegation configuration. Choose the account and existing role, select the source records, and enter a future UTC interval and reason. Review delegation lists the exact targets. Check every ID, especially when the source uses billing, cost or invoice records. Cancel or press Escape to correct the form. Only Confirm delegation sends the grant. Recheck the window if the start has passed during review.

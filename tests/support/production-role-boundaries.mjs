@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {verifyProductionReviewAccess} from './production-review-access.mjs';
 
 // Use the session actually selected in Chromium, never the original Admin
 // callback cookie, for every post-switch request.
@@ -61,6 +62,7 @@ export async function verifyProductionRoleBoundaries({page, origin, localOrigin,
   await page.waitForURL(origin+'/');
   await page.goto(origin+'/admin/module-releases');
   await page.getByLabel('Release evidence').waitFor();
+  await verifyProductionReviewAccess({page, origin, pool, ownerId, request});
   const restored = await request(releases);
   assert.equal(restored.status(),200);
   assert.deepEqual(await restored.json(),snapshot);

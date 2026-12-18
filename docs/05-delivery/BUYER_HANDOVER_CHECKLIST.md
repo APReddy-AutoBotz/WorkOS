@@ -55,6 +55,8 @@ The WorkOS CI buyer reconciliation journey exercises this sequence with syntheti
 
 For the portfolio walkthrough, grant the executive reader the billing reconciliation view permission for each applicable source. The Commercial permission catalog has separate entries for fixed-fee, retainer, managed-service units and managed-service periods. The reader also needs scoped commercial, T&M billing, invoice draft, invoice CSV, employee and notifications view permissions. Compare confirmed charge and credit totals with Finance for each selected source. Grant report export separately when the walkthrough calls for a downloaded report.
 
+For [commercial read access](RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access), compare the active role with the approved direct assignment and explicit grants. Verify denied writes, foreign scope rejection and revocation on the selected build. The synthetic Admin rehearsal leaves the named commercial, finance and auditor sign-offs open.
+
 ## 6. Security and privacy
 
 - [ ] Security architecture and threat model reviewed.

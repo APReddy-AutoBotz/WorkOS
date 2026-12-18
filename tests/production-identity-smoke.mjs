@@ -819,6 +819,8 @@ try {
       serviceOrigin, origin:rootOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
       issuedSession, ownerId:syntheticUser.rows[0].id, pool,
     });
+    results.push({name:'production-review-access', auditRead:true, commercialRead:true,
+      invoiceRead:true, writeDenied:true, grantsRemoved:true});
     results.push({name:'production-module-release-browser', decisions});
     results.push({name:'production-role-boundaries', roles:['Admin','Employee','Admin'],
       scopedReads:true, foreignScopeDenied:true, employeeManagementDenied:true, roleSwitchAudited:true});

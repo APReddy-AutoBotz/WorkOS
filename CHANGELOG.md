@@ -14,6 +14,10 @@ Closing the [exchange-rate discard review](docs/05-delivery/RELEASE_AND_OPERATIO
 
 The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) reconciles the dependency inventory, npm notices and stylesheet notices with the saved image. Historical verification remains available for older archives.
 
+## Commercial access checks
+
+The [production rehearsal](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access) now checks direct role assignment and read-only access to contracts and invoice drafts. It compares Audit Trail with the role switch records and checks that removed permissions take effect in the same session.
+
 ## PostgreSQL connection sizing
 
 Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) with the cluster, database and login limits. The check accounts for overlapping processes during replacement. Existing pool sizes are unchanged.
