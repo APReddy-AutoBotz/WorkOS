@@ -6,9 +6,17 @@ For formal decisions and evidence, see the [launch acceptance checkpoint](docs/0
 
 Closing the [exchange-rate discard review](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) no longer pulls the cursor away from the next profile field. Unsaved profile changes stay protected.
 
+## Handover image verification
+
+The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) reconciles the dependency inventory, npm notices and stylesheet notices with the saved image. Historical verification remains available for older archives.
+
 ## PostgreSQL connection sizing
 
 Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) with the cluster, database and login limits. The check accounts for overlapping processes during replacement. Existing pool sizes are unchanged.
+
+## Protected delivery history
+
+The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
 
 ## Commercial notice coverage
 
