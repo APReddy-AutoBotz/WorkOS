@@ -2,6 +2,7 @@ import 'dotenv/config';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
+import {checkCommercialRouting, readRoutingInventory} from './modules/commercial-drafting/risk-routing-check.mjs';
 import {validateRuntimeEnvironment} from './environment.mjs';
 import {databaseConnectionOptions} from './database-connection.mjs';
 
@@ -54,7 +55,7 @@ export async function readCommercialRiskHealth(db) {
   return rows[0].health;
 }
 
-async function sample(readHealth) {
+async function sample(readHealth, {routing = false} = {}) {
   const env = validateRuntimeEnvironment(process.env, {purpose: 'migration'});
   const client = new pg.Client({
     ...databaseConnectionOptions({databaseUrl: env.databaseUrl, sslMode: env.pgSslMode, sslRootCert: env.pgSslRootCert}),
@@ -62,7 +63,12 @@ async function sample(readHealth) {
   });
   try {
     await client.connect();
-    await client.query('begin read only');
+    if (routing) {
+      await client.query('begin isolation level repeatable read read only');
+      await client.query('set local search_path = pg_catalog, public, pg_temp');
+    } else {
+      await client.query('begin read only');
+    }
     const health = await readHealth(client);
     await client.query('commit');
     return health;
@@ -74,8 +80,15 @@ async function sample(readHealth) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    if (args.length && (args.length !== 1 || args[0] !== '--commercial-risk')) throw new Error('Unknown monitoring mode');
-    console.log(JSON.stringify(await sample(args.length ? readCommercialRiskHealth : readDeliveryHealth)));
+    if (args.length === 1 && args[0] === '--commercial-routing') {
+      const inventory = await readRoutingInventory(process.stdin);
+      const result = await sample(client => checkCommercialRouting(client, inventory), {routing:true});
+      console.log(JSON.stringify(result));
+      if (!result.allListedResolved) process.exitCode = 2;
+    } else {
+      if (args.length && (args.length !== 1 || args[0] !== '--commercial-risk')) throw new Error('Unknown monitoring mode');
+      console.log(JSON.stringify(await sample(args.length ? readCommercialRiskHealth : readDeliveryHealth)));
+    }
   } catch {
     console.error(JSON.stringify({error: 'DELIVERY_HEALTH_UNAVAILABLE'}));
     process.exitCode = 1;

@@ -1,8 +1,8 @@
 # Gate C finance review
 
-**Integrated application under review** [`21c729c5`](https://github.com/APReddy-AutoBotz/WorkOS/commit/21c729c5319557b68adf2c581559b3351ed1fbdd) from [#839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839). Use the [pinned record](../00-control/engineering-candidate.json) and [archive procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). The earlier [technical review of #665](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) applies only to that historical revision. Preserve it for comparison.
+**Gate C application accepted with limits** [`21c729c5`](https://github.com/APReddy-AutoBotz/WorkOS/commit/21c729c5319557b68adf2c581559b3351ed1fbdd) from [#839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839). Use the [pinned record](../00-control/engineering-candidate.json) and [archive procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive). The earlier [technical review of #665](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) applies only to that historical revision. Preserve it for comparison.
 
-The [programme charter](../00-control/PROGRAM_CHARTER.md#10-weighted-programme-plan) requires a separate product-owner decision after the independent PR-012 conclusion. Record the decision and its limits in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). The source and image checked below remain pinned when verification tooling changes.
+The [programme charter](../00-control/PROGRAM_CHARTER.md#10-weighted-programme-plan) requires a separate product-owner decision after the independent PR-012 conclusion. The product owner accepted Gate C for `21c729c5` on 18 December 2026 after the separate technical conclusion. The [Gate C decision](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) preserves the limits on synthetic evidence. The buyer still needs a restored-copy rehearsal with target database settings, invoice reconciliation and named recovery ownership. The source and image checked below remain pinned when verification tooling changes.
 
 ## Identify the worksheet baseline
 

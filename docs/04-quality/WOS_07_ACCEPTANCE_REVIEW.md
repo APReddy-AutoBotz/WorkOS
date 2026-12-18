@@ -1,5 +1,9 @@
 # WOS-07 engineering acceptance review
 
+## Deployment evidence still required
+
+Gate C accepted the commercial revision with limits on 18 December. [Verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) on a current restored copy for every approved source. Compare the inventory with buyer records and test delivery, revocation and retry with the intended provider. Keep WOS-07 open until reporting, routing and integration evidence match the release revision and buyer scope. The earlier results below identify their own tested revision.
+
 ## Reviewed revision
 
 The evidence below was executed by all 12 hosted jobs for [draft #706](https://github.com/APReddy-AutoBotz/WorkOS/pull/706) at `02b4606eb4edf4687f32961b29fab8c6db413fe0`. The tested merge `d84731e530d7c3abc8358ace9bf0840f93d81fee` has the same source tree. These checks use synthetic data and scoped sessions. The [workstream issue](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) and formal acceptance remain open. [Hosted run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/48293289020)

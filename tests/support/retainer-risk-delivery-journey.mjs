@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertRouting} from './check-risk-routing.mjs';
 import {processRetainerRisks} from '../../server/modules/commercial-drafting/retainer-risk-worker.mjs';
 import {assertCommercialRiskEmailDispatch,assertCommercialRiskIntent,seedCommercialRiskEmailPolicy} from './commercial-risk-channels-test.mjs';
 import {commercialFixture} from './commercial-drafting-test.mjs';
@@ -82,6 +83,7 @@ export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,re
     read:()=>request(assignments)});
   await verifyAssignments([both]);
   const clear=await post(assignments,clearCommand);
+  assertRouting(databaseUrl,commercialFixture,'retainer',versionId,'RECIPIENTS_UNAVAILABLE');
   assert.equal(clear.status,201,JSON.stringify(clear.body));
   assert.deepEqual((await post(assignments,clearCommand)).body,clear.body);
   const retry=async()=>{await pool.query('update retainer_risk_dispatch set next_attempt=now() where event_id=$1',[event.id]);await processRetainerRisks(pool);};
@@ -89,6 +91,7 @@ export async function verifyRetainerRiskDelivery({pool,databaseUrl,identities,re
   assert.equal((await state())[0].failure,'RECIPIENTS_UNAVAILABLE');
   assert.equal((await pool.query('select from retainer_risk_inbox where event_id=$1',[event.id])).rowCount,0);
   assert.equal((await post(assignments,{...body,expectedVersion:2,engagementIds:both})).status,201);
+  assertRouting(databaseUrl,commercialFixture,'retainer',versionId,'RESOLVED');
   await retry();
   assert((await state())[0].delivered_at);
   const receipts=(await pool.query('select id,user_id,reasons from retainer_risk_inbox where event_id=$1',[event.id])).rows;
