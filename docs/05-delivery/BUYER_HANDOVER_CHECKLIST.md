@@ -12,7 +12,7 @@ A handover is complete only when product evidence and buyer-owned environment de
 
 ## 2. Deployment and credentials
 
-- [ ] Buyer-owned hosting, database, domain/TLS and optional object storage identified.
+- [ ] Buyer-owned hosting, database, domain/TLS and optional object storage identified. Retain separate [PostgreSQL transport checks](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) for application and migration settings.
 - [ ] Environment variables and secret inventory assigned to owners.
 - [ ] Database, session/OIDC, email/collaboration and integration credentials configured without sharing in source.
 - [ ] Rotation, revocation and break-glass procedures agreed.
