@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Reporting and integration verification
+
+WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).
+
 ## Organization profile focus
 
 WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
@@ -49,6 +53,10 @@ WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007 use the [historical source record](../
 ## Commercial notice handover
 
 The [Gate C record](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) closes WOS-06 for `21c729c5` with limits. For WOS-07, WOS-08 and WOS-09, [verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) covers WOS-INT-002, WOS-IAM-005 and WOS-OPS-006/010. The [read-only check](../../server/modules/commercial-drafting/risk-routing-check.mjs) uses the dispatch resolvers. The [PostgreSQL suite](../../tests/delivery-health-postgres.mjs) checks insufficient privileges, missing policies and rejected input. The four [delivery journeys](../../tests/support/check-risk-routing.mjs) verify recipient loss and recovery. Retain the protected inventory and live delivery results separately for [handover](../05-delivery/BUYER_HANDOVER_CHECKLIST.md).
+
+## Active roles in the production browser
+
+WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
 
 ## Integrated commercial verification
 
@@ -531,7 +539,7 @@ WOS-COM-003 and WOS-COM-006 — Adopted-rate ties return two scoped candidate ID
 
 WOS-COM-001–003 — The rate adoption browser journey compares the inspected adoption receipt with the original persisted decision and checks the resolved source binding, version, UTC effective range and priority.
 
-WOS-NFR-PERF-005 and WOS-IAM-005/010. Header search keeps page shortcuts local and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
+WOS-NFR-PERF-005 and WOS-IAM-003/004/005/010. Header search uses the [route permission registry](../../src/services/accessControl.ts) for local page shortcuts and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks removed and granted shortcuts, the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
 
 WOS-NFR-PERF-005 and WOS-NFR-SEC-004 — billing and cost candidate history uses bounded pages with a source-scoped version cursor. The rate-candidate browser/API journey checks navigation, concurrent insertion, source mismatch and denied access.
 

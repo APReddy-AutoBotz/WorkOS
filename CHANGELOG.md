@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Reporting and integration evidence
+
+Operators can [check the reviewed steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) for every notification event and leakage signal. Missing rows now fail verification even when two checks share the same test.
+
 ## Organization profile editing
 
 Closing the [exchange-rate discard review](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) no longer pulls the cursor away from the next profile field. Unsaved profile changes stay protected.
@@ -21,6 +25,10 @@ The [workspace](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manag
 ## Protected delivery history
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
+
+## Workspace search
+
+[Page shortcuts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search) now follow the same permissions as their destination pages. Users with custom access can find the directory, client portfolio, utilization views, imports and settings permitted by their active session.
 
 ## Commercial notice coverage
 
@@ -53,6 +61,10 @@ The owner accepted Gate C for `21c729c5` with [recorded limits](https://github.c
 ## Commercial release verification
 
 Operators can verify the squash-merged application against the reviewed source and the retained ZIP. The [invoice reservation check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-invoice-reservations) flags duplicate, missing and unexpected reservations on a restored database without changing financial history.
+
+## Production role rehearsal
+
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
 
 ## Administration workspace
 
