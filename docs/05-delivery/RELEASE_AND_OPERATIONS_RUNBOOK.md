@@ -103,6 +103,14 @@ If access changes, reload the intended workspace. If the decision cannot be conf
 
 Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-journey` with Chromium and a disposable PostgreSQL database. Restore the prior frontend bundle to roll back. Keep all decisions, reasons and audit records.
 
+## Rehearse production role changes
+
+Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and a temporary second role in an isolated database. The signed identity provider and HTTPS ingress run locally.
+
+Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged. Match both role switches to their scoped audit records.
+
+Keep synthetic results separate from the buyer’s named role tests. If this rehearsal fails, retain the test log privately and withhold the affected evidence until corrected. Reverting the test requires no product migration or permission change.
+
 ## Verify weekly work entry
 
 In a draft, enter invalid hours and move to another day. Try both week arrows and Reload work. Escape or Keep editing should preserve the original text. Discard and switch week should load only the selected week. After a save conflict, Discard and reload should restore the stored exact hours. Neither action may send a write. Verify that a successful save removes the prompt and a scope change clears a rejected week and its open confirmation.

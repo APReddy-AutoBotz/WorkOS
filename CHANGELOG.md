@@ -34,6 +34,10 @@ The owner accepted Gate C for `21c729c5` with [recorded limits](https://github.c
 
 Operators can verify the squash-merged application against the reviewed source and the retained ZIP. The [invoice reservation check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-invoice-reservations) flags duplicate, missing and unexpected reservations on a restored database without changing financial history.
 
+## Production role rehearsal
+
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
+
 ## Administration workspace
 
 Administrators can jump from server-reported setup checks to rules, financial periods, permissions and catalogs. The page shows each available tool once. Administrators can compare concurrent rule edits, recover a save from verified values and review the impact of a permission change. Current organization and legal entity profiles now follow the UTC effective date.

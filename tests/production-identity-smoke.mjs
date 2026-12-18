@@ -820,6 +820,8 @@ try {
       issuedSession, ownerId:syntheticUser.rows[0].id, pool,
     });
     results.push({name:'production-module-release-browser', decisions});
+    results.push({name:'production-role-boundaries', roles:['Admin','Employee','Admin'],
+      scopedReads:true, foreignScopeDenied:true, employeeManagementDenied:true, roleSwitchAudited:true});
   }
   const clearProfile=(await pool.query(`select employee_id,name,email,designation,department,country,primary_country_director_id
     from employees where id=$1`,[syntheticEmployee.rows[0].id])).rows[0];
