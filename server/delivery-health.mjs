@@ -2,7 +2,7 @@ import 'dotenv/config';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
-import {checkCommercialRouting, readRoutingInventory} from './modules/commercial-drafting/risk-routing-check.mjs';
+import {checkCommercialCoverage, checkCommercialRouting, readRoutingInventory} from './modules/commercial-drafting/risk-routing-check.mjs';
 import {validateRuntimeEnvironment} from './environment.mjs';
 import {databaseConnectionOptions} from './database-connection.mjs';
 
@@ -80,11 +80,13 @@ async function sample(readHealth, {routing = false} = {}) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
-    if (args.length === 1 && args[0] === '--commercial-routing') {
+    if (args.length === 1 && ['--commercial-routing', '--commercial-coverage'].includes(args[0])) {
       const inventory = await readRoutingInventory(process.stdin);
-      const result = await sample(client => checkCommercialRouting(client, inventory), {routing:true});
+      const coverage = args[0] === '--commercial-coverage';
+      const check = coverage ? checkCommercialCoverage : checkCommercialRouting;
+      const result = await sample(client => check(client, inventory), {routing:true});
       console.log(JSON.stringify(result));
-      if (!result.allListedResolved) process.exitCode = 2;
+      if (!(coverage ? result.complete : result.allListedResolved)) process.exitCode = 2;
     } else {
       if (args.length && (args.length !== 1 || args[0] !== '--commercial-risk')) throw new Error('Unknown monitoring mode');
       console.log(JSON.stringify(await sample(args.length ? readCommercialRiskHealth : readDeliveryHealth)));

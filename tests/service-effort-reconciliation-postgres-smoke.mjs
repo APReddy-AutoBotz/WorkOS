@@ -6,6 +6,7 @@ import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner
 import {actualCatalog} from './support/actual-work-test.mjs';
 import {createAmendmentHierarchy, grantAmendmentPermissions, addUtcDays} from './support/commercial-amendments-test.mjs';
 import {verifyMonthEndDelivery} from './support/month-end-margin-delivery.mjs';
+import {assertRouting, coverageSummary} from './support/check-risk-routing.mjs';
 import {verifyPeriodOnlyControls} from './support/period-only-service-controls.mjs';
 import {verifyServiceMargin} from './support/service-margin-test.mjs';
 import {assertManagedServiceAudit,refuseManagedServiceAudit} from './support/managed-service-audit-test.mjs';
@@ -126,6 +127,17 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
       assert.deepEqual(correction.body.correctionEvidence.retainedReferences,['managedServiceMargin']);
       assert.deepEqual(correction.body.correctionEvidence.overlappingAggregates,[]);
       await verifyMonthEndDelivery(databaseUrl,engagement.id,identities);
+      assert.equal(coverageSummary(databaseUrl,commercialFixture).complete,true);
+      await createAmendmentHierarchy(request,'SYN-UNLISTED',{
+        contract:{model:'managed_service',startsOn:today,endsOn:end,effectiveFrom:today,
+          serviceDimensions:[{code:'CASE',label:'Case',precision:0,unitPrice:'50',billingPrecision:2}]},
+        engagement:{startsOn:today,endsOn:end},project:{startsOn:today,endsOn:end}});
+      // A selected check remains green for the original source. The full
+      // inventory must now include the omitted engagement without a policy.
+      assertRouting(databaseUrl,commercialFixture,'serviceMargin',engagement.id,'RESOLVED');
+      const coverage=coverageSummary(databaseUrl,commercialFixture);
+      assert.equal(coverage.complete,false);
+      assert.deepEqual(coverage.counts.serviceMargin,{total:2,resolved:1,missingPolicy:1,unavailableRecipients:0});
       return;
     }
     const mismatch=await capture('CALL','OPS-43','1');

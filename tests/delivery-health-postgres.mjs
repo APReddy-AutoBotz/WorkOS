@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {readDeliveryHealth, readCommercialRiskHealth} from '../server/delivery-health.mjs';
-import {routingCommand} from './support/check-risk-routing.mjs';
-import {checkCommercialRouting} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
+import {coverageSummary, routingCommand} from './support/check-risk-routing.mjs';
+import {checkCommercialCoverage, checkCommercialRouting} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
 import {withCommercialDatabase, migrateCommercialDatabase} from './support/commercial-drafting-test.mjs';
 
 function cli(databaseUrl, ...args) {
@@ -19,12 +19,14 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     sources:['fixedFee','serviceMargin','purchaseOrder','retainer']
       .map(kind=>({kind, sourceId:"unconfigured' OR true --"})),
   };
-  const refused = input => {
-    const result = routingCommand(databaseUrl, input);
+  const refused = (input, mode) => {
+    const result = routingCommand(databaseUrl, input, mode);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr.trim(), '{"error":"DELIVERY_HEALTH_UNAVAILABLE"}');
   };
+  const scope = {organizationId:inventory.organizationId,legalEntityId:inventory.legalEntityId};
+  refused(JSON.stringify(scope), '--commercial-coverage');
   refused(JSON.stringify(inventory));
   const missingSchema = cli(databaseUrl);
   assert.equal(missingSchema.status, 1);
@@ -35,6 +37,12 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(missingRiskSchema.stdout, '');
   assert.deepEqual(JSON.parse(missingRiskSchema.stderr), {error: 'DELIVERY_HEALTH_UNAVAILABLE'});
   await migrateCommercialDatabase(pool);
+  const empty = coverageSummary(databaseUrl,scope);
+  assert.equal(empty.complete,false);
+  assert.ok(Object.values(empty.counts).every(row=>row.total===0));
+  for (const invalid of [inventory, {...scope,organizationId:' '}, {...scope,asOf:'2020-01-01'}, {}]) {
+    refused(JSON.stringify(invalid), '--commercial-coverage');
+  }
   const absent = routingCommand(databaseUrl, JSON.stringify(inventory));
   assert.equal(absent.status, 2, absent.stderr);
   const {sampledAt:routingTime, ...report} = JSON.parse(absent.stdout);
@@ -94,6 +102,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(health.integrationFailures15m, 1);
     assert.equal(health.notificationFailures15m, 2);
     await client.query('savepoint check_monitor_permissions');
+    await assert.rejects(checkCommercialCoverage(client,scope), {code:'42501'});
+    await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(checkCommercialRouting(client,inventory), {code:'42501'});
     await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(client.query('select event_id from public.po_risk_dispatch'), {code: '42501'});
@@ -101,6 +111,19 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await assert.rejects(client.query('select attempted_at from public.invoice_export_operational_alert_attempts'), {code: '42501'});
     await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(client.query('select request_payload from public.integration_event_logs'), {code: '42501'});
+    await client.query('rollback to savepoint check_monitor_permissions');
+    await client.query('reset role');
+
+    // Keep the queue reader restricted. A separate synthetic operator can read
+    // the inputs, but a filtered inventory must never produce a success.
+    const operator = 'coverage_reader_' + randomBytes(8).toString('hex');
+    await client.query('create role ' + operator);
+    await client.query('grant select on public.commercial_engagements, public.fixed_fee_risk_notice_policies to ' + operator);
+    await client.query('alter table public.commercial_engagements enable row level security');
+    await client.query('set local role ' + operator);
+    assert.equal((await client.query("select row_security_active('public.commercial_engagements') active")).rows[0].active,true);
+    await assert.rejects(checkCommercialCoverage(client,scope), error =>
+      error.code === '42501' && error.message.includes('row-level security'));
   } finally {
     await client.query('rollback');
     client.release();

@@ -1033,6 +1033,26 @@ An empty queue gives no evidence that a future alert has recipients. Before hand
 3. Match the one-based positions to the protected file. Exit 0 means all listed sources resolved the engagement owner, commercial manager and finance/billing owner duties. One account can hold multiple duties. Verify the actual roster and any required separation independently. Exit 2 blocks handover. For `POLICY_UNAVAILABLE`, check scope and effective dates. For `RECIPIENTS_UNAVAILABLE`, check source type, assignments, active roles, scope and inbox access. Exit 1 means the sample is unavailable. Check input, schema, access and connectivity. Accept no partial result.
 4. Correct configuration through the authorized workflows and repeat on a refreshed copy. Retain the batch digest, counts, sample time, revision, outcome and reviewer in the restricted handover record. Compare totals against the inventory, then verify provider delivery, suppression and retry in the approved environment. A pass says nothing about omitted sources, future policies or downstream delivery. To roll back the check, withdraw the command and revert the tooling PR through review. No data conversion or queue replay is necessary.
 
+#### Compare the full stored inventory
+
+Use the same protected copy and authorized operator. The additional check needs read access to the scoped source tables. Keep the delivery monitor’s narrow grants unchanged. For each buyer-approved organization and entity, supply only those two identifiers in a protected UTF-8 JSON file. Do not include a source list.
+
+```json
+{"organizationId":"example-org","legalEntityId":"example-entity"}
+```
+
+```sh
+node server/delivery-health.mjs --commercial-coverage < protected-scope.json
+```
+
+The command reads one repeatable, read-only snapshot. It considers every stored fixed-fee and managed-service engagement, purchase order and retainer contract version in scope, including draft, historical and unused records. It starts from the source tables so a missing policy, event or queue entry cannot hide a source. For each kind, reconcile `total` with `resolved`, `missingPolicy` and `unavailableRecipients`. All four counts are aggregate values. A missing current UTC policy counts separately from a policy with incomplete recipient duties.
+
+- Exit 0 requires a nonempty inventory and full resolution across the stored scope. Compare counts and the approved source list independently. A green stored inventory cannot detect a missing import, an omitted legal entity, an incorrect named person or a provider outage.
+- Exit 2 indicates an empty inventory or an unresolved source. Check entity selection and investigate gaps using the protected per-source procedure above. Document any inapplicable historical sources for review. Leave the result unchanged.
+- Exit 1 means no usable sample. Check access, schema, connection and timeouts. The command refuses a snapshot that PostgreSQL would filter through row-level security. Never expand the queue reader’s permissions to obtain a pass.
+
+Retain the sample time, scoped counts, exit status and revision with the operator decision. Verify provider receipt and retry separately. To roll back, withdraw this mode and revert the tooling change through review. Keep the earlier per-source verification and manual inventory reconciliation.
+
 ### Commercial notice monitoring
 
 Run `npm run --silent ops:commercial-risk-health` against the buyer database to sample its four commercial notice queues. Give the monitoring identity database CONNECT, schema USAGE and the following column access.
