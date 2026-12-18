@@ -2,21 +2,24 @@
 
 ## Launch acceptance checkpoint
 
-**Formal acceptance covers 38% of the [programme weight](PROGRAM_CHARTER.md#10-weighted-programme-plan).** Seven workstreams still need implementation, integration or independent acceptance. Passing engineering checks alone does not change this figure.
+**Formal acceptance covers 72% of the [programme weight](PROGRAM_CHARTER.md#10-weighted-programme-plan).** Four workstreams remain open. Buyer acceptance and the Gate D release decision are outstanding.
 
 | Decision | Workstreams | Weight | Evidence or next step |
 | --- | --- | ---: | --- |
 | Accepted | WOS-00, WOS-02, WOS-06 | 38% | Blueprint, organization setup and commercial controls within the [Gate C decision](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). |
-| Open | WOS-01, WOS-03 | 20% | Reconcile source, branding and platform acceptance with the merged implementation. |
-| Open | WOS-04, WOS-05 | 24% | Close outstanding capture, approval and period-policy criteria across roles. |
+| Accepted | WOS-03 | 10% | [Platform and API](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md) · [#5](https://github.com/APReddy-AutoBotz/WorkOS/issues/5) |
+| Accepted | WOS-04 | 16% | [Engagement and workforce](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) · [#6](https://github.com/APReddy-AutoBotz/WorkOS/issues/6) |
+| Accepted | WOS-05 | 8% | [Approvals and period locks](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) · [#7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) |
+| Open | WOS-01 | 10% | [#3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3) needs historical content and reference change evidence. |
 | Open | WOS-07 | 6% | Verify scoped reporting, mandatory recipients and provider delivery on the selected release. |
 | Open | WOS-08, WOS-09 | 12% | Verify security, operations and recovery on the selected release, then complete role UAT and Gate D. |
 
 ### Release decisions
 
-1. **Engineering integration.** [#839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839) merged as [`21c729c5`](https://github.com/APReddy-AutoBotz/WorkOS/commit/21c729c5319557b68adf2c581559b3351ed1fbdd). The [13 main jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914) and offline archive verification passed. Keep the [source record](engineering-candidate.json) with the [verification instructions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive).
+1. **Gate C integration.** [#839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839) merged as [`21c729c5`](https://github.com/APReddy-AutoBotz/WorkOS/commit/21c729c5319557b68adf2c581559b3351ed1fbdd). The [13 main jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914) and offline archive verification passed. Keep the [source record](engineering-candidate.json) with the [verification instructions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive).
 2. **Commercial acceptance.** On 18 December 2026 the product owner accepted Gate C for `21c729c5` with the limits in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) following the separate PR-012 technical conclusion. The [Finance worksheet](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) covers synthetic evidence. Recheck affected controls on later revisions. Rehearse restore, lock and connection settings and invoice reconciliation on the target deployment. Preserve the [#665 review](https://github.com/APReddy-AutoBotz/WorkOS/issues/8#issuecomment-7667709504) as historical evidence.
-3. **Buyer acceptance.** The pilot buyer is awaiting assignment according to the [last recorded decision](#evidence-history). Record the buyer, UAT owner, environment, approved tag, revision and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). Use the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) for Gate D.
+3. **Engineering acceptance.** Under the owner’s delegation, the platform, workforce and approval decisions apply in that order to [`03060e85`](https://github.com/APReddy-AutoBotz/WorkOS/commit/03060e8543a08739d739d852a6113b10d95c3d7f) after [13 passing jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50349661469). The platform prerequisite is the [merged source baseline](https://github.com/APReddy-AutoBotz/WorkOS/pull/16). Historical WOS-01 attestations remain separate. This decision does not extend Gate C to another revision.
+4. **Buyer acceptance.** The pilot buyer is awaiting assignment according to the [last recorded decision](#evidence-history). Record the buyer, UAT owner, environment, approved tag, revision and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). Use the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md) and [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md) for Gate D.
 
 See [work by accountable role](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role), [security decisions](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md) and [release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) for ownership and evidence requirements.
 
@@ -26,6 +29,7 @@ The following procedures cover the integrated changes and subsequent review work
 
 | Area | Verification procedures |
 | --- | --- |
+| Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |
 | Commercial notice handover | [Verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) |
 | Controller review evidence | [Verify a native controller review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review) |

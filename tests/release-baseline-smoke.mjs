@@ -5,8 +5,47 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { candidate, validateCandidate, verifyArchive, verifyMerge } from '../scripts/verify-release-baseline.mjs';
+import {jobDigest, review, reviewLinks, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+
+test('platform, workforce and approval evidence names one integrated revision and run', () => {
+  assert.match(review.digest, /^[0-9a-f]{64}$/);
+  assert.equal(reviewLinks().size, 59);
+});
+
+test('acceptance checks reject stale runs, missing jobs, skipped evidence and changed steps', () => {
+  const root = 'https://github.com/APReddy-AutoBotz/WorkOS';
+  const run = root + '/actions/runs/100';
+  const url = run + '/job/123';
+  const commit = 'c'.repeat(40);
+  const job = {
+    id: 123, run_id: 100, run_attempt: 1, html_url: url, name: 'Verify application',
+    head_sha: commit, head_branch: 'main', workflow_name: 'WorkOS CI',
+    status: 'completed', conclusion: 'success',
+    steps: [
+      {number: 1, name: 'PR scope', status: 'completed', conclusion: 'skipped'},
+      {number: 2, name: 'Check contracts', status: 'completed', conclusion: 'success'},
+    ],
+  };
+  const record = {commit, run: 100, jobs: 1, attempt: 1, citations: 1, digest: jobDigest([job])};
+  const links = '[revision](' + root + '/commit/' + commit + ') [run](' + run + ') [check](' + url + '#step:2:1)';
+  const verify = (change = {}, text = links) =>
+    verifyJobs({total_count: 1, jobs: [{...job, ...change}]}, record, () => text);
+  assert.deepEqual(verify(), {commit, run: 100, jobs: 1, citations: 1});
+  assert.throws(() => verifyJobs({total_count: 1, jobs: []}, record), /Missing job/);
+  assert.throws(() => reviewLinks(() => links, {...record, citations: 2}), /Incomplete set/);
+  assert.throws(() => verify({head_sha: 'b'.repeat(40)}), /revision/);
+  assert.throws(() => verify({run_attempt: 2}), /attempt/);
+  assert.throws(() => verify({run_id: 101}), /run/);
+  assert.throws(() => verify({head_branch: 'candidate'}), /branch/);
+  assert.throws(() => verify({conclusion: 'failure'}), /Unsuccessful/);
+  assert.throws(() => verify({}, links.replace(commit, 'b'.repeat(40))), /revision/);
+  assert.throws(() => verify({}, links.replace(url, url.replace('/100/', '/101/'))), /job link/);
+  assert.throws(() => verify({}, links.replace('#step:2', '#step:1')), /unsuccessful evidence/);
+  assert.throws(() => verify({}, links.replace('/job/123', '/job/456')), /unsuccessful evidence/);
+  assert.throws(() => verify({steps: job.steps.map(step => ({...step, name: 'Other'}))}), /differ/);
+});
 
 test('release instructions point to the recorded PR, artifact and independent finance worksheet', () => {
   validateCandidate(candidate);
