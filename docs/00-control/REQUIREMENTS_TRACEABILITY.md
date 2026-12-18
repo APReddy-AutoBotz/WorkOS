@@ -56,7 +56,7 @@ The [Gate C record](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) closes 
 
 ## Active roles in the production browser
 
-WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
+WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). The receipt links seven audited switches across six roles. The browser exercises four operational landing pages with active-role and denied management checks. See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
 
 ## Integrated commercial verification
 

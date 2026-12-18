@@ -64,7 +64,7 @@ Operators can verify the squash-merged application against the reviewed source a
 
 ## Production role rehearsal
 
-The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) rehearses six active roles and records seven audited switches. It checks dashboard, team approval and project workspace access while release management stays restricted.
 
 ## Administration workspace
 
