@@ -12,7 +12,7 @@ A handover is complete only when product evidence and buyer-owned environment de
 
 ## 2. Deployment and credentials
 
-- [ ] Buyer-owned hosting, database, domain/TLS and optional object storage identified.
+- [ ] Buyer-owned hosting, database, domain/TLS and optional object storage identified. Retain separate [PostgreSQL transport checks](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) for application and migration settings.
 - [ ] Environment variables and secret inventory assigned to owners.
 - [ ] Database, session/OIDC, email/collaboration and integration credentials configured without sharing in source.
 - [ ] Rotation, revocation and break-glass procedures agreed.
@@ -51,7 +51,7 @@ The WorkOS CI buyer reconciliation journey exercises this sequence with syntheti
 - [ ] Approver/team lead.
 - [ ] Worker/contractor.
 - [ ] Executive reader and auditor.
-- [ ] Protected deep links and negative cross-scope cases.
+- [ ] Protected deep links and negative cross-scope cases. Compare the [engineering rehearsal](RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) with actual buyer roles and record each outcome separately.
 
 For the portfolio walkthrough, grant the executive reader the billing reconciliation view permission for each applicable source. The Commercial permission catalog has separate entries for fixed-fee, retainer, managed-service units and managed-service periods. The reader also needs scoped commercial, T&M billing, invoice draft, invoice CSV, employee and notifications view permissions. Compare confirmed charge and credit totals with Finance for each selected source. Grant report export separately when the walkthrough calls for a downloaded report.
 

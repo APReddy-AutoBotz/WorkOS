@@ -20,6 +20,10 @@ WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 an
 
 WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.
 
+## Database transport evidence
+
+WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-NFR-SEC-007, WOS-NFR-DPL-002 and WOS-OPS-005/006. The [handover check](../../server/database-capacity.mjs) verifies client and PostgreSQL transport in a read-only transaction. The [driver test](../../tests/database-tls-smoke.mjs) exercises the TLS handshake with synthetic catalog responses. The [capacity test](../../tests/support/database-capacity.mjs) checks option handling and plaintext refusal. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover).
+
 ## Integrated engineering decisions
 
 WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy-AutoBotz/WorkOS/pull/843) · [Hosted result](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50349661469) · [Evidence checker](../../scripts/verify-acceptance-jobs.mjs) · [Negative cases](../../tests/release-baseline-smoke.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence)
@@ -29,6 +33,10 @@ WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy
 | Platform | WOS-CORE-003/005, WOS-GOV-001–004, WOS-OPS-001–009 | [#5](https://github.com/APReddy-AutoBotz/WorkOS/issues/5) · [Nine criteria](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md) |
 | Engagement and workforce | WOS-CORE-004/005, WOS-CLI-001/002, WOS-CTR-001–003, WOS-ENG-001–005, WOS-WKF-003–005/007/008, WOS-RES-001–009, WOS-TIM-001–012 | [#6](https://github.com/APReddy-AutoBotz/WorkOS/issues/6) · [Seventeen criteria](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) |
 | Approval and period policy | WOS-CORE-004/005, WOS-APR-001–008, WOS-ORG-009, WOS-INT-002 | [#7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Fifteen criteria](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) |
+
+## Release threat model and security evidence
+
+WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-CORE-005, WOS-IAM-001–010 and WOS-NFR-SEC-001–014. The [threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) relates the security boundaries to their source. The [ledger](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md#integrated-security-evidence) separates integrated engineering checks from deployment decisions. The [verifier](../../scripts/verify-acceptance-jobs.mjs) and [regressions](../../tests/release-baseline-smoke.mjs) check the retained job and step references. See the [verification procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence). Buyer controls, complete module coverage and release disposition remain open.
 
 ## Audit change values
 
@@ -41,6 +49,10 @@ WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007 use the [historical source record](../
 ## Commercial notice handover
 
 The [Gate C record](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) closes WOS-06 for `21c729c5` with limits. For WOS-07, WOS-08 and WOS-09, [verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) covers WOS-INT-002, WOS-IAM-005 and WOS-OPS-006/010. The [read-only check](../../server/modules/commercial-drafting/risk-routing-check.mjs) uses the dispatch resolvers. The [PostgreSQL suite](../../tests/delivery-health-postgres.mjs) checks insufficient privileges, missing policies and rejected input. The four [delivery journeys](../../tests/support/check-risk-routing.mjs) verify recipient loss and recovery. Retain the protected inventory and live delivery results separately for [handover](../05-delivery/BUYER_HANDOVER_CHECKLIST.md).
+
+## Active roles in the production browser
+
+WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
 
 ## Integrated commercial verification
 

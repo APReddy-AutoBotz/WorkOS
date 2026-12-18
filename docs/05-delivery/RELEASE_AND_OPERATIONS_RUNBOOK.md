@@ -17,6 +17,19 @@ Require the pinned commit, all 13 jobs, the reviewed step names and outcomes and
 
 For a new engineering decision, review the changed tests and job steps before replacing the references and digest together. If the check or evidence is wrong, withdraw the affected decision and revert the evidence update through review. Preserve earlier results for comparison. There is no database rollback.
 
+## Verify integrated security evidence
+
+Read the [release threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) and [integrated security evidence](SECURITY_ACCEPTANCE_LEDGER.md#integrated-security-evidence) together. With authenticated read access to the private repository, use Bash to verify the retained run.
+
+```bash
+EVIDENCE_DIRECTORY=$(mktemp -d) &&
+printf '%s\n' "$EVIDENCE_DIRECTORY" &&
+gh api 'repos/APReddy-AutoBotz/WorkOS/actions/runs/50370389638/attempts/1/jobs?per_page=100' > "$EVIDENCE_DIRECTORY/security-jobs.json" &&
+node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/security-jobs.json" --security
+```
+
+Require commit `caf3d11399ac25ddd0b97455edbaba697f7e571c`, attempt one, all 13 jobs, the reviewed step digest and 35 successful step references. Keep this receipt separate from earlier workstream reviews. Inspect the actual assertions and deployment decisions before applying the evidence to a later build. If the record or test is wrong, withdraw the affected evidence and correct it through review. Preserve previous job responses and revocation records. No schema rollback is needed.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
@@ -102,6 +115,14 @@ Use a scoped reviewer and synthetic pending record in the approval inbox or a su
 If access changes, reload the intended workspace. If the decision cannot be confirmed, inspect the current record and history before taking another action. Closing the view cannot undo a request already sent. Configured leave decisions continue through the assigned stage.
 
 Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-journey` with Chromium and a disposable PostgreSQL database. Restore the prior frontend bundle to roll back. Keep all decisions, reasons and audit records.
+
+## Rehearse production role changes
+
+Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and a temporary second role in an isolated database. The signed identity provider and HTTPS ingress run locally.
+
+Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged. Match both role switches to their scoped audit records.
+
+Keep synthetic results separate from the buyer’s named role tests. If this rehearsal fails, retain the test log privately and withhold the affected evidence until corrected. Reverting the test requires no product migration or permission change.
 
 ## Verify weekly work entry
 
@@ -1105,6 +1126,18 @@ Each process can hold 10 application connections, two for report exports and fou
 - Exit 1 means the plan or measurement is unavailable. Check input, login, connection, trust and settings. Retain no partial result.
 
 Retain the restricted output, deployment topology, revision and operator decision. Check proxy or pooler limits separately. The output includes PostgreSQL version, shared buffers, prepared transaction and lock settings for comparison with the restore rehearsal. It cannot predict lock use, traffic, failover or recovery time. Rehearse restore and upgrade with the intended limits and measure the real workload. To roll back, revert the check and pool constants together through review. The preceding application used the same pool sizes. No migration or database setting change is required.
+
+## Verify PostgreSQL transport for handover
+
+Run the [connection plan](#verify-postgresql-connection-capacity) from the intended application image with `PGSSLMODE=require` or `verify-full` and the trusted CA configuration. Check the migration environment separately with its own credentials and limits. Keep the two receipts with the build revision, topology, operator and test time. Do not store credentials with the receipts.
+
+```sh
+node server/database-capacity.mjs --require-tls < connection-plan.json
+```
+
+Require exit 0, `fits: true`, `transport.clientVerified: true` and `transport.backendEncrypted: true`. The command checks the verified TLS socket and the current backend row in `pg_catalog.pg_stat_ssl` within the read-only transaction. Disabled TLS is refused before connecting. A trust failure, missing evidence or an unencrypted session returns exit 1 without a partial receipt. Exit 2 still means insufficient capacity.
+
+The plain sizing command omits transport evidence. The private Compose default disables PostgreSQL TLS. Configure verified connections for handover and verify intermediate proxies and each additional hop separately. A single sample cannot prove the topology or protect later connections. If the check needs rollback, restore the preceding tooling through review and hold transport acceptance pending equivalent evidence. Keep certificate checks enabled.
 
 ## Stopping a replica
 

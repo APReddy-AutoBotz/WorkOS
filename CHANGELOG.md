@@ -26,9 +26,17 @@ The notification center shows the [current retry and individual attempts](docs/0
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.
 
+## Database transport check
+
+Operators can [verify PostgreSQL transport](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) with the connection plan. The handover check requires a verified client connection and an encrypted session at PostgreSQL.
+
 ## Engineering evidence
 
 The platform, workforce and approval reviews now point to the same integrated application. Operators can [check the cited jobs and steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) against the original GitHub response. The commercial decision remains tied to `21c729c5`.
+
+## Integrated security review
+
+The [release threat model](docs/02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) now links risks to code and open buyer decisions. Operators can [verify the security ledger](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence) independently of commercial acceptance.
 
 ## Audit change values
 
@@ -45,6 +53,10 @@ The owner accepted Gate C for `21c729c5` with [recorded limits](https://github.c
 ## Commercial release verification
 
 Operators can verify the squash-merged application against the reviewed source and the retained ZIP. The [invoice reservation check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-invoice-reservations) flags duplicate, missing and unexpected reservations on a restored database without changing financial history.
+
+## Production role rehearsal
+
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
 
 ## Administration workspace
 

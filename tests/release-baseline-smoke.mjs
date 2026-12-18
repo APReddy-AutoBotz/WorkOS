@@ -5,13 +5,24 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { candidate, validateCandidate, verifyArchive, verifyMerge } from '../scripts/verify-release-baseline.mjs';
-import {jobDigest, repository as sourceRepository, review, reviewLinks, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
+import {jobDigest, repository as sourceRepository, review, reviewLinks, securityReview, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
 test('platform, workforce and approval evidence names one integrated revision and run', () => {
   assert.match(review.digest, /^[0-9a-f]{64}$/);
   assert.equal(reviewLinks().size, 59);
+});
+
+test('security evidence is separate from historical runs and workstream decisions', () => {
+  const links = reviewLinks(undefined, securityReview);
+  assert.equal(links.size, 35);
+  for (const link of links) assert.match(link, /\/job\/\d+#step:\d+:1$/);
+  const ledger = read('docs/05-delivery/SECURITY_ACCEPTANCE_LEDGER.md');
+  const evidence = ledger.split('## Integrated security evidence')[1].split('## Release disposition')[0];
+  assert.throws(() => reviewLinks(() => evidence, review), /revision/);
+  assert.throws(() => reviewLinks(() => evidence.replace([...links][0], 'removed'), securityReview),
+    /Incomplete set/);
 });
 
 test('acceptance checks reject stale runs, missing jobs, skipped evidence and changed steps', () => {
