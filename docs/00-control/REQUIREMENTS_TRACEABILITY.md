@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Commercial delivery coverage
+
+WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.
+
 ## Integrated engineering decisions
 
 WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy-AutoBotz/WorkOS/pull/843) · [Hosted result](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50349661469) · [Evidence checker](../../scripts/verify-acceptance-jobs.mjs) · [Negative cases](../../tests/release-baseline-smoke.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence)
