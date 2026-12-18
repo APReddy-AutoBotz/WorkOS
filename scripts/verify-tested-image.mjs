@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readFile, writeFile } from "node:fs/promises";
+import { lstat, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -32,6 +32,35 @@ async function fileHash(path) {
     hash.update(chunk);
   }
   return hash.digest("hex");
+}
+
+async function checkHandoverDirectory(directory) {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const expected = new Set([...payloads, "SHA256SUMS"]);
+  assert(entries.length === expected.size && entries.every(entry => expected.has(entry.name)),
+    "Handover requires exactly eight payloads and SHA256SUMS");
+  assert(entries.every(entry => entry.isFile()), "Handover requires regular files");
+}
+
+async function readFromImage(imageId, ...command) {
+  const { stdout } = await exec("docker", ["run", "--rm", "--pull=never", "--network", "none", "--read-only",
+    "--cap-drop", "ALL", imageId, ...command], { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 });
+  return stdout;
+}
+
+// Compare the documents with the installed runtime even when the local
+// checksum manifest is internally consistent.
+async function checkApplicationEvidence(directory, read) {
+  const notices = await readFile(new URL("./image-third-party-notices.mjs", import.meta.url), "utf8");
+  for (const [name, command] of [
+    ["npm-runtime.cdx.json", ["cat", "/usr/local/share/workos/npm-runtime.cdx.json"]],
+    ["stylesheet-notices.txt", ["cat", "/app/dist/stylesheet-notices.txt"]],
+    ["npm-third-party-notices.json", ["node", "--input-type=module", "-e", notices]],
+  ]) {
+    const installed = await read(...command);
+    assert(installed.length && installed.equals(await readFile(join(directory, name))),
+      name + " differs from the saved image");
+  }
 }
 
 async function checkPayloads(directory) {
@@ -160,9 +189,7 @@ async function loadAndCheckImage(archive, saved, revision) {
 
 async function collectBaseInventory(directory, imageId) {
   const script = await readFile(new URL("./image-base-runtime-inventory.mjs", import.meta.url), "utf8");
-  const { stdout } = await exec("docker", ["run", "--rm", "--pull=never", "--network", "none", "--read-only",
-    "--cap-drop", "ALL", imageId, "node", "--input-type=module", "-e", script],
-    { encoding: "buffer", maxBuffer: 4 * 1024 * 1024 });
+  const stdout = await readFromImage(imageId, "node", "--input-type=module", "-e", script);
   const { alpine: { packages } } = JSON.parse(stdout.toString("utf8"));
   const installed = await readFile(join(directory, "alpine-packages.txt"), "utf8");
   assert.deepEqual(packages.map(({ name, version }) => name + "-" + version).sort(),
@@ -172,13 +199,16 @@ async function collectBaseInventory(directory, imageId) {
 
 async function main([path, revision, mode, ...rest]) {
   assert(path && /^[0-9a-f]{40}$/.test(revision ?? "") &&
-    (mode === undefined || mode === "--prepare") && rest.length === 0,
-  "Usage: node scripts/verify-tested-image.mjs DIRECTORY EXPECTED_TESTED_COMMIT [--prepare]");
+    (mode === undefined || mode === "--prepare" || mode === "--handover") && rest.length === 0,
+  "Usage: node scripts/verify-tested-image.mjs DIRECTORY EXPECTED_TESTED_COMMIT [--prepare|--handover]");
   const directory = resolve(path);
   const archive = join(directory, archiveName);
   const prepare = mode === "--prepare";
+  const handover = mode === "--handover";
+  if (handover) await checkHandoverDirectory(directory);
 
   const hasBaseInventory = prepare || await checkPayloads(directory);
+  if (handover) assert(hasBaseInventory, "Missing required base runtime inventory");
   if (!prepare) {
     const source = await readFile(join(directory, "source-commit.txt"), "utf8");
     assert.equal(source.trimEnd(), revision, "Bundle source revision mismatch");
@@ -187,9 +217,11 @@ async function main([path, revision, mode, ...rest]) {
   if (!prepare) {
     const imageId = await readFile(join(directory, "image-id.txt"), "utf8");
     assert(saved.archiveIds.has(imageId.trimEnd()), "Bundle image ID does not match the archive");
+    if (handover) assert.equal(imageId.trimEnd(), saved.configDigest, "Expected the saved configuration digest");
   }
 
   const dockerImageId = await loadAndCheckImage(archive, saved, revision);
+  if (handover) await checkApplicationEvidence(directory, (...command) => readFromImage(dockerImageId, ...command));
   if (hasBaseInventory) {
     const inventoryPath = join(directory, baseInventoryName);
     const inventory = await collectBaseInventory(directory, dockerImageId);
@@ -213,6 +245,7 @@ async function main([path, revision, mode, ...rest]) {
     platform: saved.os + "/" + saved.architecture,
     layers: saved.layers.length,
     baseRuntimeInventoryVerified: hasBaseInventory,
+    applicationEvidenceVerified: handover,
   }, null, 2));
 }
 
