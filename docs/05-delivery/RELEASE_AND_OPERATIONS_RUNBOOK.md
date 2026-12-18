@@ -30,6 +30,18 @@ node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/security-jobs.json"
 
 Require commit `caf3d11399ac25ddd0b97455edbaba697f7e571c`, attempt one, all 13 jobs, the reviewed step digest and 35 successful step references. Keep this receipt separate from earlier workstream reviews. Inspect the actual assertions and deployment decisions before applying the evidence to a later build. If the record or test is wrong, withdraw the affected evidence and correct it through review. Preserve previous job responses and revocation records. No schema rollback is needed.
 
+## Verify reporting and integration evidence
+
+Review the [notification, reporting and leakage tables](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) against the source and results for `90ee20fc974183b92aa313d56368f120b128006b`. Use a read-only GitHub session and a POSIX shell. Save the original response outside the checkout.
+
+```sh
+EVIDENCE_DIRECTORY=$(mktemp -d) &&
+gh api 'repos/APReddy-AutoBotz/WorkOS/actions/runs/50386267222/attempts/1/jobs?per_page=100' > "$EVIDENCE_DIRECTORY/reporting-jobs.json" &&
+node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/reporting-jobs.json" --reporting
+```
+
+Require 13 successful jobs, the reviewed step digest, 26 distinct successful steps, all 13 event and policy pairs, five reporting and integration groups and ten leakage signals. Check that each linked test ran under the cited parent step. The verifier checks the reviewed pairings and step results. It cannot infer which assertions ran inside a step. Repeat the review if any source, step or scope changes. If a citation is incorrect, withdraw the affected evidence and correct the record through review. Retain the original receipt. No database rollback is required.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
@@ -157,6 +169,12 @@ Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journ
 Run `npm run test:utilization-overview` and `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs` against a disposable `WORKOS_TEST_DATABASE_URL` with Chromium. Compare the UTC date, count and up to three links in Staffing gaps. The same visible portfolio applies across regional selections. A project must be active on the displayed date. A future, completed or expired assignment does not cover it.
 
 An unavailable section can mean missing dashboard, project or assignment permissions, or an older reporting API. Check the current role, selected legal entity and service version. A failed query requires a dashboard retry. Keep the dated view separate from the compatibility count. Revert the component and service together to roll back. There is no schema or stored data change.
+
+### Project manager workspace
+
+Sign in with project workspace access and open `/pm-workspace`. Confirm that a single load requests projects, assignments, people, weekly work and settings once each. Opening and closing navigation or receiving new terminology must leave the existing read in place. Block a required response and check that the workspace distinguishes restricted access from service failure. No empty staffing result may appear until all five sources have loaded. Restore access and activate **Try again** with the keyboard.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` against disposable PostgreSQL with Chromium. The [manager regression](../../tests/support/project-manager-read.mjs) also changes the selected legal entity while a successful response is pending. Confirm the previous project stays hidden. This check bounds request count. The existing list endpoints still need a separate volume assessment for large portfolios. Restore the previous page, layout and service together if needed. No migration is involved.
 
 ## Verify portfolio review
 
@@ -810,6 +828,8 @@ Each of the four direct-manager phases runs six rounds of 75 simultaneous reques
 Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scoped submitted count and at most one latest approved billable-hours row per visible worker. The endpoint uses the timesheet permission and row scope. When the dashboard report is unavailable, the overview count supplies **Pending Logs**. Check the dashboard with a cached production frontend, confirm the overview request succeeds, and measure until the server-backed report is visible. The startup trace should contain no full timesheet history request. During a terminology refresh, overlapping dashboard report reads from the same authenticated user, role and organization scope share the pending response. A subsequent refresh starts a fresh scoped read. The work-date checks read the latest submission evidence once per scoped sheet and reuse those entries for reporting and export. Rehearse with representative buyer hardware and network conditions for final acceptance. No migration is required. Roll back by deploying the previous application image.
 
 ### Workspace header search
+
+Compare the page shortcuts with the current account's effective permissions after sign-in or a role change. Check the directory, client portfolio, all three utilization views, imports and settings with both a removed permission and an explicit grant. A role name alone cannot confirm access. After a permission change, refresh the session before comparing local navigation. Check the API separately because the server evaluates current permissions and scope on each request.
 
 Open the search control for permitted page shortcuts. When a search term is entered, `GET /api/v1/workspace-search` resolves the active role, legal entity, permissions and relevant worker, project and client relationships. Each response contains at most eight records with display fields and identifiers. Worker email can match an authorized record, while its address stays out of the response. An unavailable request keeps page shortcuts usable and shows the search error. The frontend cancels stale searches when the query changes or the role or legal entity switches.
 

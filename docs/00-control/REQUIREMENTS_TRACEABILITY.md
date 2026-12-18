@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Reporting and integration verification
+
+WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).
+
 ## Organization profile focus
 
 WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
@@ -535,7 +539,7 @@ WOS-COM-003 and WOS-COM-006 — Adopted-rate ties return two scoped candidate ID
 
 WOS-COM-001–003 — The rate adoption browser journey compares the inspected adoption receipt with the original persisted decision and checks the resolved source binding, version, UTC effective range and priority.
 
-WOS-NFR-PERF-005 and WOS-IAM-005/010. Header search keeps page shortcuts local and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
+WOS-NFR-PERF-005 and WOS-IAM-003/004/005/010. Header search uses the [route permission registry](../../src/services/accessControl.ts) for local page shortcuts and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks removed and granted shortcuts, the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
 
 WOS-NFR-PERF-005 and WOS-NFR-SEC-004 — billing and cost candidate history uses bounded pages with a source-scoped version cursor. The rate-candidate browser/API journey checks navigation, concurrent insertion, source mismatch and denied access.
 
@@ -1153,6 +1157,10 @@ WOS-TIM-010, WKF005/007, CORE003–005 and bounded RPT002/006 advance through [a
 
 WOS-WKF-003/005/007, ORG008 and CORE003–005, retaining RES003/004/005 and TIM010, advance through [calendar leave intake](../tasks/WOS-04-CALENDAR-LEAVE-INTAKE.md) on unchanged PR74. Pre-code plan `83465f7eb801fa0acde97335e9132fa0341275c1` selects the existing calendar/absence dependency after resolving why forecast horizons do not define missing quantity conversions. Additive empty migration061 and nullable request reference retain exact new per-date full-day evidence. Scoped quote → existing real request/edit/paid balance → both existing decision entry points → immutable revisions → R6/own/actual/CSV preservation is one bounded functional path. No annual entitlement/accrual, authorization/approval hierarchy, work/financial authority, defaults/grants, half-day policy or legacy conversion is invented. Dedicated pure/production transport, real PostgreSQL fresh/060 upgrade/replay/concurrency and actual named Employee/manager React/API/PostgreSQL gates distinguish genuine intake from legacy fixtures. Final exact-head retained/hosted receipts belong to the dependent Draft. The [finite remainder](../tasks/WOS-04-REMAINDER-AFTER-PR74.md) keeps residual R6 migration/parity, R3/R4/R7–R10 integration, E2 proof and deferred independent/formal E3/owner-UAT/release gates open; no full PR008 acceptance.
 
+
+## Manager workspace loading
+
+WOS-RPT-001, WOS-IAM-005 and WOS-NFR-UX-001/005. The [manager workspace](../../src/pages/ProjectManagerWorkspace.tsx) uses a single read per source and withholds incomplete or outdated results. The [browser test](../../tests/support/project-manager-read.mjs) checks request counts, blocked access, an outage, keyboard retry and a late success from an earlier legal entity. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manager-workspace).
 
 ## PR-008V native-percentage forecast and guarded planner
 

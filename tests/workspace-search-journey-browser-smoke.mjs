@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
+import {verifyManagerRead} from './support/project-manager-read.mjs';
 import {chromium} from 'playwright';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase} from './support/commercial-drafting-test.mjs';
 import {seedDirectory} from './support/workforce-directory-test.mjs';
-import {verifyWorkspaceShell} from './support/workspace-shell.mjs';
+import {seedWorkspaceSession, verifyWorkspaceShell} from './support/workspace-shell.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const path = '/api/v1/workspace-search';
@@ -17,6 +18,49 @@ const results = async pending => {
   for (const row of result.body.results) assert.deepEqual(Object.keys(row).sort(), ['id', 'kind', 'subtitle', 'title']);
   return result.body.results.map(row => row.id);
 };
+
+// Exercise both sides of the permission registry with new sessions. Only the
+// disposable fixture roles change here. No production grants are implied.
+async function checkPageShortcuts({browser, fixture, pool, identities, request, tokenFor}) {
+  const shortcuts = new Map([
+    ['employees.view', ['Directory']],
+    ['clients.view', ['Client Portfolio']],
+    ['reports.view_utilization', ['Planned Utilization', 'Actual Utilization', 'Forecast Utilization']],
+    ['imports.manage', ['Import / Export']],
+    ['settings.manage', ['Admin Settings']],
+  ]);
+  for (const [role, identity, allowed] of [['Admin', identities.manager, false], ['Employee', identities.reader, true]]) {
+    await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+      select $1,permission,$2 from unnest($3::text[]) permission
+      on conflict (role_name,permission_key) do update set enabled=excluded.enabled`,
+    [role, allowed, [...shortcuts.keys()]]);
+    const {status, body: user} = await request('/api/auth/me', {identity});
+    assert.equal(status, 200);
+    assert.equal(user.activeRole, role);
+    for (const key of shortcuts.keys()) assert.equal(user.permissions.includes(key), allowed, key);
+    const page = await browser.newPage({viewport:{width:390, height:844}});
+    try {
+      await seedWorkspaceSession(page, user, tokenFor(identity));
+      page.setDefaultTimeout(12000);
+      await page.goto(fixture.url + '/tests/fixtures/workspace-search.html');
+      const input = page.getByRole('textbox', {name:'Search workspace', exact:true});
+      await input.click();
+      for (const titles of shortcuts.values()) {
+        for (const title of titles) {
+          await input.fill(title);
+          const matches = page.getByRole('button').getByText(title === 'Directory' ? / Directory$/ : title, {exact:true});
+          assert.equal(await matches.count(), allowed ? 1 : 0, role + ' shortcut ' + title);
+        }
+      }
+      if (allowed) {
+        await input.press('Enter');
+        await page.waitForURL(fixture.url + '/admin');
+      }
+    } finally {
+      await page.close();
+    }
+  }
+}
 
 await withCommercialDatabase(async ({pool, databaseUrl}) => {
   await migrateCommercialDatabase(pool);
@@ -127,7 +171,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await input.press('Enter');
       await page.waitForURL(`**/employees/${other}`);
       assert.deepEqual(requests.filter(request => legacyLists.has(request)), []);
+      await verifyManagerRead({browser, url:fixture.url, identity:identities.pm, request, tokenFor});
       await verifyWorkspaceShell({browser, url: fixture.url, identities, request, tokenFor});
+      await checkPageShortcuts({browser, fixture, pool, identities, request, tokenFor});
     } finally {
       await browser?.close();
       await fixture.close();

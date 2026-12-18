@@ -25,6 +25,50 @@ export const securityReview = Object.freeze({
   digest: '873be2ce79ae468630805942750e55283ddd31de06ab327255a98e122c0af7dc',
 });
 
+export const reportingReview = Object.freeze({
+  documents: Object.freeze(['WOS_07']),
+  commit: '90ee20fc974183b92aa313d56368f120b128006b',
+  run: 50386267222,
+  attempt: 1,
+  jobs: 13,
+  citations: 26,
+  pairDigest: 'b2c12f7abd9b8cb0e7d3a991d2884f72a37df0e2f5f5cb54bd048561f36110f6',
+  digest: '485cf30c76bcfd71e414b3301bbfcb40ed79b345404a817319216e4cd607708a',
+});
+
+// Match each evidence row with the governing list. Checks based only on
+// distinct URLs miss deletions when two signals share the same CI step.
+function verifyReportingRows(text, requirements) {
+  const rows = section => section.split('\n').filter(line => line.startsWith('|'))
+    .slice(2).map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
+  const events = rows(requirements.split('### WOS-INT-002')[1].split('Every notification created')[0]);
+  const signals = requirements.split('### WOS-RPT-004')[1].split('### WOS-RPT-005')[0]
+    .split(/\r?\n/).filter(line => line.startsWith('- ')).map(line => line.slice(2, -1));
+  assert.equal(events.length, 13, 'Review notification matrix changes');
+  assert.equal(signals.length, 10, 'Review leakage signal changes');
+  const notices = rows(text.split('## Notification evidence')[1].split('## Reporting and adapter evidence')[0]);
+  const groups = rows(text.split('## Reporting and adapter evidence')[1].split('## Leakage signals')[0]);
+  const risks = rows(text.split('## Leakage signals')[1].split('## Remaining acceptance')[0]);
+  assert.deepEqual(notices.map(row => row.slice(0, 2)), events.map(row => [row[0], row[3]]), 'Event and policy class');
+  assert.deepEqual(risks.map(row => row[0]), signals, 'Leakage signal');
+  assert.deepEqual(groups.map(row => row[0]), [
+    'WOS-RPT-001/002', 'WOS-RPT-003/007', 'WOS-RPT-004/005/006', 'WOS-INT-001/002/003/004', 'WOS-INT-005/006',
+  ], 'Reporting and adapter groups');
+  const source = repository + '/blob/' + reportingReview.commit + '/tests/';
+  const step = repository + '/actions/runs/' + reportingReview.run + '/job/';
+  const pairs = [...notices, ...groups, ...risks].map(row => [row[0], row.at(-1)]);
+  for (const [label, evidence] of pairs) {
+    for (const pair of evidence.split(' · ')) {
+      const match = pair.match(/^\[[^\]]+\]\(([^)]+)\) \[step\]\(([^)]+)\)$/);
+      assert.ok(match && match[1].startsWith(source) && /^[\w/-]+\.mjs$/.test(match[1].slice(source.length))
+        && match[2].startsWith(step) && /^\d+#step:\d+:1$/.test(match[2].slice(step.length)),
+        'Expected a pinned test and step for ' + label);
+    }
+  }
+  const digest = createHash('sha256').update(JSON.stringify(pairs)).digest('hex');
+  assert.equal(digest, reportingReview.pairDigest, 'Test and step pairings differ from the review');
+}
+
 function readReview(id) {
   if (id === 'security') {
     // Earlier entries refer to their own runs. Never count them as current evidence.
@@ -41,6 +85,10 @@ export function reviewLinks(read = readReview, record = review) {
   const links = new Set();
   for (const id of record.documents ?? ['WOS_03', 'WOS_04', 'WOS_05']) {
     const text = read(id);
+    if (id === 'WOS_07') {
+      const requirements = readFileSync(new URL('../docs/00-control/PRODUCT_REQUIREMENTS.md', import.meta.url), 'utf8');
+      verifyReportingRows(text, requirements);
+    }
     assert.ok(text.includes('](' + repository + '/commit/' + record.commit + ')'), id + ' revision');
     const urls = [...text.matchAll(/\]\(([^)]+\/actions\/runs\/[^)]+)\)/g)].map(match => match[1]);
     assert.ok(urls.includes(run), id + ' integrated run');
@@ -94,8 +142,11 @@ export function verifyJobs(response, record = review, read = readReview) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [file, mode, ...extra] = process.argv.slice(2);
-  assert.ok(file && (mode === undefined || mode === '--security') && !extra.length,
-    'Usage: node scripts/verify-acceptance-jobs.mjs <jobs.json> [--security]');
+  const selected = mode === undefined ? review
+    : mode === '--security' ? securityReview
+    : mode === '--reporting' ? reportingReview : null;
+  assert.ok(file && selected && !extra.length,
+    'Usage: node scripts/verify-acceptance-jobs.mjs <jobs.json> [--security|--reporting]');
   const response = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  console.log(JSON.stringify(verifyJobs(response, mode ? securityReview : review)));
+  console.log(JSON.stringify(verifyJobs(response, selected)));
 }
