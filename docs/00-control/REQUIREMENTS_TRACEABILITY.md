@@ -4,9 +4,17 @@
 
 WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
 
+## Handover inventory checks
+
+WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-GOV-005, WOS-OPS-008/010 and WOS-NFR-RELSE-002/003. The [handover verifier](../../scripts/verify-tested-image.mjs) compares packaged evidence with the loaded image. The [container regression](../../tests/tested-image-bundle-smoke.mjs) checks valid, altered, linked, extra and historical payloads. Retain the result with the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md). Signing, licence review and Gate D remain separate.
+
 ## PostgreSQL capacity
 
 WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-OPS-001/005/006, WOS-NFR-REL-008/009 and WOS-NFR-DPL-002. The [capacity check](../../server/database-capacity.mjs) uses the same [pool limits](../../server/database-connection.mjs) as the [running application](../../server/index.mjs). The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) exercises the [connection checks](../../tests/support/database-capacity.mjs) after a current restore and an older archive upgrade. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity).
+
+## Notification delivery evidence
+
+WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 and WOS-NFR-UX-001/002/003/005. [Delivery history](../../src/components/ProtectedDeliveryHistory.tsx) separates the current retry schedule from attempt outcomes and simulation from provider acceptance. The [browser journey](../../tests/support/protected-delivery-history-journey.mjs) checks access, availability, refresh after recovery, keyboard navigation and responsive layouts. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history).
 
 ## Commercial delivery coverage
 
@@ -25,6 +33,10 @@ WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy
 | Platform | WOS-CORE-003/005, WOS-GOV-001–004, WOS-OPS-001–009 | [#5](https://github.com/APReddy-AutoBotz/WorkOS/issues/5) · [Nine criteria](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md) |
 | Engagement and workforce | WOS-CORE-004/005, WOS-CLI-001/002, WOS-CTR-001–003, WOS-ENG-001–005, WOS-WKF-003–005/007/008, WOS-RES-001–009, WOS-TIM-001–012 | [#6](https://github.com/APReddy-AutoBotz/WorkOS/issues/6) · [Seventeen criteria](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) |
 | Approval and period policy | WOS-CORE-004/005, WOS-APR-001–008, WOS-ORG-009, WOS-INT-002 | [#7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Fifteen criteria](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) |
+
+## Release threat model and security evidence
+
+WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-CORE-005, WOS-IAM-001–010 and WOS-NFR-SEC-001–014. The [threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) relates the security boundaries to their source. The [ledger](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md#integrated-security-evidence) separates integrated engineering checks from deployment decisions. The [verifier](../../scripts/verify-acceptance-jobs.mjs) and [regressions](../../tests/release-baseline-smoke.mjs) check the retained job and step references. See the [verification procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence). Buyer controls, complete module coverage and release disposition remain open.
 
 ## Audit change values
 
