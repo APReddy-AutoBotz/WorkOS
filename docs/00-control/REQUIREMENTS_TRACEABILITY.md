@@ -537,6 +537,8 @@ WOS-COM-001–003 — The rate adoption browser journey compares the inspected a
 
 WOS-NFR-PERF-005 and WOS-IAM-003/004/005/010. Header search uses the [route permission registry](../../src/services/accessControl.ts) for local page shortcuts and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks removed and granted shortcuts, the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
 
+WOS-CORE-006, WOS-IAM-003/010 and WOS-NFR-UX-001/002/004/005. The [account role list](../../src/components/Layout/AccountRoles.tsx) resolves display terms independently of the submitted key. The [browser regression](../../tests/support/workspace-shell.mjs) covers narrow layouts, configured labels, active selection, in-flight duplicate suppression and failure recovery. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-role-selection).
+
 WOS-NFR-PERF-005 and WOS-NFR-SEC-004 — billing and cost candidate history uses bounded pages with a source-scoped version cursor. The rate-candidate browser/API journey checks navigation, concurrent insertion, source mismatch and denied access.
 
 WOS-NFR-PERF-001/002/003/008 — the Standard-profile release check measures 90 staged submissions, 90 first-stage decisions and 90 final decisions with concurrent employee reads and scoped reports. PostgreSQL assertions verify intermediate and final source state, independent actors and notification recipients.
