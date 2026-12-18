@@ -3,6 +3,7 @@ import {once} from 'node:events';
 import {createServer} from 'node:https';
 import {createProxyServer} from 'httpxy';
 import {chromium} from 'playwright';
+import {verifyProductionRoleBoundaries} from './production-role-boundaries.mjs';
 
 const modules = [
   {key:'teams', label:'Teams', heading:'Teams Mapping', path:'/integrations/teams', api:'/api/integrations/teams-user-links'},
@@ -30,8 +31,13 @@ export async function verifyProductionModuleReleases({serviceOrigin, origin, tls
   const ingressPort = ingress.address().port;
   const localOrigin = 'https://127.0.0.1:' + ingressPort;
   const hostname = new URL(origin).hostname;
-  let browser;
+  let browser, employeeGrant;
   try {
+    // The ID provider still grants Admin. Add a second, direct role to this
+    // isolated account before the completion page refreshes its role list.
+    employeeGrant = await pool.query(`insert into user_roles(user_id,role_id)
+      select $1,id from roles where name='Employee' returning role_id`,[ownerId]);
+    assert.equal(employeeGrant.rowCount,1);
     // Keep the production-configured origin in Chromium while resolving it to this replay's TLS ingress.
     browser = await chromium.launch({args:['--no-proxy-server',
       '--host-resolver-rules=MAP ' + hostname + ' 127.0.0.1:' + ingressPort]});
@@ -111,10 +117,14 @@ export async function verifyProductionModuleReleases({serviceOrigin, origin, tls
     assert.deepEqual(await restored.json(), {teams:false, planning:false, notifications:false, leave:false, entra:true});
     assert.deepEqual((await pool.query(`select * from module_release_decisions
       where organization_id='org-default' and environment='staging'`)).rows, staging);
+    await verifyProductionRoleBoundaries({page, origin, localOrigin, pool, ownerId, releases});
     return receipts;
   } finally {
     await browser?.close();
     ingress.closeAllConnections();
     await new Promise(resolve => ingress.close(resolve));
+    if (employeeGrant?.rowCount === 1) {
+      await pool.query('delete from user_roles where user_id=$1 and role_id=$2',[ownerId,employeeGrant.rows[0].role_id]);
+    }
   }
 }
