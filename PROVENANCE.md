@@ -62,20 +62,16 @@ The WOS-01 bootstrap task must:
 
 ## 6. Import evidence
 
-To be completed by WOS-01:
+[PR #16](https://github.com/APReddy-AutoBotz/WorkOS/pull/16) used `codex/wos-01-authorized-source-bootstrap-v2` and the approved baseline identified above. The [manifest](docs/00-control/SOURCE_IMPORT_MANIFEST.md) records 118 included and 93 excluded paths. The original import, final review and squash are distinct checkpoints.
 
-```text
-Reference commit: f2de1d85126f5d64f0e2e21b085b0303ca1d8417
-Import branch: pending
-Import PR: pending
-WorkOS import head: pending
-Files included: pending
-Files excluded: pending
-Forbidden-term scan: pending
-Secret scan: pending
-Build/test evidence: pending
-Controller acceptance: pending
-```
+| Checkpoint | Record |
+| --- | --- |
+| Imported files | [`590bc6a6`](https://github.com/APReddy-AutoBotz/WorkOS/commit/590bc6a6d28ac185e4c4a0dd486649f3a8c9cc60) matched all 118 recorded result hashes. |
+| Reviewed source | [`98c13063`](https://github.com/APReddy-AutoBotz/WorkOS/commit/98c1306318c9e205c7f73cc13a9eef26864eb071) passed the [five acceptance jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/33490188920). |
+| Integrated source | [`3070c80a`](https://github.com/APReddy-AutoBotz/WorkOS/commit/3070c80a71640fa4275477d0d2f1538cc8d2a819) contained no excluded payload by exact digest. |
+| Later verification | [`82f10a7b`](https://github.com/APReddy-AutoBotz/WorkOS/commit/82f10a7b56c4e193b0b240b3cd030dd254f6b3e3) matched no excluded digest across 1,835 tracked files. The [full-history secret scan](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50328918076/job/155251107123) passed with the recorded historical exceptions. |
+
+The [publisher job](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/33074714354/job/98525789084) and manifest record the read-only source path. Content hashes cannot establish the meaning of edited material or reconstruct all historical writes. [Issue #3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3) retains the outstanding attestations. For current builds, follow the [source scan procedure](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage).
 
 ## 7. Third-party components
 

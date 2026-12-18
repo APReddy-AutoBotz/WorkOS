@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Commercial source verification
+
+WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007 use the [historical source record](../../PROVENANCE.md#6-import-evidence) and the [bootstrap scan](../../scripts/scan-bootstrap.mjs). Its self-test covers incomplete inputs, links, changed manifest bytes, excluded payloads and escaped branding. The [runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) distinguishes the checked source from the [WOS-ORG-005 frontend build checks](../../tests/document-metadata-smoke.mjs).
+
 ## Commercial notice handover
 
 The [Gate C record](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) closes WOS-06 for `21c729c5` with limits. For WOS-07, WOS-08 and WOS-09, [verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) covers WOS-INT-002, WOS-IAM-005 and WOS-OPS-006/010. The [read-only check](../../server/modules/commercial-drafting/risk-routing-check.mjs) uses the dispatch resolvers. The [PostgreSQL suite](../../tests/delivery-health-postgres.mjs) checks insufficient privileges, missing policies and rejected input. The four [delivery journeys](../../tests/support/check-risk-routing.mjs) verify recipient loss and recovery. Retain the protected inventory and live delivery results separately for [handover](../05-delivery/BUYER_HANDOVER_CHECKLIST.md).

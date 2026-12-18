@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Verify source scan coverage
+
+From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
+
+The scanner verifies the [import manifest](../00-control/SOURCE_IMPORT_MANIFEST.md) against its pinned SHA-256 and compares each scanned file with 93 exclusions covering 82 distinct hashes. It also compares Windows text after CRLF conversion to LF. Exact matches fail regardless of filename. Edited material, files outside the declared scope and historical access still need separate review. Retain the full-history secret scan and the built-asset checks.
+
+On failure, restore missing inputs from the reviewed source, remove unexpected links from the proposed change or resolve the flagged content through review. Investigate any manifest change against [provenance](../../PROVENANCE.md) before changing a pin. A previous scanner can miss files. If a tooling rollback is necessary, hold release until coverage is verified. No database or runtime rollback is required.
+
 ## Verify a native controller review
 
 1. Run `node .github/scripts/test-workos-continuous-controller.cjs` from the reviewed checkout. Require a clean read-only controller validation run for changes to the controller, its policy or workflows.
