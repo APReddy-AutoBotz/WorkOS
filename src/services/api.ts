@@ -305,6 +305,41 @@ const createLocalNotification = (notification: Omit<NotificationEvent, 'id' | 'c
 };
 
 // ── Employee Service ─────────────────────────────────────────────────────────
+async function readStaffingInputs(read: typeof api.get) {
+  const [rawEmps, rawAllocs, rawProjects, rawTS, rawSettings] = await Promise.all([
+    read<Record<string, unknown>[]>('/api/employees'),
+    read<Record<string, unknown>[]>('/api/allocations'),
+    read<Record<string, unknown>[]>('/api/projects'),
+    read<Record<string, unknown>[]>('/api/timesheets'),
+    read<Array<{ key: string; value: unknown }>>('/api/settings'),
+  ]);
+  const projects = rawProjects.map(normalizeProject);
+  const projectMap = new Map(projects.map(p => [p.id, p]));
+  const allocations = rawAllocs.map(r => normalizeAllocation(r, projectMap));
+  const settings = normalizeSettings(rawSettings);
+  const employees = rawEmps.map(normalizeEmployee);
+  const byId = new Map(employees.map(employee => [employee.id, employee]));
+  const timesheets = rawTS.map(row => normalizeTimesheetSummary(row, byId));
+  return {projects, allocations, timesheets, settings,
+    employees: enrichEmployees(employees, allocations, projects, timesheets, settings)};
+}
+
+// The manager cards share one set of reads with a single captured scope.
+export async function readManagerWorkspace(signal: AbortSignal) {
+  const context = {scope:getOrganizationScope(), token:getToken()};
+  if (await checkBackend()) {
+    signal.throwIfAborted();
+    if (!context.scope) throw new ApiClientError('Workspace scope required', {status:403});
+    return readStaffingInputs(<T>(path: string) =>
+      api.requestWithContext<T>('GET', path, undefined, context, signal));
+  }
+  const [projects, allocations, employees, timesheets, settings] = await Promise.all([
+    projectService.getAll(), allocationService.getAll(), employeeService.getAll(),
+    timesheetService.getAll(), adminService.getSettings(),
+  ]);
+  return {projects, allocations, employees, timesheets, settings};
+}
+
 export const employeeService = {
   getDirectory: async (): Promise<Employee[]> => {
     if (await checkBackend()) {
@@ -315,20 +350,7 @@ export const employeeService = {
   },
   getAll: async (): Promise<Employee[]> => {
     if (await checkBackend()) {
-      const [rawEmps, rawAllocs, rawProjects, rawTS, rawSettings] = await Promise.all([
-        api.get<Record<string, unknown>[]>('/api/employees'),
-        api.get<Record<string, unknown>[]>('/api/allocations'),
-        api.get<Record<string, unknown>[]>('/api/projects'),
-        api.get<Record<string, unknown>[]>('/api/timesheets'),
-        api.get<Array<{ key: string; value: unknown }>>('/api/settings'),
-      ]);
-      const projects = rawProjects.map(normalizeProject);
-      const projectMap = new Map(projects.map(p => [p.id, p]));
-      const allocations = rawAllocs.map(r => normalizeAllocation(r, projectMap));
-      const settings = normalizeSettings(rawSettings);
-      const employees = rawEmps.map(normalizeEmployee);
-      const timesheets = rawTS.map(r => normalizeTimesheetSummary(r, new Map()));
-      return enrichEmployees(employees, allocations, projects, timesheets, settings);
+      return (await readStaffingInputs(api.get)).employees;
     }
     return DataStorage.get<Employee[]>(STORAGE_KEYS.EMPLOYEES, []);
   },

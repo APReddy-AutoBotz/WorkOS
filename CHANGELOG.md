@@ -18,6 +18,10 @@ The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify
 
 Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) with the cluster, database and login limits. The check accounts for overlapping processes during replacement. Existing pool sizes are unchanged.
 
+## Project manager workspace
+
+The [workspace](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manager-workspace) stops repeating the same requests while open. If a required source fails, the page explains how to retry and keeps partial results hidden.
+
 ## Protected delivery history
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
