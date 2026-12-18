@@ -1,6 +1,10 @@
 import {readFileSync} from 'node:fs';
 import {checkServerIdentity} from 'node:tls';
 
+// Shared by the running process and the read-only deployment sizing check.
+// Pin the regular pool to the locked pg driver's existing default.
+export const runtimePoolLimits = Object.freeze({application:10, exports:2, authentication:4});
+
 // Use the same verified transport policy for application and migration connections.
 export const databaseConnectionOptions = ({databaseUrl, sslMode = 'disable', sslRootCert} = {}) => {
   if (!['disable', 'require', 'verify-full'].includes(sslMode)) throw new Error('Invalid PGSSLMODE.');

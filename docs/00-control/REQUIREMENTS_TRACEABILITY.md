@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## PostgreSQL capacity
+
+WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-OPS-001/005/006, WOS-NFR-REL-008/009 and WOS-NFR-DPL-002. The [capacity check](../../server/database-capacity.mjs) uses the same [pool limits](../../server/database-connection.mjs) as the [running application](../../server/index.mjs). The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) exercises the [connection checks](../../tests/support/database-capacity.mjs) after a current restore and an older archive upgrade. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity).
+
 ## Commercial delivery coverage
 
 WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.

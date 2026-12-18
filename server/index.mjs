@@ -92,7 +92,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import pg from 'pg';
-import {databaseConnectionOptions} from './database-connection.mjs';
+import {databaseConnectionOptions, runtimePoolLimits} from './database-connection.mjs';
 import { z } from 'zod';
 import {fetchBoundedJson, getGovernedAppUrls, loadEntraOpenIdConfiguration} from './identity-discovery.mjs';
 import {validateRuntimeEnvironment} from './environment.mjs';
@@ -183,8 +183,8 @@ if (isProduction) {
 const port = runtimeEnvironment.port;
 const databaseOptions = databaseConnectionOptions({databaseUrl: runtimeEnvironment.databaseUrl,
   sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert});
-const pool = new Pool(databaseOptions);
-const reportExportPool = new Pool({...databaseOptions, max: 2});
+const pool = new Pool({...databaseOptions, max: runtimePoolLimits.application});
+const reportExportPool = new Pool({...databaseOptions, max: runtimePoolLimits.exports});
 reportExportPool.on('error', () => console.error('Report export storage connection failed.'));
 const checkSessionLifetime = async (database = pool) => {
   if (isProduction) await assertSessionLifetime(database, runtimeEnvironment.sessionTtlMs);
@@ -254,7 +254,7 @@ const {requireIdentity, requireAuth} = createIdentityAccessMiddleware({
 });
 
 const authenticationThrottlePool = new Pool({...databaseOptions,
-  max: 4, connectionTimeoutMillis: 1500, query_timeout: 3000, idleTimeoutMillis: 10000});
+  max: runtimePoolLimits.authentication, connectionTimeoutMillis: 1500, query_timeout: 3000, idleTimeoutMillis: 10000});
 authenticationThrottlePool.on('error', () => console.error('Authentication protection storage connection failed.'));
 const loginRateLimit = createPersistentLoginRateLimit({pool: authenticationThrottlePool, maxAttempts: runtimeEnvironment.loginRateLimit,
   maxIpAttempts: runtimeEnvironment.loginIpRateLimit});

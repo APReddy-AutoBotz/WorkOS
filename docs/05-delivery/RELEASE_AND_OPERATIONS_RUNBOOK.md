@@ -57,7 +57,7 @@ node scripts/verify-release-baseline.mjs "<path-to-downloaded.zip>"
 
 The verifier checks the pinned commit, raw parent list, common source tree, ZIP length and SHA-256. For a squash, the integrated commit has one parent, the exact base. For a conventional merge, both base and reviewed head must be parents in order. Unknown methods fail. The archive check reads the ZIP without extraction. Follow [container verification](#verifying-the-tested-container) for the separate image ID check.
 
-The commercial build adds migrations 142–242. Rehearse a restore and upgrade with the target lock settings. A local PostgreSQL 16 replay with 20 connections and 400 KB shared buffers ran out of lock memory (53200). The replay used 100 connections and 128 MB with 64 locks per transaction after that failure. Check capacity on the target. Stop writes after failures, inspect the ledger and reconcile receipts before retrying. Restore a matching backup and compatible image for an incompatible schema. Never run an older migrator on an upgraded database.
+The commercial build adds migrations 142–242. Rehearse a restore and upgrade with the target lock settings. A local PostgreSQL 16 replay with 20 connections and 400 KB shared buffers ran out of lock memory (53200). The replay used 100 connections and 128 MB with 64 locks per transaction after that failure. Check capacity on the target. Stop writes after failures, inspect the ledger and reconcile receipts before retrying. Restore a matching backup and compatible image for an incompatible schema. Never run an older migrator on an upgraded database. See [connection sizing and rehearsal settings](#verify-postgresql-connection-capacity).
 
 ### Reconcile invoice reservations
 
@@ -1068,9 +1068,33 @@ Each queue reports undelivered notices (`pending`), the subset eligible to run a
 
 If due age grows, check the corresponding worker. If retries persist, finance can inspect that notice's policy, engagement assignments and delivery history. Treat a nonzero exit with `DELIVERY_HEALTH_UNAVAILABLE` as a missing sample. To retire the monitor, stop its schedule and revoke its four column grants.
 
+## Verify PostgreSQL connection capacity
+
+Use the application image on an authorized rehearsal system with the intended direct PostgreSQL endpoint, application login, database and TLS settings. A migration account can have different limits. Keep credentials in the approved environment. This command opens one connection, runs a read-only transaction and returns settings and counts without database, host or login names.
+
+Plan for the maximum simultaneous application processes. Include additional old or incoming processes during rolling replacement. Enter the peak number of **other** connections for the cluster, the selected database and the application login. Include migration, monitoring, backup, recovery, administrative work and any required spare capacity. Count each session against every limit it uses. The cluster figure must include the other two populations and can include additional services.
+
+```json
+{"processes":4,"overlap":1,"otherCluster":15,"otherDatabase":4,"otherLogin":2}
+```
+
+Save the five required integer counts as a protected UTF-8 JSON file of at most 2 KiB. Run the command from the application directory.
+
+```sh
+node server/database-capacity.mjs < connection-plan.json
+```
+
+Each process can hold 10 application connections, two for report exports and four for authentication throttling. The example budgets 80 connections at peak. The check subtracts PostgreSQL's superuser and reserved slots before comparing ordinary capacity. It also checks the database and login connection limits separately. A null remaining count means that PostgreSQL sets no separate ceiling at that level.
+
+- Exit 0 means the submitted peak fits the three reported limits. Zero remaining means there is no spare capacity beyond the plan.
+- Exit 2 means at least one limit is exceeded. Reconcile competing workloads, overlap and approved capacity with the database owner before proceeding.
+- Exit 1 means the plan or measurement is unavailable. Check input, login, connection, trust and settings. Retain no partial result.
+
+Retain the restricted output, deployment topology, revision and operator decision. Check proxy or pooler limits separately. The output includes PostgreSQL version, shared buffers, prepared transaction and lock settings for comparison with the restore rehearsal. It cannot predict lock use, traffic, failover or recovery time. Rehearse restore and upgrade with the intended limits and measure the real workload. To roll back, revert the check and pool constants together through review. The preceding application used the same pool sizes. No migration or database setting change is required.
+
 ## Stopping a replica
 
-Send SIGTERM for a rolling replacement or managed stop. The replica closes its HTTP listener, rejects new requests on existing connections and stops scheduling background work. Requests already admitted and worker runs already in progress can finish using the database. The runtime then closes both the application and authentication-throttle pools. SIGINT follows the same sequence.
+Send SIGTERM for a rolling replacement or managed stop. The replica closes its HTTP listener, rejects new requests on existing connections and stops scheduling background work. Requests already admitted and worker runs already in progress can finish using the database. The runtime then closes the application, report export and authentication throttle pools. SIGINT follows the same sequence.
 
 The supplied Compose application service allows 60 seconds before forced termination. For a buyer installation, set the orchestrator's termination grace period to cover measured request and worker durations. An exit code of 137 during shutdown can indicate a forced stop. Check the orchestrator event and transaction or receipt history before replaying an interrupted operation.
 
