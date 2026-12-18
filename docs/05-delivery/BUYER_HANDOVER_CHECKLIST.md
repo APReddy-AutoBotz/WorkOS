@@ -66,6 +66,8 @@ For the portfolio walkthrough, grant the executive reader the billing reconcilia
 ## 7. Operations and recovery
 
 - [ ] Monitoring, dashboards, alert routes and operational owner configured.
+- [ ] The operator and buyer reconciled every scoped [commercial routing batch](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) with the approved roster and retained the revision, sample time and totals in restricted storage. Record any exclusions and the responsible owner.
+- [ ] Verified recipient loss, restoration, retry and provider receipts in the approved environment. Record the support and recovery owners, alert escalation route and the last successful exercise.
 - [ ] Backup schedule, retention, encryption, restore owner and RPO/RTO approved.
 - [ ] Restore rehearsal completed against the accepted release.
 - [ ] Migration, rollback/roll-forward and incident procedures rehearsed.

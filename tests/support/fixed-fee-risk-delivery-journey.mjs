@@ -1,6 +1,7 @@
 import {startFixtureServer} from './compiled-fixture-server.mjs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {assertRouting, routingCommand} from './check-risk-routing.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {processFixedFeeWarnings} from '../../server/modules/commercial-drafting/fixed-fee-risk-worker.mjs';
 import {WORK_APPROVAL_BASE} from './work-approval-test.mjs';
@@ -55,6 +56,7 @@ export async function verifyRiskDelivery({pool,request,engagement,identities,tod
   await pool.query('drop trigger reject_test_risk_event on fixed_fee_risk_events');
   await pool.query('update fixed_fee_risk_scans set next_check=now()');
   await scope(second,false);
+  assertRouting(databaseUrl,commercialFixture,'fixedFee',engagement.id,'RECIPIENTS_UNAVAILABLE');
   await processFixedFeeWarnings(pool);
   assert.equal(await count('fixed_fee_risk_events'),2);
   assert.equal(await count('fixed_fee_risk_inbox'),0);
@@ -65,6 +67,19 @@ export async function verifyRiskDelivery({pool,request,engagement,identities,tod
   assert.deepEqual(status.body.events.map(e=>e.failure),['RECIPIENTS_UNAVAILABLE','RECIPIENTS_UNAVAILABLE']);
   assert.equal((await request(statusPath,{identity:reader})).status,403);
   await scope(second,true);
+  assertRouting(databaseUrl,commercialFixture,'fixedFee',engagement.id,'RESOLVED');
+  const {organizationId,legalEntityId} = commercialFixture;
+  const mixed = routingCommand(databaseUrl, JSON.stringify({organizationId,legalEntityId,sources:[
+    {kind:'fixedFee',sourceId:engagement.id},
+    {kind:'serviceMargin',sourceId:engagement.id},
+  ]}));
+  assert.equal(mixed.status,2,mixed.stderr);
+  assert.deepEqual(JSON.parse(mixed.stdout).checks,[
+    {position:1,kind:'fixedFee',status:'RESOLVED'},
+    {position:2,kind:'serviceMargin',status:'RECIPIENTS_UNAVAILABLE'},
+  ]);
+  assertRouting(databaseUrl,{...commercialFixture,legalEntityId:commercialFixture.otherLegalEntityId},
+    'fixedFee',engagement.id,'POLICY_UNAVAILABLE');
   await pool.query(`create function reject_test_risk_receipt() returns trigger language plpgsql as $$begin
     if 'finance_billing_owner'=any(new.reasons) then raise exception 'Synthetic receipt failure'; end if; return new;end $$;
     create trigger reject_test_risk_receipt before insert on fixed_fee_risk_inbox for each row execute function reject_test_risk_receipt()`);

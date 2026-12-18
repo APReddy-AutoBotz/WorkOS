@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Commercial notice handover
+
+The owner accepted Gate C for `21c729c5` with [recorded limits](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). Operators can now [check mandatory commercial recipients](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) before an alert occurs. The command reads an approved list and reports missing policies or unresolved recipients by position. It sends no notifications.
+
 ## Commercial release verification
 
 Operators can verify the squash-merged application against the reviewed source and the retained ZIP. The [invoice reservation check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-invoice-reservations) flags duplicate, missing and unexpected reservations on a restored database without changing financial history.

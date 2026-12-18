@@ -1,5 +1,6 @@
 import {amendmentEngagementInput} from './commercial-amendments-test.mjs';
 import assert from 'node:assert/strict';
+import {assertRouting} from './check-risk-routing.mjs';
 import {randomUUID} from 'node:crypto';
 import {processPurchaseOrderRisks} from '../../server/modules/commercial-drafting/purchase-order-risk-worker.mjs';
 import {readCommercialRiskHealth} from '../../server/delivery-health.mjs';
@@ -74,6 +75,7 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
     read:()=>request(assignment,{identity:ids.requester})});
   await verifyAssignments([assigned]);
   const clear=await post(assignment,clearCommand);
+  assertRouting(databaseUrl,scope,'purchaseOrder',orderId,'RECIPIENTS_UNAVAILABLE');
   assert.equal(clear.status,201);
   assert.deepEqual((await post(assignment,clearCommand)).body,clear.body);
   const retry=async()=>{await pool.query('update po_risk_dispatch set next_attempt=now() where event_id=$1',[pending.id]);await processPurchaseOrderRisks(pool);};
@@ -83,6 +85,7 @@ export async function verifyPurchaseOrderNotices({pool,databaseUrl,request,ids,r
   assert.equal((await post(assignment,{expectedVersion:2,engagementIds:assigned,reason:'Confirm the current engagement'})).status,201);
   await pool.query("update po_risk_dispatch set next_attempt=statement_timestamp()-interval '90 seconds' where event_id=$1",[pending.id]);
   const beforeDelivery=(await readCommercialRiskHealth(pool)).queues.purchaseOrder;
+  assertRouting(databaseUrl,scope,'purchaseOrder',orderId,'RESOLVED');
   assert.ok(beforeDelivery.retrying>=1 && beforeDelivery.due>=1 && beforeDelivery.oldestDueSeconds>=90);
   await retry();
   assert.equal((await state()).attempts,3);

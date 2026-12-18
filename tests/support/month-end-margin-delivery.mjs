@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertRouting} from './check-risk-routing.mjs';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {fileURLToPath} from 'node:url';
@@ -52,11 +53,13 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
     await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='employees.view'");
     assert.deepEqual(await namedRecipients(),required);
     await setScope(false);
+    assertRouting(databaseUrl,commercialFixture,'serviceMargin',engagementId,'RECIPIENTS_UNAVAILABLE');
     await processMonthEndMarginAlerts(pool);
     assert.deepEqual((await pool.query('select failure,attempts from service_margin_risk_dispatch')).rows,
       [{failure:'RECIPIENTS_UNAVAILABLE',attempts:1}]);
     assert.equal((await pool.query('select from service_margin_risk_inbox')).rowCount,0);
     await setScope(true);
+    assertRouting(databaseUrl,commercialFixture,'serviceMargin',engagementId,'RESOLVED');
     await pool.query('update service_margin_risk_dispatch set next_attempt=now()');
     await Promise.all([processMonthEndMarginAlerts(pool),processMonthEndMarginAlerts(pool)]);
     assert.deepEqual((await pool.query(`select m.version,a.amendment_id,d.attempts from commercial_service_margin_alerts a

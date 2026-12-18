@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {readDeliveryHealth, readCommercialRiskHealth} from '../server/delivery-health.mjs';
+import {routingCommand} from './support/check-risk-routing.mjs';
+import {checkCommercialRouting} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
 import {withCommercialDatabase, migrateCommercialDatabase} from './support/commercial-drafting-test.mjs';
 
 function cli(databaseUrl, ...args) {
@@ -12,6 +14,18 @@ function cli(databaseUrl, ...args) {
 }
 
 await withCommercialDatabase(async ({pool, databaseUrl}) => {
+  const inventory = {
+    organizationId:'synthetic-org', legalEntityId:'synthetic-entity',
+    sources:['fixedFee','serviceMargin','purchaseOrder','retainer']
+      .map(kind=>({kind, sourceId:"unconfigured' OR true --"})),
+  };
+  const refused = input => {
+    const result = routingCommand(databaseUrl, input);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr.trim(), '{"error":"DELIVERY_HEALTH_UNAVAILABLE"}');
+  };
+  refused(JSON.stringify(inventory));
   const missingSchema = cli(databaseUrl);
   assert.equal(missingSchema.status, 1);
   assert.equal(missingSchema.stdout, '');
@@ -21,6 +35,22 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(missingRiskSchema.stdout, '');
   assert.deepEqual(JSON.parse(missingRiskSchema.stderr), {error: 'DELIVERY_HEALTH_UNAVAILABLE'});
   await migrateCommercialDatabase(pool);
+  const absent = routingCommand(databaseUrl, JSON.stringify(inventory));
+  assert.equal(absent.status, 2, absent.stderr);
+  const {sampledAt:routingTime, ...report} = JSON.parse(absent.stdout);
+  assert.ok(Number.isFinite(Date.parse(routingTime)));
+  assert.deepEqual(report, {
+    allListedResolved:false,
+    checks:inventory.sources.map(({kind}, i)=>({position:i+1, kind, status:'POLICY_UNAVAILABLE'})),
+  });
+  for (const input of [
+    '', '{', Buffer.from([0xff]), ' '.repeat(65537),
+    ...[
+      {sources:[]}, {organizationId:' '}, {legalEntityId:null}, {sources:Array(101).fill(inventory.sources[0])},
+      {sources:[...inventory.sources,inventory.sources[0]]}, {sources:[{kind:'constructor',sourceId:'x'}]},
+      {sources:[{...inventory.sources[0], managerId:'client-supplied'}]}, {asOf:'2000-01-01'},
+    ].map(change=>JSON.stringify({...inventory,...change})),
+  ]) refused(input);
   const riskSample = cli(databaseUrl, '--commercial-risk');
   assert.equal(riskSample.status, 0, riskSample.stderr);
   const {sampledAt: riskTime, queues} = JSON.parse(riskSample.stdout);
@@ -64,6 +94,8 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal(health.integrationFailures15m, 1);
     assert.equal(health.notificationFailures15m, 2);
     await client.query('savepoint check_monitor_permissions');
+    await assert.rejects(checkCommercialRouting(client,inventory), {code:'42501'});
+    await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(client.query('select event_id from public.po_risk_dispatch'), {code: '42501'});
     await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(client.query('select attempted_at from public.invoice_export_operational_alert_attempts'), {code: '42501'});

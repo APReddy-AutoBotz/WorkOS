@@ -15,7 +15,7 @@ The release record identifies the tested application from 17 December 2026. Pres
 | Decision | Evidence | Open work |
 | --- | --- | --- |
 | Engineering integration | [Merged #839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839), [source and archive identifiers](../00-control/engineering-candidate.json), [main CI archive](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914/artifacts/17142918344) | Repeat verification for any replacement build. |
-| Commercial acceptance | [Finance worksheet and work packages](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) | Resolve exceptions in [#8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) before the separate product-owner decision. |
+| Commercial acceptance | [Gate C approved with limits](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) on 18 December 2026 for `21c729c5` following the [Finance review](../04-quality/GATE_C_FINANCE_REVIEW.md#verify-the-selected-release) | Recheck affected controls after changes. Verify target locks, connections, restore and invoice reconciliation with a named recovery owner. |
 | Buyer handover | Record a named buyer, environment, approved release tag, commit and digest in [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11). | Assign the pilot and UAT owner. Complete the [buyer checklist](BUYER_HANDOVER_CHECKLIST.md) including role walkthroughs, restore and operational acceptance. |
 
 ### Check the engineering archive
@@ -975,6 +975,34 @@ In the selected legal entity, an administrator with `integrations.identity` and 
 The worker samples committed failed attempts from the rolling window. Graph transport errors qualify, while missing local recipient links, mock results and historic logs without provider evidence stay outside the threshold. HTTPS finance uses unconfirmed and permanently rejected attempts at the currently configured destination. Worklog CSV is local intake, and pre-authentication OIDC faults remain deployment readiness and monitoring signals. A continuing breach keeps its original event and recipients. A later sample below the threshold records recovery and allows a new incident on the next breach. An unavailable mandatory recipient blocks the whole new event until both roles and scope are current. Named recipients can read and acknowledge the in-app alert in Notifications.
 
 Inspect `GET /api/v1/integration-alerts/policies` for current sampling, recipient failures and route state. Use `GET /api/v1/integration-alerts/incidents` to inspect the latest 50 incidents, their recovery, and the last route result. For route status `route_unavailable`, check the active organization and the legal-entity profile effective today in UTC. Confirm that the original receiver is configured. Migration 218 applies the same profile authority to named recipients and alert acknowledgement. A queued alert keeps its operation ID and waits for an authorized scope and the original route. Reconcile the existing operation before rotating destinations. The worker retries unconfirmed operations with the same identity and caps its backoff at 15 minutes. Disabling a policy records a new version using `enabled: false`, the current `expectedPolicyId`, a new `requestId` and a reason. This stops sampling for that policy while previously queued alerts retain their pinned route. To isolate a route, remove both route variables together and restart the worker. For application rollback, use an image that recognizes migration 218. If the previous image requires the earlier ledger, restore the pre-upgrade backup in isolation and reconcile incident, acknowledgement and outbox evidence before returning it to service.
+
+### Verify mandatory commercial routing
+
+An empty queue gives no evidence that a future alert has recipients. Before handover, have an authorized operator check each organization and legal entity on a protected, current restored copy. Use the release containing this command and record its revision separately from the Gate C application. Use approved database settings and a read identity with full visibility of the intended policies and the inputs to the dispatch resolvers. Keep the queue monitor's restricted grants unchanged. Never put credentials, real inventories or recipient rosters in the repository or CI logs.
+
+1. Reconcile the source list with the buyer's approved inventory. Include each fixed-fee engagement (`fixedFee`), managed-service engagement (`serviceMargin`), purchase order (`purchaseOrder`) and retainer version (`retainer`). Use the corresponding engagement, order or version ID. Supply 1–100 distinct kind and ID pairs per file, with nonblank IDs up to 256 characters. Split larger inventories into numbered batches. The input must be UTF-8 JSON of at most 64 KiB. This example uses synthetic records.
+
+   ```json
+   {
+     "organizationId": "example-org",
+     "legalEntityId": "example-entity",
+     "sources": [
+       {"kind": "fixedFee", "sourceId": "engagement-a"},
+       {"kind": "serviceMargin", "sourceId": "engagement-b"},
+       {"kind": "purchaseOrder", "sourceId": "order-c"},
+       {"kind": "retainer", "sourceId": "version-d"}
+     ]
+   }
+   ```
+
+2. From the application root, run the following in a POSIX shell. Capture stdout and the exit code separately. The command uses a single read-only snapshot and the highest policy version effective on the database's current UTC date. It creates no event and contacts no provider.
+
+   ```sh
+   node server/delivery-health.mjs --commercial-routing < protected-inventory.json
+   ```
+
+3. Match the one-based positions to the protected file. Exit 0 means all listed sources resolved the engagement owner, commercial manager and finance/billing owner duties. One account can hold multiple duties. Verify the actual roster and any required separation independently. Exit 2 blocks handover. For `POLICY_UNAVAILABLE`, check scope and effective dates. For `RECIPIENTS_UNAVAILABLE`, check source type, assignments, active roles, scope and inbox access. Exit 1 means the sample is unavailable. Check input, schema, access and connectivity. Accept no partial result.
+4. Correct configuration through the authorized workflows and repeat on a refreshed copy. Retain the batch digest, counts, sample time, revision, outcome and reviewer in the restricted handover record. Compare totals against the inventory, then verify provider delivery, suppression and retry in the approved environment. A pass says nothing about omitted sources, future policies or downstream delivery. To roll back the check, withdraw the command and revert the tooling PR through review. No data conversion or queue replay is necessary.
 
 ### Commercial notice monitoring
 
