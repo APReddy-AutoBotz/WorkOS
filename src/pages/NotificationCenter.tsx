@@ -1,4 +1,5 @@
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
+import {ProtectedDeliveryHistory} from '../components/ProtectedDeliveryHistory';
 import {LEGACY_RECEIPT_EVENTS, OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, MailCheck, Send, Settings2, ShieldAlert } from 'lucide-react';
@@ -22,15 +23,6 @@ const severityVariant = (severity: string) => {
 };
 
 const protectedCorrectionEvent = 'approval.rejected_or_correction_required';
-const protectedDeliveryReasons: Record<string, string> = {
-  PROVIDER_REJECTED: 'Provider refused the request',
-  PROVIDER_UNCONFIRMED: 'Provider response could not confirm acceptance',
-  RECIPIENT_NOT_AUTHORIZED: 'Recipient no longer has current access',
-  DESTINATION_CHANGED: 'Delivery destination is missing or changed',
-  CHANNEL_DISABLED: 'Channel policy or provider changed',
-  PREFERENCE_WITHDRAWN: 'Recipient withdrew the channel preference',
-  ATTEMPT_EXPIRED: 'Acceptance requires provider reconciliation',
-};
 
 const retainedChannelEventLabels = {
   [protectedCorrectionEvent]: 'Approval corrections',
@@ -82,12 +74,14 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
   deliveryEvent?: RetainedChannelEvent;
 }) => {
   const [settings, setSettings] = useState<ProtectedApprovalChannelSettings>();
-  const [deliveries, setDeliveries] = useState<ProtectedApprovalChannelAttempt[]>([]);
-  const [status, setStatus] = useState('');
+  const [deliveries, setDeliveries] = useState<ProtectedApprovalChannelAttempt[]>();
+  const [status, setStatus] = useState('Refresh to check the selected event in the current scope.');
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
     setBusy(true);
+    setStatus('Checking protected delivery history…');
+    setDeliveries(undefined);
     try {
       const [attempts, policySettings] = await Promise.all([
         notificationService.getProtectedApprovalAttempts(deliveryEvent),
@@ -96,10 +90,9 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
       setDeliveries(attempts.attempts);
       setSettings(policySettings);
       setStatus('Delivery status refreshed.');
-    } catch {
+    } catch (error) {
       setSettings(undefined);
-      setDeliveries([]);
-      setStatus('External delivery settings are unavailable in this scope.');
+      setStatus(readProblem(error, 'protected delivery history'));
     } finally {
       setBusy(false);
     }
@@ -107,11 +100,12 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
 
   const save = async (event: FormEvent<HTMLFormElement>, channel: 'Email' | 'Teams', current?: ProtectedApprovalChannelPolicy) => {
     event.preventDefault();
-    if (!settings) return;
+    if (busy || !settings) return;
     const form = new FormData(event.currentTarget);
     const mode = form.get('mode');
     if (mode !== 'Disabled' && mode !== 'Optional' && mode !== 'Required') return;
     setBusy(true);
+    setStatus(`Saving ${channel} policy…`);
     try {
       const policy = await notificationService.saveProtectedApprovalChannel(channel, {
         expectedOrganizationId: settings.organizationId,
@@ -146,6 +140,10 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
         Refresh protected delivery status
       </button>
       <p role="status" className="mb-3 text-sm text-body">{status}</p>
+      {settings && <p className="mb-4 rounded-lg bg-bg-secondary p-3 text-sm text-heading [overflow-wrap:anywhere]">
+        Organization {settings.organizationId} · Legal entity {settings.legalEntityId}
+        <span className="mt-1 block text-xs text-slate-700">Saving applies to new notices for the selected event. Existing attempts keep their history.</span>
+      </p>}
       {Boolean(settings?.enqueueFailures) && (
         <p className="mb-3 text-sm text-body">Completion deliveries that could not be queued in this scope: {settings?.enqueueFailures}</p>
       )}
@@ -163,6 +161,7 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
               <form key={policy?.id ?? channel} aria-label={`${channel} protected delivery policy`}
                 className="space-y-2 rounded-lg border border-slate-200 p-4" onSubmit={event => save(event, channel, policy)}>
                 <h3 className="font-semibold text-heading">{channel}</h3>
+                {policy && <p className="text-xs text-slate-700">Revision {policy.revision} · Effective <time dateTime={policy.effectiveAt}>{new Date(policy.effectiveAt).toLocaleString()}</time></p>}
                 <p className="text-sm text-body">{provider.mode} · {provider.ready ? 'Configured' : 'Setup required'}</p>
                 <label className="block text-sm">Delivery mode
                   <select className="input-field" name="mode" defaultValue={policy?.mode ?? 'Disabled'}>
@@ -183,22 +182,7 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
           )}
         </div>
       )}
-      {deliveries.length > 0 && (
-        <ul className="divide-y divide-slate-100 text-sm">
-          {deliveries.map(attempt => (
-            <li key={`${attempt.attemptId}/${attempt.deliveryId}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2">
-              <span>{attempt.channel} · {attempt.provider}</span>
-              {attempt.digestId && <span>Daily digest</span>}
-              <span>Attempt {attempt.attempt} · {attempt.outcome ?? 'Sending'}</span>
-              {attempt.code && <span>{protectedDeliveryReasons[attempt.code] ?? 'Delivery unavailable'}</span>}
-              {attempt.statusCode && <span>HTTP {attempt.statusCode}</span>}
-              {attempt.outcome === 'Unconfirmed' && <code>{attempt.attemptId}</code>}
-              {attempt.nextAttemptAt && <span>Next retry {new Date(attempt.nextAttemptAt).toLocaleString()}</span>}
-              <time dateTime={attempt.attemptedAt}>{new Date(attempt.attemptedAt).toLocaleString()}</time>
-            </li>
-          ))}
-        </ul>
-      )}
+      {deliveries && <ProtectedDeliveryHistory attempts={deliveries}/>}
     </Card>
   );
 };

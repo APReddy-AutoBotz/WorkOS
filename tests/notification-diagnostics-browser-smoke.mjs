@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {checkProtectedDeliveryHistory} from './support/protected-delivery-history-journey.mjs';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
@@ -270,7 +271,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    [readResponse.headers()['x-operation-id']])).rows;
    assert.deepEqual(readAudit,{user_id:identities.manager.id,active_role:'Admin',
      organization_id:f.organizationId,legal_entity_id:f.legalEntityId,old_value:{read_at:null},new_value:{read_at:readAt}});
-   await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
+   await checkProtectedDeliveryHistory(page);
    const externalPolicy = page.getByRole('form',{name:'Email protected delivery policy',exact:true});
    await externalPolicy.getByLabel('Delivery mode').selectOption('Optional');
    await externalPolicy.getByLabel('Locale').fill('en-GB');
@@ -284,7 +285,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    ]);
    assert.equal(policyResponse.status(),201);
    await page.getByText('Email policy saved for new approval corrections.',{exact:true}).waitFor();
-   const channelAudit = await settingsHistory(pool,(await policyResponse.json()).id);
+   const savedCorrection = await policyResponse.json();
+   await externalPolicy.getByText('Revision '+savedCorrection.revision+' · Effective',{exact:false}).waitFor();
+   assert.equal(await externalPolicy.locator('time').getAttribute('datetime'),savedCorrection.effectiveAt);
+   await page.getByText('Organization '+f.organizationId+' · Legal entity '+f.legalEntityId,{exact:false}).waitFor();
+   const channelAudit = await settingsHistory(pool,savedCorrection.id);
    assert.equal(channelAudit.length,1);
    assert.deepEqual([channelAudit[0].organization_id,channelAudit[0].legal_entity_id,channelAudit[0].active_role],
      [f.organizationId,f.legalEntityId,'Admin']);
