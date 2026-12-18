@@ -1,3 +1,4 @@
+import {parseImportCsv} from '../../shared/import-csv.mjs';
 import {commercialDraftImportChannel, commercialDraftImportColumns, commercialDraftImportSchema, parseCommercialDraftCsv} from '../../shared/commercial-draft-csv.mjs';
 import {validateImportBillability, parseImportBillable} from '../../shared/import-billability.mjs';
 import {categoryImportKeySuffix} from '../../shared/work-category.mjs';
@@ -252,25 +253,6 @@ export const ImportExport = () => {
     });
   };
 
-  const parseCsv = (text: string): { headers: string[]; rows: CsvRow[] } => {
-    const contentLines=text.split(/\r?\n/);
-    while(contentLines.length&&!contentLines[0].trim())contentLines.shift();
-    while(contentLines.length&&!contentLines[contentLines.length-1].trim())contentLines.pop();
-    if(!contentLines.length)return {headers:[],rows:[]};
-    const [headerLine,...lines]=contentLines;
-    const splitCsvLine=(line:string,exact=false)=>line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/)
-      .map(value=>(exact?value:value.trim()).replace(/^"|"$/g,'').replace(/""/g,'"'));
-    const headers = splitCsvLine(headerLine);
-    const rows = lines.filter(Boolean).map(line => {
-      const values = splitCsvLine(line),exactValues=splitCsvLine(line,true);
-      return headers.reduce<CsvRow>((row, header, index) => {
-        row[header] = ['categoryCode','sourceNamespace','externalWorklogId'].includes(header)?exactValues[index]??'':values[index]||'';
-        return row;
-      }, {});
-    });
-    return { headers, rows };
-  };
-
   const addError = (errors: ImportErrorRow[], rowNumber: number, field: string, message: string) => {
     errors.push({ rowNumber, field, message });
   };
@@ -514,7 +496,7 @@ export const ImportExport = () => {
     if (!isCurrentRequest()) return;
     let csv: {headers: string[]; rows: CsvRow[]};
     try {
-      csv = id === 'commercial-drafts' ? parseCommercialDraftCsv(csvText) : parseCsv(csvText);
+      csv = id === 'commercial-drafts' ? parseCommercialDraftCsv(csvText) : parseImportCsv(csvText);
     } catch (error) {
       setIsPreviewing(false);
       setLastResult(error instanceof Error ? error.message : 'Choose a valid CSV.');

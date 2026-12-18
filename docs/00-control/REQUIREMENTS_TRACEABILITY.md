@@ -8,6 +8,10 @@ WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engine
 
 WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
 
+## CSV preview safety
+
+WOS-ORG-010, WOS-TIM-011 and WOS-NFR-UX-006. The [operational CSV parser](../../shared/import-csv.mjs) rejects ambiguous columns and mismatched record widths before preview. The [browser fixture](../../tests/project-import-ui-browser-smoke.mjs) checks request suppression and credential privacy. [Recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#resolve-csv-format-errors-before-preview).
+
 ## Handover inventory checks
 
 WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-GOV-005, WOS-OPS-008/010 and WOS-NFR-RELSE-002/003. The [handover verifier](../../scripts/verify-tested-image.mjs) compares packaged evidence with the loaded image. The [container regression](../../tests/tested-image-bundle-smoke.mjs) checks valid, altered, linked, extra and historical payloads. Retain the result with the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md). Signing, licence review and Gate D remain separate.
