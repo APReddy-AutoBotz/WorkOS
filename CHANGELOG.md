@@ -6,17 +6,33 @@ For formal decisions and evidence, see the [launch acceptance checkpoint](docs/0
 
 Closing the [exchange-rate discard review](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) no longer pulls the cursor away from the next profile field. Unsaved profile changes stay protected.
 
+## Handover image verification
+
+The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) reconciles the dependency inventory, npm notices and stylesheet notices with the saved image. Historical verification remains available for older archives.
+
 ## PostgreSQL connection sizing
 
 Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) with the cluster, database and login limits. The check accounts for overlapping processes during replacement. Existing pool sizes are unchanged.
+
+## Protected delivery history
+
+The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
 
 ## Commercial notice coverage
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.
 
+## Database transport check
+
+Operators can [verify PostgreSQL transport](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) with the connection plan. The handover check requires a verified client connection and an encrypted session at PostgreSQL.
+
 ## Engineering evidence
 
 The platform, workforce and approval reviews now point to the same integrated application. Operators can [check the cited jobs and steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) against the original GitHub response. The commercial decision remains tied to `21c729c5`.
+
+## Integrated security review
+
+The [release threat model](docs/02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) now links risks to code and open buyer decisions. Operators can [verify the security ledger](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence) independently of commercial acceptance.
 
 ## Audit change values
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, linkSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, linkSync, mkdtempSync, readFileSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,8 +17,14 @@ const payloads = [
 ];
 const files = [];
 
-function expectFailure(expected, selectedRevision = revision) {
-  const result = spawnSync(process.execPath, [verifier, fixture, selectedRevision], { encoding: "utf8" });
+function verify(mode, selectedRevision = revision) {
+  const args = [verifier, fixture, selectedRevision];
+  if (mode) args.push(mode);
+  return spawnSync(process.execPath, args, { encoding: "utf8" });
+}
+
+function expectFailure(expected, selectedRevision = revision, mode) {
+  const result = verify(mode, selectedRevision);
   assert.ifError(result.error);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stderr, expected);
@@ -47,6 +53,33 @@ try {
   writeFileSync(manifest, original);
   files.push(manifest);
 
+  const checked = verify("--handover");
+  assert.equal(checked.status, 0, checked.stderr);
+  const receipt = JSON.parse(checked.stdout);
+  assert.equal(receipt.sourceRevision, revision);
+  assert.equal(receipt.applicationEvidenceVerified, true);
+  assert.equal(receipt.baseRuntimeInventoryVerified, true);
+
+  const extra = join(fixture, "unlisted.txt");
+  writeFileSync(extra, "untracked detail");
+  try { expectFailure(/exactly eight payloads/, revision, "--handover"); }
+  finally { unlinkSync(extra); }
+  const stylesheet = join(fixture, "stylesheet-notices.txt");
+  unlinkSync(stylesheet);
+  symlinkSync(join(bundle, "stylesheet-notices.txt"), stylesheet);
+  try { expectFailure(/regular files/, revision, "--handover"); }
+  finally {
+    unlinkSync(stylesheet);
+    copyFileSync(join(bundle, "stylesheet-notices.txt"), stylesheet);
+  }
+
+  for (const name of ["npm-runtime.cdx.json", "npm-third-party-notices.json", "stylesheet-notices.txt"]) {
+    replaceDigest(name, "changed with a matching checksum\n");
+    expectFailure(/differs from the saved image/, revision, "--handover");
+    copyFileSync(join(bundle, name), join(fixture, name));
+  }
+  writeFileSync(manifest, original);
+
   writeFileSync(join(fixture, "alpine-packages.txt"), "different inventory\n");
   expectFailure(/alpine-packages\.txt checksum mismatch/);
   copyFileSync(join(bundle, "alpine-packages.txt"), join(fixture, "alpine-packages.txt"));
@@ -63,6 +96,16 @@ try {
 
   writeFileSync(manifest, original.split(/\r?\n/).filter(line => !line.endsWith("  base-runtime-inventory.json")).join("\n"));
   expectFailure(/base runtime inventory must be listed/);
+  const base = join(fixture, "base-runtime-inventory.json");
+  unlinkSync(base);
+  try {
+    expectFailure(/exactly eight payloads/, revision, "--handover");
+    const legacy = verify();
+    assert.equal(legacy.status, 0, legacy.stderr);
+    assert.equal(JSON.parse(legacy.stdout).baseRuntimeInventoryVerified, false);
+  } finally {
+    copyFileSync(join(bundle, "base-runtime-inventory.json"), base);
+  }
 
   const inventory = JSON.parse(readFileSync(join(bundle, "base-runtime-inventory.json"), "utf8"));
   assert.ok(inventory.alpine.packages.length > 0);

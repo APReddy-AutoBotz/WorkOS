@@ -7,12 +7,12 @@ A handover is complete only when product evidence and buyer-owned environment de
 - [ ] Exact release tag, source commit, artifact checksums and verified local image ID recorded for both migration and app.
 - [ ] Match the candidate archive to the CI run that served the compiled app and verified production readiness, build revision, identity outage and recovery from that image.
 - [ ] Licence/assignment scope and excluded third-party components documented separately from technical evidence.
-- [ ] Provenance, dependency inventory, third-party notices and SBOM supplied, including the shipped Node.js license and installed Alpine package declarations.
+- [ ] Provenance, dependency inventory, third-party notices and SBOM supplied, including the shipped Node.js license and installed Alpine package declarations. Retain the [handover verifier receipt](RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) with both inventory checks passing.
 - [ ] Changelog, release notes, known limitations and deferred scope supplied.
 
 ## 2. Deployment and credentials
 
-- [ ] Buyer-owned hosting, database, domain/TLS and optional object storage identified.
+- [ ] Buyer-owned hosting, database, domain/TLS and optional object storage identified. Retain separate [PostgreSQL transport checks](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) for application and migration settings.
 - [ ] Environment variables and secret inventory assigned to owners.
 - [ ] Database, session/OIDC, email/collaboration and integration credentials configured without sharing in source.
 - [ ] Rotation, revocation and break-glass procedures agreed.

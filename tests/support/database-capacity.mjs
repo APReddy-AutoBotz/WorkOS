@@ -32,8 +32,8 @@ export async function verifyConnectionBudget({pool,databaseUrl}) {
     assert.throws(() => connectionBudget(settings,{...plan,...edit}));
   }
 
-  const cli = (input,sslMode='disable') => spawnSync(process.execPath, [
-    fileURLToPath(new URL('../../server/database-capacity.mjs',import.meta.url)),
+  const cli = (input,sslMode='disable',...args) => spawnSync(process.execPath, [
+    fileURLToPath(new URL('../../server/database-capacity.mjs',import.meta.url)), ...args,
   ], {
     input, encoding:'utf8', timeout:15000,
     env:{...process.env, NODE_ENV:'test', APP_MODE:'test', DATABASE_URL:databaseUrl, PGSSLMODE:sslMode},
@@ -61,6 +61,9 @@ export async function verifyConnectionBudget({pool,databaseUrl}) {
   assert.equal(excess.status,2,excess.stderr);
   assert.equal(JSON.parse(excess.stdout).fits,false);
   for (const blocked of [cli('{'),cli(Buffer.from([255])),cli(' '.repeat(4096)),
+    cli(JSON.stringify(small),'disable','--require-tls'),
+    cli(JSON.stringify(small),'disable','--require-tls','--require-tls'),
+    cli(JSON.stringify(small),'disable','--unknown'),
     cli(JSON.stringify({...small,otherCluster:-1})),cli(JSON.stringify(small),'invalid')]) {
     assert.equal(blocked.status,1);
     assert.equal(blocked.stdout,'');
