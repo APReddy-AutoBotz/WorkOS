@@ -30,6 +30,18 @@ node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/security-jobs.json"
 
 Require commit `caf3d11399ac25ddd0b97455edbaba697f7e571c`, attempt one, all 13 jobs, the reviewed step digest and 35 successful step references. Keep this receipt separate from earlier workstream reviews. Inspect the actual assertions and deployment decisions before applying the evidence to a later build. If the record or test is wrong, withdraw the affected evidence and correct it through review. Preserve previous job responses and revocation records. No schema rollback is needed.
 
+## Verify reporting and integration evidence
+
+Review the [notification, reporting and leakage tables](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) against the source and results for `90ee20fc974183b92aa313d56368f120b128006b`. Use a read-only GitHub session and a POSIX shell. Save the original response outside the checkout.
+
+```sh
+EVIDENCE_DIRECTORY=$(mktemp -d) &&
+gh api 'repos/APReddy-AutoBotz/WorkOS/actions/runs/50386267222/attempts/1/jobs?per_page=100' > "$EVIDENCE_DIRECTORY/reporting-jobs.json" &&
+node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/reporting-jobs.json" --reporting
+```
+
+Require 13 successful jobs, the reviewed step digest, 26 distinct successful steps, all 13 event and policy pairs, five reporting and integration groups and ten leakage signals. Check that each linked test ran under the cited parent step. The verifier checks the reviewed pairings and step results. It cannot infer which assertions ran inside a step. Repeat the review if any source, step or scope changes. If a citation is incorrect, withdraw the affected evidence and correct the record through review. Retain the original receipt. No database rollback is required.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.

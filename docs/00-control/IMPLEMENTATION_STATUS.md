@@ -23,6 +23,10 @@
 
 See [work by accountable role](../05-delivery/ENTERPRISE_DELIVERY_ROADMAP.md#launch-work-by-accountable-role), [security decisions](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md) and [release evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#release-evidence) for ownership and evidence requirements.
 
+## Reporting and integration evidence
+
+The [WOS-07 engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) covers 13 event keys and their policy classes, five reporting and adapter groups and ten leakage signals on one integrated revision. Confirm signal ownership, recipient scope, provider behavior and recovery for the selected release. WOS-07 remains open.
+
 ## Changes under review
 
 The following procedures cover the integrated changes and subsequent review work. They carry no additional acceptance weight. See the [changelog](../../CHANGELOG.md) and [requirements traceability](REQUIREMENTS_TRACEABILITY.md).
@@ -32,7 +36,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Organization profile focus | [Check exchange-rate edits and exit protection](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) |
 | Container handover | [Compare runtime inventories and notices](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) |
 | PostgreSQL capacity | [Verify PostgreSQL connection capacity](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) |
-| Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) |
+| Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) · [Verify reporting and integration evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |
 | Notification center | [Review protected delivery history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) |
 | Commercial notice handover | [Verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) · [Compare the full stored inventory](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) |
