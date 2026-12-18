@@ -146,6 +146,12 @@ Run `npm run test:utilization-overview` and `node tests/buyer-data-reconciliatio
 
 An unavailable section can mean missing dashboard, project or assignment permissions, or an older reporting API. Check the current role, selected legal entity and service version. A failed query requires a dashboard retry. Keep the dated view separate from the compatibility count. Revert the component and service together to roll back. There is no schema or stored data change.
 
+### Project manager workspace
+
+Sign in with project workspace access and open `/pm-workspace`. Confirm that a single load requests projects, assignments, people, weekly work and settings once each. Opening and closing navigation or receiving new terminology must leave the existing read in place. Block a required response and check that the workspace distinguishes restricted access from service failure. No empty staffing result may appear until all five sources have loaded. Restore access and activate **Try again** with the keyboard.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` against disposable PostgreSQL with Chromium. The [manager regression](../../tests/support/project-manager-read.mjs) also changes the selected legal entity while a successful response is pending. Confirm the previous project stays hidden. This check bounds request count. The existing list endpoints still need a separate volume assessment for large portfolios. Restore the previous page, layout and service together if needed. No migration is involved.
+
 ## Verify portfolio review
 
 Use the disposable PostgreSQL and browser fixture. Run `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs`, `node tests/workspace-search-journey-browser-smoke.mjs`, `node tests/data-quality-export-browser-smoke.mjs` and `npm run test:standard-profile-browser`. Keep browser artifacts outside the checkout.

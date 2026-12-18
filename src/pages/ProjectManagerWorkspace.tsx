@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
 import { Link, Navigate } from 'react-router-dom';
 import { AlertCircle, ArrowUpRight, Briefcase, CheckCircle2, Clock, Loader2, Users } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { Badge } from '../components/ui/Badge';
 import { Card } from '../components/ui/Card';
-import { allocationService, adminService, employeeService, projectService, timesheetService } from '../services/api';
+import { readManagerWorkspace } from '../services/api';
+import { ApiClientError, getOrganizationScope, getToken, resetBackendCheck } from '../services/apiClient';
 import { authService } from '../services/authService';
-import { Allocation, Employee, Project, SystemSettings, TimesheetSummary } from '../types';
+import { Allocation, Employee, Project, UserSession } from '../types';
 import { cn } from '../lib/utils';
 import { isProjectAvailableForPlanning, overlapsDateRange } from '../services/calculations';
 import { formatFte, formatHours, formatMetric, formatPercent } from '../lib/format';
@@ -14,50 +16,95 @@ import { term, termPlural, termPluralTitle, termTitle } from '../config/terminol
 
 const todayIso = () => new Date().toISOString().split('T')[0];
 
-export const ProjectManagerWorkspace = () => {
-  const user = authService.getCurrentUser();
-  const [loading, setLoading] = useState(true);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [allocations, setAllocations] = useState<Allocation[]>([]);
-  const [employees, setEmployees] = useState<Employee[]>([]);
-  const [timesheets, setTimesheets] = useState<TimesheetSummary[]>([]);
-  const [settings, setSettings] = useState<SystemSettings>({
-    utilizationThresholdHigh: 100,
-    utilizationThresholdLow: 80,
-    timesheetPolicyMaxHours: 40,
-    expectedWeeklyHours: 40,
-    benchThreshold: 20,
-    currency: 'GBP',
-  });
+type Workspace = Awaited<ReturnType<typeof readManagerWorkspace>>;
+type ReadState = {status: 'loading' | 'unavailable' | 'denied'} | {status: 'ready'; data: Workspace};
 
+const workspaceIdentity = () => {
+  const user = authService.getCurrentUser();
+  const scope = getOrganizationScope();
+  return JSON.stringify([user?.id, user?.employeeId, user?.role, user?.permissionRole, user?.permissions,
+    scope?.organizationId, scope?.legalEntityId]);
+};
+
+export const ProjectManagerWorkspace = () => {
+  // A new workspace can remount while the shell is verifying the scope.
+  // Wait for its initial labels, but keep the page usable if that read stalls.
+  const revision = useContext(TerminologyRevision);
+  const [started, setStarted] = useState(false);
   useEffect(() => {
-    if (!user) return;
-    Promise.all([
-      projectService.getAll(),
-      allocationService.getAll(),
-      employeeService.getAll(),
-      timesheetService.getAll(),
-      adminService.getSettings(),
-    ]).then(([projectData, allocationData, employeeData, timesheetData, systemSettings]) => {
-      const managed = projectData.filter(project =>
-        project.managerId === user.id ||
-        project.managerId === user.employeeId ||
-        project.managerName === user.name
-      );
-      const managedIds = new Set(managed.map(project => project.id));
-      setProjects(managed);
-      setAllocations(allocationData.filter(allocation => managedIds.has(allocation.projectId)));
-      setEmployees(employeeData);
-      setTimesheets(timesheetData.filter(timesheet =>
-        timesheet.entries.some(entry => entry.projectId && managedIds.has(entry.projectId))
-      ));
-      setSettings(systemSettings);
-    }).finally(() => setLoading(false));
-  }, [user]);
+    if (revision || started) return;
+    const timer = window.setTimeout(() => setStarted(true), 1000);
+    return () => window.clearTimeout(timer);
+  }, [revision, started]);
+  const user = authService.getCurrentUser();
+  if (!user) return <Navigate to="/login" replace />;
+  if (!revision && !started) return <ManagerLoading />;
+  const identity = workspaceIdentity();
+  return <div key={identity}><ManagerRead identity={identity} user={user} /></div>;
+};
+
+function ManagerLoading() {
+  return <div role="status" className="flex min-h-64 items-center justify-center gap-3 text-sm text-body">
+    <Loader2 aria-hidden="true" className="size-5 animate-spin text-primary motion-reduce:animate-none" />
+    Loading PM Workspace…
+  </div>;
+}
+
+function ManagerRead({identity, user}: {identity: string; user: UserSession}) {
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<ReadState>({status:'loading'});
+  useEffect(() => {
+    const controller = new AbortController();
+    const token = getToken();
+    const publish = (result: ReadState) => {
+      if (controller.signal.aborted) return;
+      setState(token === getToken() && identity === workspaceIdentity() ? result : {status:'denied'});
+    };
+    // Let the loading state paint and cancel work for discarded mounts.
+    const frame = requestAnimationFrame(() => {
+      if (token !== getToken() || identity !== workspaceIdentity()) return publish({status:'denied'});
+      void readManagerWorkspace(controller.signal).then(data => publish({status:'ready', data}), error => {
+        const denied = error instanceof ApiClientError && [401, 403].includes(error.status);
+        publish({status:denied ? 'denied' : 'unavailable'});
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      controller.abort();
+    };
+  }, [identity, attempt]);
+
+  if (state.status === 'loading') return <ManagerLoading />;
+  if (state.status === 'ready') return <ManagerOverview user={user} data={state.data} />;
+  const denied = state.status === 'denied';
+  return (
+    <section role="alert" className="mx-auto mt-8 max-w-lg rounded-2xl border border-border-light bg-white p-6">
+      <h1 className="text-lg font-semibold text-heading">{denied ? 'Workspace access restricted' : 'Workspace unavailable'}</h1>
+      <p className="mt-2 text-sm leading-6 text-body">{denied
+        ? 'Check your active role and organization before trying again.'
+        : 'We could not load all the information for this workspace. Try again to refresh it.'}</p>
+      <button type="button" className="btn-secondary mt-5" onClick={() => {
+        resetBackendCheck();
+        setState({status:'loading'});
+        setAttempt(value => value + 1);
+      }}>Try again</button>
+    </section>
+  );
+}
+
+function ManagerOverview({user, data}: {user: UserSession; data: Workspace}) {
+  const {employees, settings} = data;
+  const projects = data.projects.filter(project =>
+    project.managerId === user.id || project.managerId === user.employeeId || project.managerName === user.name
+  );
+  const managedIds = new Set(projects.map(project => project.id));
+  const allocations = data.allocations.filter(allocation => managedIds.has(allocation.projectId));
+  const timesheets = data.timesheets.filter(sheet => sheet.entries.some(entry =>
+    entry.projectId && managedIds.has(entry.projectId)));
 
   const currentDate = todayIso();
-  const projectById = useMemo(() => new Map(projects.map(project => [project.id, project])), [projects]);
-  const employeeById = useMemo(() => new Map(employees.map(employee => [employee.id, employee])), [employees]);
+  const projectById = new Map(projects.map(project => [project.id, project]));
+  const employeeById = new Map(employees.map(employee => [employee.id, employee]));
 
   const currentAllocations = allocations.filter(allocation => {
     const project = projectById.get(allocation.projectId);
@@ -92,16 +139,6 @@ export const ProjectManagerWorkspace = () => {
       allocation: Allocation;
       employee: Employee;
     }[];
-
-  if (!user) return <Navigate to="/login" replace />;
-
-  if (loading) {
-    return (
-      <div className="h-[60vh] flex items-center justify-center">
-        <Loader2 className="animate-spin text-primary" size={32} />
-      </div>
-    );
-  }
 
   return (
     <div className="animate-in fade-in duration-500 pb-12">
@@ -289,4 +326,4 @@ export const ProjectManagerWorkspace = () => {
       </div>
     </div>
   );
-};
+}
