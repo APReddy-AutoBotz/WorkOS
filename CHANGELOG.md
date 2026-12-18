@@ -22,9 +22,17 @@ Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPER
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
 
+## Workspace search
+
+[Page shortcuts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search) now follow the same permissions as their destination pages. Users with custom access can find the directory, client portfolio, utilization views, imports and settings permitted by their active session.
+
 ## Commercial notice coverage
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.
+
+## Database transport check
+
+Operators can [verify PostgreSQL transport](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) with the connection plan. The handover check requires a verified client connection and an encrypted session at PostgreSQL.
 
 ## Engineering evidence
 
@@ -49,6 +57,10 @@ The owner accepted Gate C for `21c729c5` with [recorded limits](https://github.c
 ## Commercial release verification
 
 Operators can verify the squash-merged application against the reviewed source and the retained ZIP. The [invoice reservation check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-invoice-reservations) flags duplicate, missing and unexpected reservations on a restored database without changing financial history.
+
+## Production role rehearsal
+
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
 
 ## Administration workspace
 

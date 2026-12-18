@@ -465,7 +465,8 @@ assert.match(auditTrail, /auditView === 'deployment-integration'[\s\S]*Identity 
 assert.match(auditTrail, /const exportLogs = async \(logs:[^\n]+\) => \{\s*if \(auditView !== 'scope' \|\| !canExportScopedAudit \|\| !scopedAudit\.isCurrent\(\)/, 'deployment and organization history must remain unavailable for export');
 assert.match(auditTrail, /onClick=\{\(\)=>void exportLogs\(\[selectedLog\]\)\}\s*disabled=\{!canExportScopedAudit \|\| exporting\}/, 'single-entry export must use the shared scoped export guard');
 assert.match(sidebar, /name: 'Audit Trail', path: '\/audit-trail',[\s\S]*roles: ROUTE_ROLES\.auditTrail/, 'explicitly designated auditors must retain a sidebar path to the audit page');
-assert.match(header, /id: 'page-audit',[\s\S]*path: '\/audit-trail',[\s\S]*roles: ROUTE_ROLES\.auditTrail/, 'explicitly designated auditors must retain the audit page in navigation search');
+assert.match(header, /id: 'page-audit',[^\n]*path: '\/audit-trail',[^\n]*route: 'auditTrail'/, 'explicitly designated auditors must retain the audit page in navigation search');
+assert.match(header, /pages\.filter\(page => [^\n]*hasRouteRole\(user, ROUTE_ROLES\[page\.route\]\)/, 'search must resolve each page through the route permission check');
 assert.match(header, /useWorkspaceSearch\(searchQuery\.trim\(\),\s*isSearchOpen/, 'the application header searches only when the search control is open');
 assert.match(workspaceSearch, /canFetchScopedWorkspaceData\(user, Boolean\(scope\), isDemoFallbackAllowed\(\)\)/, 'record search must use the selected scope and controlled demo mode rules');
 assert.match(workspaceSearch, /if \(!enabled\) return;[\s\S]*if \(!context\.scope\) return publish\(\[\], 'unavailable'\);[\s\S]*api\.requestWithContext/, 'search must omit backend requests without the selected scope');
