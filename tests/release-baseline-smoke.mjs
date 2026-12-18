@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { candidate, validateCandidate, verifyArchive, verifyMerge } from '../scripts/verify-release-baseline.mjs';
-import {jobDigest, review, reviewLinks, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
+import {jobDigest, repository as sourceRepository, review, reviewLinks, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
@@ -15,8 +15,7 @@ test('platform, workforce and approval evidence names one integrated revision an
 });
 
 test('acceptance checks reject stale runs, missing jobs, skipped evidence and changed steps', () => {
-  const root = 'https://github.com/APReddy-AutoBotz/WorkOS';
-  const run = root + '/actions/runs/100';
+  const run = sourceRepository + '/actions/runs/100';
   const url = run + '/job/123';
   const commit = 'c'.repeat(40);
   const job = {
@@ -29,7 +28,7 @@ test('acceptance checks reject stale runs, missing jobs, skipped evidence and ch
     ],
   };
   const record = {commit, run: 100, jobs: 1, attempt: 1, citations: 1, digest: jobDigest([job])};
-  const links = '[revision](' + root + '/commit/' + commit + ') [run](' + run + ') [check](' + url + '#step:2:1)';
+  const links = '[revision](' + sourceRepository + '/commit/' + commit + ') [run](' + run + ') [check](' + url + '#step:2:1)';
   const verify = (change = {}, text = links) =>
     verifyJobs({total_count: 1, jobs: [{...job, ...change}]}, record, () => text);
   assert.deepEqual(verify(), {commit, run: 100, jobs: 1, citations: 1});

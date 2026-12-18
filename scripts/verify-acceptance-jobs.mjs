@@ -14,7 +14,7 @@ export const review = Object.freeze({
   digest: '88f8d8b8914e5048e0e13dab9c12ded20027f5359937e83a7ba91e762c747b74',
 });
 
-const repository = 'https://github.com/APReddy-AutoBotz/WorkOS';
+export const repository = 'https://github.com/APReddy-AutoBotz/WorkOS';
 const readReview = id => readFileSync(new URL(
   '../docs/04-quality/' + id + '_ACCEPTANCE_REVIEW.md', import.meta.url), 'utf8');
 
