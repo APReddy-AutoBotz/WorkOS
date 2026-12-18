@@ -786,6 +786,8 @@ Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scop
 
 ### Workspace header search
 
+Compare the page shortcuts with the current account's effective permissions after sign-in or a role change. Check the directory, client portfolio, all three utilization views, imports and settings with both a removed permission and an explicit grant. A role name alone cannot confirm access. After a permission change, refresh the session before comparing local navigation. Check the API separately because the server evaluates current permissions and scope on each request.
+
 Open the search control for permitted page shortcuts. When a search term is entered, `GET /api/v1/workspace-search` resolves the active role, legal entity, permissions and relevant worker, project and client relationships. Each response contains at most eight records with display fields and identifiers. Worker email can match an authorized record, while its address stays out of the response. An unavailable request keeps page shortcuts usable and shows the search error. The frontend cancels stale searches when the query changes or the role or legal entity switches.
 
 Run `node tests/workspace-search-journey-browser-smoke.mjs` with the disposable PostgreSQL test service and pinned Chromium. Check the idle header request trace, entity scope, permission revocation, result cap and late responses. The schema requires no migration. Roll back by deploying the previous application image.

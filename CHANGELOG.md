@@ -18,6 +18,10 @@ Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPER
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
 
+## Workspace search
+
+[Page shortcuts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search) now follow the same permissions as their destination pages. Users with custom access can find the directory, client portfolio, utilization views, imports and settings permitted by their active session.
+
 ## Commercial notice coverage
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.

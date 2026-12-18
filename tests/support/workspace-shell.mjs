@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import {commercialFixture as f} from './commercial-drafting-test.mjs';
 
+export async function seedWorkspaceSession(page, user, token) {
+  await page.addInitScript(({session, scope, token}) => {
+    sessionStorage.setItem('workos_session', JSON.stringify(session));
+    sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
+    sessionStorage.setItem('workos_api_token', token);
+  }, {
+    session: {
+      id: user.employeeRecordId || user.employeeId || user.id, userName: user.username,
+      employeeId: user.employeeId, name: user.name || user.username, role: user.activeRole,
+      availableRoles: user.roles, permissions: user.permissions, permissionRole: user.permissionRole || user.activeRole,
+    },
+    scope: {organizationId: f.organizationId, legalEntityId: f.legalEntityId},
+    token,
+  });
+}
+
 export async function verifyWorkspaceShell({browser, url, identities, request, tokenFor}) {
   for (const identity of [identities.manager, identities.reader]) {
     const {status, body: user} = await request('/api/auth/me', {identity});
@@ -11,19 +27,7 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
     page.setDefaultTimeout(12000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(({session, scope, token}) => {
-      sessionStorage.setItem('workos_session', JSON.stringify(session));
-      sessionStorage.setItem('workos_organization_scope', JSON.stringify(scope));
-      sessionStorage.setItem('workos_api_token', token);
-    }, {
-      session: {
-        id: user.employeeRecordId || user.employeeId || user.id, userName: user.username,
-        employeeId: user.employeeId, name: user.name || user.username, role: user.activeRole,
-        availableRoles: user.roles, permissions: user.permissions, permissionRole: user.permissionRole || user.activeRole,
-      },
-      scope: {organizationId: f.organizationId, legalEntityId: f.legalEntityId},
-      token: tokenFor(identity),
-    });
+    await seedWorkspaceSession(page, user, tokenFor(identity));
     // Resolve the first configuration request while the operator is using navigation.
     let release;
     const held = new Promise(resolve => { release = resolve; });
