@@ -16,8 +16,9 @@ const provenanceColumns = {
   module:'module',details:'details',entityType:'entity_type',entityId:'entity_id',oldValue:'old_value',
   newValue:'new_value',reason:'reason',ipAddress:'ip_address',sessionId:'session_id',
 };
-const snapshot = (value, fallback) => {
-  if (value === null || value === undefined || value === '') return fallback;
+const snapshot = (value, fallback, isChange = true) => {
+  if (value === null || value === undefined) return fallback;
+  if (isChange && value === '') return '""';
   return typeof value === 'string' ? value : JSON.stringify(value);
 };
 const selectedValues = row => [
@@ -26,7 +27,9 @@ const selectedValues = row => [
   snapshot(row.new_value, row.action), row.reason || row.details,
 ];
 const traceabilityValues = row => [
-  ...Object.values(provenanceColumns).map(key=>snapshot(row[key], '')), new Date(row.created_at).toISOString(),
+  ...Object.values(provenanceColumns).map(key =>
+    snapshot(row[key], '', key === 'old_value' || key === 'new_value')),
+  new Date(row.created_at).toISOString(),
 ];
 const renderCsv = (rows, full) => [
   full ? [...Object.keys(provenanceColumns),'timestamp'] : headers,

@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Audit change values
+
+WOS-03 covers WOS-CORE-005 and WOS-GOV-001/002. The [shared writer](../../server/modules/audit/audit-record.mjs) preserves zero, false and explicit empty strings. The [unit cases](../../tests/audit-record-smoke.mjs) and [PostgreSQL and browser checks](../../tests/support/audit-scalar-journey.mjs) compare retained values with the [review panel](../../src/components/audit/AuditValueChange.tsx) and [CSV output](../../server/modules/audit/audit-csv.mjs). See [scope and evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md#audit-values-and-corrections).
+
 ## Commercial source verification
 
 WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007 use the [historical source record](../../PROVENANCE.md#6-import-evidence) and the [bootstrap scan](../../scripts/scan-bootstrap.mjs). Its self-test covers incomplete inputs, links, changed manifest bytes, excluded payloads and escaped branding. The [runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) distinguishes the checked source from the [WOS-ORG-005 frontend build checks](../../tests/document-metadata-smoke.mjs).

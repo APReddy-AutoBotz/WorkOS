@@ -98,4 +98,13 @@ assert.equal(captured.values[19], null, 'non-import events do not invent import 
 assert.equal(captured.values[20], null, 'system events without verified scope remain unscoped');
 assert.equal(captured.values[21], null, 'system events without verified legal entity remain unscoped');
 
+for (const [before, after] of [[false, true], [0, false], ['', 0], [null, ''], [undefined, null]]) {
+  await recordAuditEvent(client, undefined, {
+    module:'Platform', action:'Change Setting', entityType:'Setting', entityId:'synthetic',
+    oldValue:before, newValue:after, details:'Verified singular setting change',
+  });
+  assert.deepEqual(captured.values.slice(9,11),
+    [before, after].map(value => value == null ? null : JSON.stringify(value)));
+}
+
 console.log('Audit record contract smoke tests passed.');
