@@ -14,6 +14,10 @@ Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPER
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.
 
+## Database transport check
+
+Operators can [verify PostgreSQL transport](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) with the connection plan. The handover check requires a verified client connection and an encrypted session at PostgreSQL.
+
 ## Engineering evidence
 
 The platform, workforce and approval reviews now point to the same integrated application. Operators can [check the cited jobs and steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) against the original GitHub response. The commercial decision remains tied to `21c729c5`.

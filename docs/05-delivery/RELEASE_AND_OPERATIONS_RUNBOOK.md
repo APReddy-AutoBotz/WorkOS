@@ -1092,6 +1092,18 @@ Each process can hold 10 application connections, two for report exports and fou
 
 Retain the restricted output, deployment topology, revision and operator decision. Check proxy or pooler limits separately. The output includes PostgreSQL version, shared buffers, prepared transaction and lock settings for comparison with the restore rehearsal. It cannot predict lock use, traffic, failover or recovery time. Rehearse restore and upgrade with the intended limits and measure the real workload. To roll back, revert the check and pool constants together through review. The preceding application used the same pool sizes. No migration or database setting change is required.
 
+## Verify PostgreSQL transport for handover
+
+Run the [connection plan](#verify-postgresql-connection-capacity) from the intended application image with `PGSSLMODE=require` or `verify-full` and the trusted CA configuration. Check the migration environment separately with its own credentials and limits. Keep the two receipts with the build revision, topology, operator and test time. Do not store credentials with the receipts.
+
+```sh
+node server/database-capacity.mjs --require-tls < connection-plan.json
+```
+
+Require exit 0, `fits: true`, `transport.clientVerified: true` and `transport.backendEncrypted: true`. The command checks the verified TLS socket and the current backend row in `pg_catalog.pg_stat_ssl` within the read-only transaction. Disabled TLS is refused before connecting. A trust failure, missing evidence or an unencrypted session returns exit 1 without a partial receipt. Exit 2 still means insufficient capacity.
+
+The plain sizing command omits transport evidence. The private Compose default disables PostgreSQL TLS. Configure verified connections for handover and verify intermediate proxies and each additional hop separately. A single sample cannot prove the topology or protect later connections. If the check needs rollback, restore the preceding tooling through review and hold transport acceptance pending equivalent evidence. Keep certificate checks enabled.
+
 ## Stopping a replica
 
 Send SIGTERM for a rolling replacement or managed stop. The replica closes its HTTP listener, rejects new requests on existing connections and stops scheduling background work. Requests already admitted and worker runs already in progress can finish using the database. The runtime then closes the application, report export and authentication throttle pools. SIGINT follows the same sequence.

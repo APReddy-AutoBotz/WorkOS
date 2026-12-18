@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {createSecureContext, TLSSocket} from 'node:tls';
 import pg from 'pg';
 import {databaseConnectionOptions} from '../server/database-connection.mjs';
+import {verifyDatabaseTls} from '../server/database-capacity.mjs';
 
 const directory = mkdtempSync(join(tmpdir(), 'workos-database-tls-'));
 const certificate = name => {
@@ -39,9 +40,12 @@ const withEndpoint = async (context, run) => {
   try { await run(endpointUrl.toString(), () => startupMessages); }
   finally { for (const socket of sockets) socket.destroy(); await new Promise(resolve => server.close(resolve)); }
 };
-const connect = async options => {
+const connect = async (options, inspect) => {
   const client = new pg.Client({...options, connectionTimeoutMillis: 3000});
-  try { await client.connect(); } finally { await client.end().catch(() => {}); }
+  try {
+    await client.connect();
+    if (inspect) await inspect(client);
+  } finally { await client.end().catch(() => {}); }
 };
 try {
   const trusted = certificate('trusted'), wrong = certificate('wrong');
@@ -49,7 +53,20 @@ try {
     await assert.rejects(connect(databaseConnectionOptions({databaseUrl, sslMode: 'require'})), /self.signed|certificate/i);
     assert.equal(count(), 0, 'untrusted peer must not receive PostgreSQL startup data');
     for (const sslMode of ['require', 'verify-full']) {
-      await connect(databaseConnectionOptions({databaseUrl, sslMode, sslRootCert: trusted.cert}));
+      await connect(databaseConnectionOptions({databaseUrl, sslMode, sslRootCert: trusted.cert}), async client => {
+        // Use the real negotiated pg socket. Only the catalog responses are synthetic.
+        const transport = rows => verifyDatabaseTls({
+          connection: client.connection,
+          query: async sql => {
+            assert.equal(sql, 'select ssl from pg_catalog.pg_stat_ssl where pid = pg_catalog.pg_backend_pid()');
+            return {rows};
+          },
+        });
+        assert.deepEqual(await transport([{ssl:true}]), {clientVerified:true, backendEncrypted:true});
+        for (const rows of [[], [{ssl:null}], [{ssl:'true'}], [{ssl:false}], [{ssl:true},{ssl:false}]]) {
+          await assert.rejects(transport(rows), /Database TLS unavailable/);
+        }
+      });
     }
     assert.equal(count(), 2, 'trusted correctly named peer connects through the actual pg transport');
   });
@@ -73,6 +90,10 @@ try {
   assert.throws(() => databaseConnectionOptions({databaseUrl, sslMode: 'no-verify'}), /Invalid PGSSLMODE/);
   assert.throws(() => databaseConnectionOptions({databaseUrl, sslMode: 'disable', sslRootCert: trusted.cert}), /requires verified/);
   assert.equal(databaseConnectionOptions({databaseUrl, sslMode: 'disable'}).ssl, false);
+  await assert.rejects(verifyDatabaseTls({
+    connection: {stream: {encrypted:true,authorized:true}},
+    query: () => assert.fail('No probe over an unverified socket'),
+  }), /Client TLS unavailable/);
   assert.equal(databaseConnectionOptions().ssl, false, 'unconfigured development remains compatible');
   console.log('Database TLS passed: actual pg trusted handshake, untrusted/wrong-host rejection before startup, URL downgrade denial, missing CA and explicit local plaintext. Synthetic protocol fixture, not a production database.');
 } finally { rmSync(directory, {recursive: true, force: true}); }
