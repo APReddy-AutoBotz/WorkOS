@@ -568,6 +568,14 @@ For an approved retainer statement, open the contract's closure inspection with 
 
 In the shared approval inbox or team leave calendar, select Reject and enter the reason for the requester. Cancel the prompt to leave the request pending. The recorded reason appears alongside the rejected status in Approval History and on the worker’s leave request. For generic approvals opened through a Teams link, enter a decision comment before selecting Execute Action. A missing reason leaves the link available for retry.
 
+## Review protected delivery history
+
+In Notifications, select the external delivery event and choose **Refresh protected delivery status**. Check the current organization and legal entity before editing a policy. A saved revision applies to new notices. When switching events, refresh again. An access or service error leaves history unavailable. Verify your role and scope or restore the service before retrying. Only a successful read can show an empty result.
+
+The panel groups up to 100 recent records by delivery. Expand a delivery for its attempt times and outcomes. A retry time belongs to the delivery. An unconfirmed result requires the restricted attempt ID and provider reconciliation before any resend. A simulation gives no evidence of external delivery. Even provider acceptance leaves recipient receipt unverified. Keep reconciliation details in restricted operations records.
+
+Run `npm run test:notification-diagnostics-browser` and `node tests/protected-approval-channel-postgres-smoke.mjs` against disposable PostgreSQL. To roll back the display, restore the preceding frontend through review and preserve policies, queue entries and attempt history.
+
 ## Reconciling notification setting changes
 
 Use deployment audit history for notification templates and the selected legal entity's audit history for worker preferences. Match the saved row ID and compare the before and after values. A repeated save against the same event and channel can update a template even when the request omitted the row ID. If a save fails, reload the setting before retrying. Reverting this application change requires no migration and preserves retained audit history.
