@@ -1,5 +1,15 @@
 # WorkOS Requirements Traceability
 
+## Integrated engineering decisions
+
+WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy-AutoBotz/WorkOS/pull/843) · [Hosted result](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50349661469) · [Evidence checker](../../scripts/verify-acceptance-jobs.mjs) · [Negative cases](../../tests/release-baseline-smoke.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence)
+
+| Scope | Requirements | Decision and tests |
+| --- | --- | --- |
+| Platform | WOS-CORE-003/005, WOS-GOV-001–004, WOS-OPS-001–009 | [#5](https://github.com/APReddy-AutoBotz/WorkOS/issues/5) · [Nine criteria](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md) |
+| Engagement and workforce | WOS-CORE-004/005, WOS-CLI-001/002, WOS-CTR-001–003, WOS-ENG-001–005, WOS-WKF-003–005/007/008, WOS-RES-001–009, WOS-TIM-001–012 | [#6](https://github.com/APReddy-AutoBotz/WorkOS/issues/6) · [Seventeen criteria](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) |
+| Approval and period policy | WOS-CORE-004/005, WOS-APR-001–008, WOS-ORG-009, WOS-INT-002 | [#7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Fifteen criteria](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) |
+
 ## Audit change values
 
 WOS-03 covers WOS-CORE-005 and WOS-GOV-001/002. The [shared writer](../../server/modules/audit/audit-record.mjs) preserves zero, false and explicit empty strings. The [unit cases](../../tests/audit-record-smoke.mjs) and [PostgreSQL and browser checks](../../tests/support/audit-scalar-journey.mjs) compare retained values with the [review panel](../../src/components/audit/AuditValueChange.tsx) and [CSV output](../../server/modules/audit/audit-csv.mjs). See [scope and evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md#audit-values-and-corrections).

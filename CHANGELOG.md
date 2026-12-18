@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Engineering evidence
+
+The platform, workforce and approval reviews now point to the same integrated application. Operators can [check the cited jobs and steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) against the original GitHub response. The commercial decision remains tied to `21c729c5`.
+
 ## Audit change values
 
 Audit Trail preserves zero, false and empty strings in new change records. The [review panel and CSV exports](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-mutation-and-audit-evidence) distinguish a saved empty string from an absent snapshot. Existing audit records remain unchanged.

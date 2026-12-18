@@ -1,5 +1,22 @@
 # WorkOS Release and Operations Runbook
 
+## Verify workstream evidence
+
+The [platform](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md), [workforce](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) and [approval](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) reviews use one [main revision](https://github.com/APReddy-AutoBotz/WorkOS/commit/03060e8543a08739d739d852a6113b10d95c3d7f). Keep the [Finance archive](#check-the-engineering-archive) separate.
+
+From a trusted checkout, fetch attempt one of the [integrated run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50349661469) using a read-only GitHub session. The example uses a POSIX shell. Keep the original result with the release evidence outside the repository.
+
+```sh
+EVIDENCE_DIRECTORY=$(mktemp -d) &&
+printf '%s\n' "$EVIDENCE_DIRECTORY" &&
+gh api 'repos/APReddy-AutoBotz/WorkOS/actions/runs/50349661469/attempts/1/jobs?per_page=100' > "$EVIDENCE_DIRECTORY/jobs.json" &&
+node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/jobs.json"
+```
+
+Require the pinned commit, all 13 jobs, the reviewed step names and outcomes and a successful result for each job or step cited in the three reviews. The two pull request scope steps are inapplicable on main. A failure, missing page or mismatched revision stops reconciliation. Inspect the affected assertions and the local browser measurements separately. This check cannot establish a buyer result or authorize a release.
+
+For a new engineering decision, review the changed tests and job steps before replacing the references and digest together. If the check or evidence is wrong, withdraw the affected decision and revert the evidence update through review. Preserve earlier results for comparison. There is no database rollback.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
