@@ -22,6 +22,10 @@ WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy
 | Engagement and workforce | WOS-CORE-004/005, WOS-CLI-001/002, WOS-CTR-001–003, WOS-ENG-001–005, WOS-WKF-003–005/007/008, WOS-RES-001–009, WOS-TIM-001–012 | [#6](https://github.com/APReddy-AutoBotz/WorkOS/issues/6) · [Seventeen criteria](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) |
 | Approval and period policy | WOS-CORE-004/005, WOS-APR-001–008, WOS-ORG-009, WOS-INT-002 | [#7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Fifteen criteria](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) |
 
+## Release threat model and security evidence
+
+WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-CORE-005, WOS-IAM-001–010 and WOS-NFR-SEC-001–014. The [threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) relates the security boundaries to their source. The [ledger](../05-delivery/SECURITY_ACCEPTANCE_LEDGER.md#integrated-security-evidence) separates integrated engineering checks from deployment decisions. The [verifier](../../scripts/verify-acceptance-jobs.mjs) and [regressions](../../tests/release-baseline-smoke.mjs) check the retained job and step references. See the [verification procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence). Buyer controls, complete module coverage and release disposition remain open.
+
 ## Audit change values
 
 WOS-03 covers WOS-CORE-005 and WOS-GOV-001/002. The [shared writer](../../server/modules/audit/audit-record.mjs) preserves zero, false and explicit empty strings. The [unit cases](../../tests/audit-record-smoke.mjs) and [PostgreSQL and browser checks](../../tests/support/audit-scalar-journey.mjs) compare retained values with the [review panel](../../src/components/audit/AuditValueChange.tsx) and [CSV output](../../server/modules/audit/audit-csv.mjs). See [scope and evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md#audit-values-and-corrections).

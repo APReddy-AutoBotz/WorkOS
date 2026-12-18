@@ -18,6 +18,10 @@ Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPE
 
 The platform, workforce and approval reviews now point to the same integrated application. Operators can [check the cited jobs and steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) against the original GitHub response. The commercial decision remains tied to `21c729c5`.
 
+## Integrated security review
+
+The [release threat model](docs/02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) now links risks to code and open buyer decisions. Operators can [verify the security ledger](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence) independently of commercial acceptance.
+
 ## Audit change values
 
 Audit Trail preserves zero, false and empty strings in new change records. The [review panel and CSV exports](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-mutation-and-audit-evidence) distinguish a saved empty string from an absent snapshot. Existing audit records remain unchanged.
