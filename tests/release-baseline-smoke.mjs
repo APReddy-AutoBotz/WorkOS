@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { candidate, validateCandidate, verifyArchive, verifyMerge } from '../scripts/verify-release-baseline.mjs';
-import {jobDigest, repository as sourceRepository, review, reviewLinks, securityReview, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
+import {jobDigest, repository as sourceRepository, reportingReview, review, reviewLinks, securityReview, verifyJobs} from '../scripts/verify-acceptance-jobs.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 
@@ -23,6 +23,20 @@ test('security evidence is separate from historical runs and workstream decision
   assert.throws(() => reviewLinks(() => evidence, review), /revision/);
   assert.throws(() => reviewLinks(() => evidence.replace([...links][0], 'removed'), securityReview),
     /Incomplete set/);
+});
+
+test('reporting evidence requires every event, class, signal and test pair even when steps repeat', () => {
+  const links = reviewLinks(undefined, reportingReview);
+  assert.equal(links.size, 26);
+  const evidence = read('docs/04-quality/WOS_07_ACCEPTANCE_REVIEW.md');
+  const check = text => reviewLinks(() => text, reportingReview);
+  assert.throws(() => check(evidence.replace(/^\| .work_period\.submission_due.*$/m, '')), /Event and policy class/);
+  assert.throws(() => check(evidence.replace('ACTION_REQUIRED', 'INFORMATIONAL')), /Event and policy class/);
+  assert.throws(() => check(evidence.replace(/^\| Submitted but unapproved work.*$/m, '')), /Leakage signal/);
+  assert.throws(() => check(evidence.replace('WOS-RPT-001/002', 'WOS-RPT-002')), /adapter groups/);
+  assert.throws(() => check(evidence.replace('/blob/' + reportingReview.commit, '/blob/main')), /pinned test/);
+  assert.throws(() => check(evidence.replace('work-period-notice-test.mjs', 'unrelated.mjs')), /pairings differ/);
+  assert.throws(() => check(evidence.replace('[step]', '[missing]')), /pinned test/);
 });
 
 test('acceptance checks reject stale runs, missing jobs, skipped evidence and changed steps', () => {

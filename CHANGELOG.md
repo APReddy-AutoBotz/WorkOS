@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Reporting and integration evidence
+
+Operators can [check the reviewed steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) for every notification event and leakage signal. Missing rows now fail verification even when two checks share the same test.
+
 ## Organization profile editing
 
 Closing the [exchange-rate discard review](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) no longer pulls the cursor away from the next profile field. Unsaved profile changes stay protected.
