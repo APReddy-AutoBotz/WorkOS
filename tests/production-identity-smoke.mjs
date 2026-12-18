@@ -815,12 +815,15 @@ try {
   assert.deepEqual(new Map(releaseAudits.rows.map(row => [row.entity_id,row.events])),new Map(releaseIds.map(id => [id,1])));
   if (process.env.WORKOS_TEST_PRODUCTION_IMAGE || process.argv.includes('--rehearse-module-releases')) {
     const {verifyProductionModuleReleases} = await import('./support/production-module-release-journey.mjs');
-    const decisions = await verifyProductionModuleReleases({
+    const {decisions, switches} = await verifyProductionModuleReleases({
       serviceOrigin, origin:rootOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
       issuedSession, ownerId:syntheticUser.rows[0].id, pool,
     });
     results.push({name:'production-module-release-browser', decisions});
-    results.push({name:'production-role-boundaries', roles:['Admin','Employee','Admin'],
+    const roles = [switches[0].from, ...switches.map(step => step.to)];
+    assert.deepEqual(roles,['Admin','Employee','Admin','HR','CountryDirector','TeamLead','ProjectManager','Admin']);
+    assert.equal(new Set(switches.map(step => step.operation)).size,7);
+    results.push({name:'production-role-boundaries', roles, switches,
       scopedReads:true, foreignScopeDenied:true, employeeManagementDenied:true, roleSwitchAudited:true});
   }
   const clearProfile=(await pool.query(`select employee_id,name,email,designation,department,country,primary_country_director_id

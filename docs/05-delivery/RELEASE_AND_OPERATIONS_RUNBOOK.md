@@ -118,9 +118,13 @@ Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-jour
 
 ## Rehearse production role changes
 
-Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and a temporary second role in an isolated database. The signed identity provider and HTTPS ingress run locally.
+Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and temporary direct roles in an isolated database. The signed identity provider and HTTPS ingress run locally.
 
-Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged. Match both role switches to their scoped audit records.
+Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged.
+
+Next, the fixture adds four assigned roles to the same synthetic account and refreshes the browser session. Verify the dashboard for people operations and the regional reader, the approval desk for the team lead and the project workspace for the manager. For each, check the page data response, active role and permission, refusal of both foreign scopes and rejection of release management by API and direct link. Return to the administrator and compare the release decisions again.
+
+The receipt must contain seven distinct operation IDs. Match each to a scoped Switch Role audit row, including the previous and next role. Confirm the temporary assignments were removed. These checks cover navigation and access boundaries. Use separate named accounts to sign off the actual business tasks, independent decisions, data scope and enabled buyer roles.
 
 Keep synthetic results separate from the buyer’s named role tests. If this rehearsal fails, retain the test log privately and withhold the affected evidence until corrected. Reverting the test requires no product migration or permission change.
 
