@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {brandingContentRules, brandingPathRules, decodeTextEscapes, verifyFrontendBranding} from './frontend-branding.mjs';
 import assert from 'node:assert/strict';
 
-const selfTest = process.argv.includes('--self-test');
+if (process.argv.length > 3) throw new Error('Expected a source directory or --self-test');
+const selfTest = process.argv[2] === '--self-test';
 const root = path.resolve(selfTest ? process.cwd() : (process.argv[2] || process.cwd()));
 const scanRoots = ['src', 'server', 'shared', 'templates', 'public', 'tests'];
 const rootFiles = [
@@ -16,28 +18,66 @@ const rootFiles = [
   'metadata.json',
   'package-lock.json',
   'package.json',
-  'tsconfig.json',
-  'bunfig.toml', 'scripts/dev-frontend.mjs', 'scripts/dev-bundler.mjs', 'scripts/development-assets.mjs',
+  'tsconfig.json', 'bunfig.toml',
+  'scripts/dev-frontend.mjs', 'scripts/dev-bundler.mjs', 'scripts/development-assets.mjs',
   'scripts/frontend-environment.mjs', 'scripts/frontend-server.mjs', 'scripts/build-frontend.mjs',
   'scripts/frontend-styles.mjs', 'scripts/preview-frontend.mjs', 'scripts/dev-entry.html',
   'docs/03-specifications/WOS01A_RETAINED_REQUIREMENTS.md',
 ];
+// A missing required input must fail the release check. Never follow links
+// through an input directory, including the parents of named files.
 const files = [];
-
-const exists = async (file) => access(file).then(() => true).catch(() => false);
-const walk = async (dir) => {
-  if (!(await exists(dir))) return;
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+const requireDirectory = async dir => {
+  if (!(await lstat(dir)).isDirectory()) throw new Error('Expected scan directory: ' + path.relative(root, dir));
+};
+const walk = async dir => {
+  await requireDirectory(dir);
+  const before = files.length;
+  for (const entry of await readdir(dir, {withFileTypes:true})) {
     const file = path.join(dir, entry.name);
     if (entry.isDirectory()) await walk(file);
     else if (entry.isFile()) files.push(file);
+    else throw new Error('Unsupported scan entry: ' + path.relative(root, file));
+  }
+  if (files.length === before && scanRoots.includes(path.relative(root, dir))) {
+    throw new Error('Empty scan directory: ' + path.relative(root, dir));
   }
 };
+await requireDirectory(root);
 for (const item of scanRoots) await walk(path.join(root, item));
-for (const item of rootFiles) {
+const manifest = 'docs/00-control/SOURCE_IMPORT_MANIFEST.md';
+for (const item of [...rootFiles, manifest]) {
+  const parts = item.split('/');
+  let dir = root;
+  for (const parent of parts.slice(0, -1)) {
+    dir = path.join(dir, parent);
+    await requireDirectory(dir);
+  }
   const file = path.join(root, item);
-  if (await exists(file)) files.push(file);
+  if (!(await lstat(file)).isFile()) throw new Error('Expected scan file: ' + item);
+  if (item !== manifest) files.push(file);
 }
+
+// The historical manifest is evidence, not runtime content. Pin the exact
+// approved record so removing or substituting a row cannot shrink the check.
+const sha256 = data => createHash('sha256').update(data).digest('hex');
+const manifestBytes = await readFile(path.join(root, manifest));
+if (sha256(manifestBytes) !== '349b9b74dbf4ba407078308ce361c779c4453f08b7aa5d6f94e08adbb67b9143') {
+  throw new Error('Unexpected source import manifest');
+}
+const excluded = manifestBytes.toString('utf8').split('\n')
+  .filter(line => line.startsWith('| EXCLUDE |'))
+  .map(line => line.split('|')[5].trim().slice(1, -1));
+assert.equal(excluded.length, 93);
+assert.ok(excluded.every(digest => /^[a-f0-9]{64}$/.test(digest)));
+const excludedHashes = new Set(excluded);
+const matchesExclusion = (bytes, hashes) => {
+  if (hashes.has(sha256(bytes))) return true;
+  // Git may convert LF text to CRLF in a Windows checkout.
+  if (!bytes.includes('\r\n')) return false;
+  const text = bytes.toString('utf8');
+  return Buffer.from(text).equals(bytes) && hashes.has(sha256(text.replaceAll('\r\n', '\n')));
+};
 
 const forbiddenPathRules = [
   ...brandingPathRules,
@@ -162,8 +202,9 @@ for (const file of [...new Set(files)].sort()) {
     if (pattern.test(relative)) failures.push(`${name}: ${relative}`);
   }
 
-  let text;
-  try { text = await readFile(file, 'utf8'); } catch { continue; }
+  const bytes = await readFile(file);
+  if (matchesExclusion(bytes, excludedHashes)) failures.push(`excluded import content: ${relative}`);
+  const text = bytes.toString('utf8');
   const credentialText = decodeTextEscapes(text);
   if (!isRetainedTestPath(relative) && credentialText.includes(TEST_ONLY_PASSWORD)) {
     failures.push(`test-only plaintext outside retained tests: ${relative}`);
@@ -182,7 +223,7 @@ for (const file of [...new Set(files)].sort()) {
     }
   }
   if (/^(?:src|server|shared|templates)\//.test(relative) &&
-      relative !== 'src/config/productConfig.ts' && /\bWorkOS\b/.test(text)) {
+      relative !== 'src/config/productConfig.ts' && (/\bWorkOS\b/.test(text) || /\bWorkOS\b/.test(credentialText))) {
     failures.push(`hardcoded runtime product brand: ${relative}`);
   }
 
@@ -222,20 +263,21 @@ for (const file of [...new Set(files)].sort()) {
 if (failures.length) {
   throw new Error(`Bootstrap scan failed (${failures.length} finding(s)):\n${[...new Set(failures)].join('\n')}`);
 }
-console.log(JSON.stringify({ status: 'passed', filesScanned: new Set(files).size, roots: [...scanRoots, ...rootFiles] }, null, 2));
+
 
 if (selfTest) {
   const fixtureRoot = await mkdtemp(path.join(os.tmpdir(), 'wos01a-scan-'));
   const scanner = fileURLToPath(import.meta.url);
   const runFixture = async (name, contents, shouldPass) => {
     const fixture = path.join(fixtureRoot, name);
-    for (const dir of scanRoots) await mkdir(path.join(fixture, dir), { recursive: true });
-    for (const [relative, text] of Object.entries(contents)) {
+    const defaults = Object.fromEntries([...rootFiles, ...scanRoots.map(dir => dir + '/sample.txt')].map(name => [name, 'neutral']));
+    for (const [relative, text] of Object.entries({...defaults, [manifest]:manifestBytes, ...contents})) {
       const file = path.join(fixture, relative);
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, text);
     }
     const result = spawnSync(process.execPath, [scanner, fixture], { encoding: 'utf8' });
+    if (!shouldPass) assert.match(result.stderr, /Bootstrap scan failed/, name);
     if ((result.status === 0) !== shouldPass) {
       throw new Error(`Adversarial fixture ${name} unexpectedly ${result.status === 0 ? 'passed' : 'failed'}:\n${result.stdout}${result.stderr}`);
     }
@@ -292,6 +334,31 @@ if (selfTest) {
     await runFixture('forbidden-brand', { 'src/bad.ts': "export const label = 'Boundaryless';\n" }, false);
     await runFixture('shared-legacy-copy', { 'shared/caption.mjs': "export const label = 'Authorized Internal Access';" }, false);
     await runFixture('shared-runtime-brand', { 'shared/caption.mjs': "export const label = 'WorkOS';" }, false);
+    await runFixture('escaped-product-name', { 'server/label.mjs': String.raw`export const title = 'W\u006frkOS';` }, false);
+    const forbidden = new Set([sha256('synthetic exclusion\n'), sha256(Buffer.from([0xff, 0x00]))]);
+    assert.ok(matchesExclusion(Buffer.from('synthetic exclusion\n'), forbidden));
+    assert.ok(matchesExclusion(Buffer.from('synthetic exclusion\r\n'), forbidden));
+    assert.ok(matchesExclusion(Buffer.from([0xff, 0x00]), forbidden));
+    assert.ok(!matchesExclusion(Buffer.from('other content'), forbidden));
+    const complete = path.join(fixtureRoot, 'safe-identifiers');
+    const rejectedTree = (target, expected) => {
+      const result = spawnSync(process.execPath, [scanner, target], {encoding:'utf8'});
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, expected);
+      assert.equal(result.stdout, '');
+    };
+    rejectedTree(path.join(fixtureRoot, 'missing'), /ENOENT/);
+    await writeFile(path.join(complete, manifest), manifestBytes.subarray(1));
+    rejectedTree(complete, /Unexpected source import manifest/);
+    await writeFile(path.join(complete, manifest), manifestBytes);
+    await rm(path.join(complete, 'public', 'sample.txt'));
+    rejectedTree(complete, /Empty scan directory: public/);
+    await writeFile(path.join(complete, 'public', 'sample.txt'), 'neutral');
+    await rm(path.join(complete, 'package.json'));
+    rejectedTree(complete, /ENOENT.*package\.json/);
+    await writeFile(path.join(complete, 'package.json'), '{}');
+    await symlink(path.join(complete, 'tests'), path.join(complete, 'src', 'link'), 'junction');
+    rejectedTree(complete, /Unsupported scan entry/);
     const output = path.join(fixtureRoot, 'compiled');
     await mkdir(path.join(output, 'assets'), {recursive: true});
     const chunk = path.join(output, 'assets', 'caption.js');
@@ -314,3 +381,5 @@ if (selfTest) {
   }
   console.log(JSON.stringify({ status: 'passed', check: 'adversarial-fixtures' }));
 }
+console.log(JSON.stringify({status:'passed', filesScanned:files.length, excludedRows:excluded.length,
+  distinctExcludedHashes:excludedHashes.size, roots:[...scanRoots, ...rootFiles]}, null, 2));

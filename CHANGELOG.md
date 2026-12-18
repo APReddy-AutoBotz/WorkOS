@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Source verification
+
+The [source check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) now stops packaging checks on incomplete source inputs, linked entries, changed import evidence or matches to excluded content in the declared scan. The [provenance record](PROVENANCE.md#6-import-evidence) identifies the import, review and integrated revisions.
+
 ## Commercial notice handover
 
 The owner accepted Gate C for `21c729c5` with [recorded limits](https://github.com/APReddy-AutoBotz/WorkOS/issues/8). Operators can now [check mandatory commercial recipients](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) before an alert occurs. The command reads an approved list and reports missing policies or unresolved recipients by position. It sends no notifications.
