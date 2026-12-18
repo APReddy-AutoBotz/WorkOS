@@ -632,15 +632,19 @@ For a transient failure, rerun failed jobs on the same workflow run. Successful 
 
 Download the `tested-image-<commit>-<attempt>` artifact from a successful WorkOS CI run, compare the ZIP SHA-256 with the digest published by GitHub Actions, and unpack it in an empty directory. For buyer handover select the accepted main or release commit. For a pull request select the tested merge revision recorded by Actions, which can differ from the branch head.
 
-From a trusted WorkOS source checkout containing the verifier, run this command on a host with Node.js, Docker and tar. Supply the full tested revision from Actions. The command works in Bash and PowerShell.
+From a trusted WorkOS checkout containing the verifier and matching notice collector, use Node.js, Docker and tar. Keep the extracted directory unchanged during verification. Supply the full tested revision from Actions. Use the following command for buyer handover in Bash or PowerShell.
 
 ```bash
-node scripts/verify-tested-image.mjs "<extracted-directory>" "<expected-tested-commit>"
+node scripts/verify-tested-image.mjs "<extracted-directory>" "<expected-tested-commit>" --handover
 ```
 
 The verifier checks all payload checksums, the saved image configuration and the revision label before loading the archive. It then checks the imported revision, platform and ordered layer digests. Stop if it exits unsuccessfully. Record the JSON receipt with the artifact digest. New bundles record the configuration digest in `image-id.txt`. Docker may use a different local image ID, depending on the image store. Use the reported `dockerImageId` for commands against the loaded image.
 
-New bundles include the checksummed base-runtime-inventory.json. It records the installed Alpine package origins, versions and declared licenses from the image’s package database, and preserves the shipped Node.js license text with its SHA-256. The verifier regenerates this file from the imported image with networking disabled. Older seven-payload archives remain verifiable and report that the base runtime inventory check is unavailable.
+New bundles include the checksummed base-runtime-inventory.json. It records the installed Alpine package origins, versions and declared licenses from the image’s package database, and preserves the shipped Node.js license text with its SHA-256. The verifier regenerates this file from the imported image with networking disabled.
+
+Handover requires exactly eight regular payload files and `SHA256SUMS`. Keep operator notes outside that directory. The verifier checks the saved configuration digest and compares the CycloneDX dependency inventory and stylesheet notices with the loaded image. It also regenerates the npm notices inside the image. These comparisons use read-only containers without network access. Require both `baseRuntimeInventoryVerified` and `applicationEvidenceVerified` to be true.
+
+For historical verification only, omit `--handover`. Older seven-payload bundles report the missing base inventory and cannot pass the handover check. If a check fails, stop handover, preserve the evidence and obtain a verified copy of the accepted artifact. Never repair a mismatch by regenerating the manifest. If the verifier needs rollback, revert the tooling change through review and hold handover until equivalent comparisons are available.
 
 The bundle includes the installed application's production npm dependency graph in CycloneDX format and an Alpine package inventory. The checksummed npm-third-party-notices.json preserves installed npm notice files, including vendored notices and root README licence sections. Review any packagesWithoutRootNotice entries and separately reconcile frontend assets, base-image components and source-distribution terms before buyer handover. Keep the accepted bundle and its Actions artifact digest in buyer-owned storage before the seven-day CI retention window ends. Use the image ID reported after verifying the previously accepted bundle for application rollback, following the release-specific database compatibility plan. Image checksums verify file integrity. Buyer approval and release signing remain separate gates.
 
