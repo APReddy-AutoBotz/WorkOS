@@ -30,6 +30,18 @@ node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/security-jobs.json"
 
 Require commit `caf3d11399ac25ddd0b97455edbaba697f7e571c`, attempt one, all 13 jobs, the reviewed step digest and 35 successful step references. Keep this receipt separate from earlier workstream reviews. Inspect the actual assertions and deployment decisions before applying the evidence to a later build. If the record or test is wrong, withdraw the affected evidence and correct it through review. Preserve previous job responses and revocation records. No schema rollback is needed.
 
+## Verify reporting and integration evidence
+
+Review the [notification, reporting and leakage tables](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) against the source and results for `90ee20fc974183b92aa313d56368f120b128006b`. Use a read-only GitHub session and a POSIX shell. Save the original response outside the checkout.
+
+```sh
+EVIDENCE_DIRECTORY=$(mktemp -d) &&
+gh api 'repos/APReddy-AutoBotz/WorkOS/actions/runs/50386267222/attempts/1/jobs?per_page=100' > "$EVIDENCE_DIRECTORY/reporting-jobs.json" &&
+node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/reporting-jobs.json" --reporting
+```
+
+Require 13 successful jobs, the reviewed step digest, 26 distinct successful steps, all 13 event and policy pairs, five reporting and integration groups and ten leakage signals. Check that each linked test ran under the cited parent step. The verifier checks the reviewed pairings and step results. It cannot infer which assertions ran inside a step. Repeat the review if any source, step or scope changes. If a citation is incorrect, withdraw the affected evidence and correct the record through review. Retain the original receipt. No database rollback is required.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
@@ -118,9 +130,13 @@ Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-jour
 
 ## Rehearse production role changes
 
-Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and a temporary second role in an isolated database. The signed identity provider and HTTPS ingress run locally.
+Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and temporary direct roles in an isolated database. The signed identity provider and HTTPS ingress run locally.
 
-Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged. Match both role switches to their scoped audit records.
+Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged.
+
+Next, the fixture adds four assigned roles to the same synthetic account and refreshes the browser session. Verify the dashboard for people operations and the regional reader, the approval desk for the team lead and the project workspace for the manager. For each, check the page data response, active role and permission, refusal of both foreign scopes and rejection of release management by API and direct link. Return to the administrator and compare the release decisions again.
+
+The receipt must contain seven distinct operation IDs. Match each to a scoped Switch Role audit row, including the previous and next role. Confirm the temporary assignments were removed. These checks cover navigation and access boundaries. Use separate named accounts to sign off the actual business tasks, independent decisions, data scope and enabled buyer roles.
 
 Keep synthetic results separate from the buyer’s named role tests. If this rehearsal fails, retain the test log privately and withhold the affected evidence until corrected. Reverting the test requires no product migration or permission change.
 
@@ -153,6 +169,12 @@ Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journ
 Run `npm run test:utilization-overview` and `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs` against a disposable `WORKOS_TEST_DATABASE_URL` with Chromium. Compare the UTC date, count and up to three links in Staffing gaps. The same visible portfolio applies across regional selections. A project must be active on the displayed date. A future, completed or expired assignment does not cover it.
 
 An unavailable section can mean missing dashboard, project or assignment permissions, or an older reporting API. Check the current role, selected legal entity and service version. A failed query requires a dashboard retry. Keep the dated view separate from the compatibility count. Revert the component and service together to roll back. There is no schema or stored data change.
+
+### Project manager workspace
+
+Sign in with project workspace access and open `/pm-workspace`. Confirm that a single load requests projects, assignments, people, weekly work and settings once each. Opening and closing navigation or receiving new terminology must leave the existing read in place. Block a required response and check that the workspace distinguishes restricted access from service failure. No empty staffing result may appear until all five sources have loaded. Restore access and activate **Try again** with the keyboard.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` against disposable PostgreSQL with Chromium. The [manager regression](../../tests/support/project-manager-read.mjs) also changes the selected legal entity while a successful response is pending. Confirm the previous project stays hidden. This check bounds request count. The existing list endpoints still need a separate volume assessment for large portfolios. Restore the previous page, layout and service together if needed. No migration is involved.
 
 ## Verify portfolio review
 

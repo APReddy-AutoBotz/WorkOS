@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
+import {verifyManagerRead} from './support/project-manager-read.mjs';
 import {chromium} from 'playwright';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase} from './support/commercial-drafting-test.mjs';
@@ -170,6 +171,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await input.press('Enter');
       await page.waitForURL(`**/employees/${other}`);
       assert.deepEqual(requests.filter(request => legacyLists.has(request)), []);
+      await verifyManagerRead({browser, url:fixture.url, identity:identities.pm, request, tokenFor});
       await verifyWorkspaceShell({browser, url: fixture.url, identities, request, tokenFor});
       await checkPageShortcuts({browser, fixture, pool, identities, request, tokenFor});
     } finally {

@@ -117,8 +117,8 @@ export async function verifyProductionModuleReleases({serviceOrigin, origin, tls
     assert.deepEqual(await restored.json(), {teams:false, planning:false, notifications:false, leave:false, entra:true});
     assert.deepEqual((await pool.query(`select * from module_release_decisions
       where organization_id='org-default' and environment='staging'`)).rows, staging);
-    await verifyProductionRoleBoundaries({page, origin, localOrigin, pool, ownerId, releases});
-    return receipts;
+    const switches = await verifyProductionRoleBoundaries({page, origin, localOrigin, pool, ownerId, releases});
+    return {decisions:receipts, switches};
   } finally {
     await browser?.close();
     ingress.closeAllConnections();

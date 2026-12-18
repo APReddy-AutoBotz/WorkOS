@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Reporting and integration verification
+
+WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).
+
 ## Organization profile focus
 
 WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
@@ -52,7 +56,7 @@ The [Gate C record](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) closes 
 
 ## Active roles in the production browser
 
-WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
+WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). The receipt links seven audited switches across six roles. The browser exercises four operational landing pages with active-role and denied management checks. See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
 
 ## Integrated commercial verification
 
@@ -1155,6 +1159,10 @@ WOS-TIM-010, WKF005/007, CORE003–005 and bounded RPT002/006 advance through [a
 
 WOS-WKF-003/005/007, ORG008 and CORE003–005, retaining RES003/004/005 and TIM010, advance through [calendar leave intake](../tasks/WOS-04-CALENDAR-LEAVE-INTAKE.md) on unchanged PR74. Pre-code plan `83465f7eb801fa0acde97335e9132fa0341275c1` selects the existing calendar/absence dependency after resolving why forecast horizons do not define missing quantity conversions. Additive empty migration061 and nullable request reference retain exact new per-date full-day evidence. Scoped quote → existing real request/edit/paid balance → both existing decision entry points → immutable revisions → R6/own/actual/CSV preservation is one bounded functional path. No annual entitlement/accrual, authorization/approval hierarchy, work/financial authority, defaults/grants, half-day policy or legacy conversion is invented. Dedicated pure/production transport, real PostgreSQL fresh/060 upgrade/replay/concurrency and actual named Employee/manager React/API/PostgreSQL gates distinguish genuine intake from legacy fixtures. Final exact-head retained/hosted receipts belong to the dependent Draft. The [finite remainder](../tasks/WOS-04-REMAINDER-AFTER-PR74.md) keeps residual R6 migration/parity, R3/R4/R7–R10 integration, E2 proof and deferred independent/formal E3/owner-UAT/release gates open; no full PR008 acceptance.
 
+
+## Manager workspace loading
+
+WOS-RPT-001, WOS-IAM-005 and WOS-NFR-UX-001/005. The [manager workspace](../../src/pages/ProjectManagerWorkspace.tsx) uses a single read per source and withholds incomplete or outdated results. The [browser test](../../tests/support/project-manager-read.mjs) checks request counts, blocked access, an outage, keyboard retry and a late success from an earlier legal entity. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manager-workspace).
 
 ## PR-008V native-percentage forecast and guarded planner
 
