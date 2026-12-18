@@ -2519,6 +2519,8 @@ After a lost reply, use **Check saved rate**. This reads history without writing
 
 Check that profile reload and workspace departure include changed rate fields and that a stale conversion preview leaves those edits visible with saving disabled. A rate-only discard preserves profile edits. Scope changes clear local entries. Before reverting the editor, finish pending saves and reconcile uncertain submissions. Restore the rate panel and profile departure components together. No local draft store or migration is required.
 
+Check keyboard focus in Organization Profile. With an unsaved rate, open the discard review. Escape must return to **Discard edits**. Confirming must return to **Source currency**. Immediately edit the organization name after confirming. The next keystroke must stay in that field. Restoring every changed field to its saved value removes the exit warning. Leaving any profile edits must keep the warning active. Run `npm run test:organization-profile-browser` against the compiled browser fixtures.
+
 Migration 233 adds exchange-rate history and requires no data backfill. To roll back the application, keep the table and its audit records. Restore the previous application using its matching package and database recovery procedure if its migration manifest cannot accept a later ledger.
 
 

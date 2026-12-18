@@ -44,6 +44,7 @@ export function ExchangeRatesPanel({context,current,generation,onReview}: Props)
   const sourceInput=useRef<HTMLInputElement>(null);
   const cancelDiscard=useRef<HTMLButtonElement>(null);
   const discardButton=useRef<HTMLButtonElement>(null);
+  const returnFocus=useRef<'currency'|'discard'|null>(null);
   const dirty=changes.length>0;
   const saving=!!checking && busy;
   const unverified=!!checking && !busy;
@@ -52,7 +53,16 @@ export function ExchangeRatesPanel({context,current,generation,onReview}: Props)
     onReview({generation,changes,saving,unverified});
   },[generation,changes,saving,unverified,onReview]);
   useLayoutEffect(()=>{
-    if (discarding) cancelDiscard.current?.focus();
+    if (discarding) {
+      cancelDiscard.current?.focus();
+      return;
+    }
+    // The controls are enabled again. Restore focus before a later input
+    // can move it elsewhere, and consume the request only once.
+    const target=returnFocus.current;
+    returnFocus.current=null;
+    if (target==='currency') sourceInput.current?.focus();
+    if (target==='discard') discardButton.current?.focus();
   },[discarding]);
 
   function changed(event:FormEvent<HTMLFormElement>) {
@@ -82,13 +92,12 @@ export function ExchangeRatesPanel({context,current,generation,onReview}: Props)
   }
   function resolveDiscard(discard:boolean) {
     if (!discarding || !active() || inFlight.current || checking) return;
+    returnFocus.current=discard?'currency':'discard';
     if (discard) {
       if (outdated) clear();
       else {resetDraft();setFeedback(undefined);setPreview(undefined);}
-      requestAnimationFrame(()=>sourceInput.current?.focus());
     } else {
       setDiscarding(false);
-      requestAnimationFrame(()=>discardButton.current?.focus());
     }
   }
 

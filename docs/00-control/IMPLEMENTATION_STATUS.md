@@ -29,6 +29,7 @@ The following procedures cover the integrated changes and subsequent review work
 
 | Area | Verification procedures |
 | --- | --- |
+| Organization profile focus | [Check exchange-rate edits and exit protection](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) |
 | PostgreSQL capacity | [Verify PostgreSQL connection capacity](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) |
 | Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |

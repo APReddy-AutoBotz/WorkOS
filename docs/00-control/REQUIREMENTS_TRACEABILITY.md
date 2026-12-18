@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Organization profile focus
+
+WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
+
 ## PostgreSQL capacity
 
 WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-OPS-001/005/006, WOS-NFR-REL-008/009 and WOS-NFR-DPL-002. The [capacity check](../../server/database-capacity.mjs) uses the same [pool limits](../../server/database-connection.mjs) as the [running application](../../server/index.mjs). The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) exercises the [connection checks](../../tests/support/database-capacity.mjs) after a current restore and an older archive upgrade. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity).
