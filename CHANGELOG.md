@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## PostgreSQL connection sizing
+
+Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) with the cluster, database and login limits. The check accounts for overlapping processes during replacement. Existing pool sizes are unchanged.
+
 ## Commercial notice coverage
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.

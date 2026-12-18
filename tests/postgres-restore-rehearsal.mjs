@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {verifyRestoredArchive} from './support/postgres-archive-recovery.mjs';
+import {verifyConnectionBudget} from './support/database-capacity.mjs';
 import {commercialFixture, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences,
   withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
 
@@ -47,6 +48,7 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
       [randomUUID(),commercialFixture.organizationId,commercialFixture.legalEntityId,commercialFixture.ownerId,profile,identities.manager.id]);
   }
   await verifyRestoredArchive(source,historical082p ? '082p archive recovery' : 'Commercial contract recovery',async target => {
+    await verifyConnectionBudget(target);
     assert.deepEqual(await readContractCreationEvidence(target.pool,contractId),sourceEvidence);
     await target.pool.query(`insert into user_permission_grants(user_id,permission_key)
       select $1,unnest($2::text[]) on conflict do nothing`,[identities.reader.id,['audit.view','reports.export']]);

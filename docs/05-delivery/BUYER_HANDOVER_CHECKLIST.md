@@ -69,7 +69,7 @@ For the portfolio walkthrough, grant the executive reader the billing reconcilia
 - [ ] The operator and buyer reconciled every scoped [commercial routing batch](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) with the approved roster and retained the revision, sample time and totals in restricted storage. Record any exclusions and the responsible owner.
 - [ ] Verified recipient loss, restoration, retry and provider receipts in the approved environment. Record the support and recovery owners, alert escalation route and the last successful exercise.
 - [ ] Backup schedule, retention, encryption, restore owner and RPO/RTO approved.
-- [ ] Restore rehearsal completed against the accepted release.
+- [ ] Restore rehearsal completed against the accepted release. Retain the [connection plan and database settings](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) for the target topology and rolling replacement.
 - [ ] Migration, rollback/roll-forward and incident procedures rehearsed.
 - [ ] Provider/integration health, retries and failure ownership verified.
 
