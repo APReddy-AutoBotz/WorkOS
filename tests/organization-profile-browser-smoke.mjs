@@ -851,12 +851,21 @@ try {
       path:process.env.WORKOS_BROWSER_SCREENSHOT.replace(/\.png$/,'-rate-discard-'+width+'.png')});
   }
   await page.setViewportSize({width:390,height:844});
+  // Move to the profile field in the same turn as the confirmed discard.
+  // No deferred focus change may redirect the next edit to the currency.
+  await input('name').evaluate(field => {
+    document.addEventListener('click', () => queueMicrotask(() => field.focus()), {once:true});
+  });
   await discardRate.click();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.ok(await input('name').evaluate(field => field===document.activeElement),
+    'discard must not steal focus from the next profile edit');
   assert.equal(await reasonInput.inputValue(),'');
   assert.equal(await sourceRef.inputValue(),'');
   assert.equal(await input('name').inputValue(),'Synthetic Unrelated Profile Change');
   assert.equal(await exitWarning(),true,'the profile remains protected');
   await input('name').fill('Synthetic Keyboard Organization');
+  assert.equal(await input('name').inputValue(),'Synthetic Keyboard Organization');
   assert.equal(await exitWarning(),false);
   await expectNoDispatch(beforeRateReview,'reviewing and discarding rate edits is local');
   await rateInput.fill('1.005000000000');
@@ -950,6 +959,8 @@ try {
   assert.equal(await exitWarning(),true);
   await discardEdits.click();
   await discardRate.click();
+  assert.ok(await currencies.getByLabel('Source currency').evaluate(field => field===document.activeElement),
+    'a confirmed discard returns focus to the enabled source currency');
   assert.equal(await exitWarning(),false);
   assert.equal(await rateInput.count(),0);
   await button('Inspect rate').click();
