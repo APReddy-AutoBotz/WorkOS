@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
+import {AuditValueChange} from '../components/audit/AuditValueChange';
 import { Badge } from '../components/ui/Badge';
 import {
   Search,
@@ -51,8 +52,8 @@ const formatLog = (log: AuditLog) => ({
   module: log.module,
   action: log.action,
   target: log.entityId || log.details,
-  oldVal: renderAuditValue(log.oldValue, 'N/A'),
-  newVal: renderAuditValue(log.newValue, log.action),
+  oldVal: log.oldValue === '' ? '""' : renderAuditValue(log.oldValue, 'N/A'),
+  newVal: log.newValue === '' ? '""' : renderAuditValue(log.newValue, log.action),
   status: 'Success',
   provenance: readAuditProvenance(log) as AuditProvenance | undefined,
   details: log.reason || log.details
@@ -453,6 +454,7 @@ export const AuditTrail = () => {
                     <p className="text-[10px] font-bold text-white/50 uppercase tracking-widest mt-1">Audit Entry #{selectedLog.id}</p>
                   </div>
                   <button
+                    aria-label="Close audit entry"
                     onClick={() => setSelectedLog(null)}
                     className="p-2 hover:bg-white/10 rounded-lg transition-colors"
                   >
@@ -499,19 +501,8 @@ export const AuditTrail = () => {
                      </div>
                   </section>
 
-                  <section>
-                     <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-4">Structural Change</h4>
-                     <div className="grid grid-cols-1 gap-3">
-                        <div className="p-4 bg-slate-50 border border-slate-100 rounded-xl relative overflow-hidden group hover:border-primary/20 transition-colors">
-                           <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">{auditView === 'deployment-integration' ? 'Request Payload' : 'Old Matrix Value'}</p>
-                           <p className="text-sm font-bold text-heading mt-1">{selectedLog.oldVal}</p>
-                        </div>
-                        <div className="p-4 bg-orange-50 border border-primary/10 rounded-xl relative overflow-hidden group border-dashed hover:border-primary/40 transition-colors">
-                           <p className="text-[9px] font-bold text-primary uppercase tracking-widest">{auditView === 'deployment-integration' ? 'Response Payload' : 'New Committed Value'}</p>
-                           <p className="text-sm font-bold text-heading mt-1">{selectedLog.newVal}</p>
-                        </div>
-                     </div>
-                  </section>
+                  <AuditValueChange previous={selectedLog.oldVal} current={selectedLog.newVal}
+                    integration={auditView === 'deployment-integration'} />
 
                   <section>
                       <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-4 text-center border-t border-slate-50 pt-8">Event Narrative</h4>

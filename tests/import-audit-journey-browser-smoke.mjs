@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {withImportAuditJourney, journeyFixture as f} from './support/import-audit-journey.mjs';
+import {seedScalarChanges, verifyScalarChanges, assertScalarCsv} from './support/audit-scalar-journey.mjs';
 
 // This is deliberately not one of the mocked component fixtures. The actual
 // index.html/App, services, API middleware, migrations and PostgreSQL run here.
@@ -337,8 +338,11 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
     assert.deepEqual(await readMatchedClients(),clients);
     assert.deepEqual(downloads, [], 'inspection and imports did not download a file');
 
+    const scalarChanges = await seedScalarChanges(pool, producerId, f);
+    const changeIds = scalarChanges.map(row=>row.id);
     await producerPage.goto(`${browserUrl}/audit-trail`);
     const sheet = producerPage.getByRole('button',{name:'Export Logs',exact:true});
+    await verifyScalarChanges(producerPage, scalarChanges);
     await producerPage.getByRole('button',{name:`View audit entry ${projectAudit.id}`,exact:true}).waitFor();
     await producerPage.getByPlaceholder('Filter by user or target action...').fill(projectAudit.entity_id);
     const endpoint = '/api/v1/audit-logs/export';
@@ -394,9 +398,11 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
       values($1,$2,'=synthetic literal','Admin','Admin','Web','Fixture','Inspect',
       $3,$4,$5,$6,$7)`,[safetyRowId,producerId,`/teams/actions/${historicalAction}`,`Inspect ${historicalAction}`,
       {provider_upn:'not-exported@example.test',status:'Linked'},f.organizationId,f.legalEntityId]);
-    const safetyExport = await postAudit({rowIds:[safetyRowId]});
+    assert.equal((await postAudit({rowIds:changeIds},f.otherLegalEntityId,reviewer)).status,409);
+    const safetyExport = await postAudit({rowIds:[safetyRowId,...changeIds]});
     assert.equal(safetyExport.status,200);
     const safetyCsv = (await safetyExport.json()).csv;
+    assertScalarCsv(safetyCsv, scalarChanges);
     assert(safetyCsv.includes('"\'=synthetic literal"'));
     assert(safetyCsv.includes('[redacted action URL]'));
     assert(safetyCsv.includes('Inspect [redacted action token]'));
@@ -413,6 +419,7 @@ await withImportAuditJourney(async ({pool, browserUrl, producerId, reviewerId, p
       assert.equal(Buffer.concat(chunks).toString('utf8'),body.csv);
       assert.match(body.csv,/^"id","userId","userName","userRole","activeRole","source","correlationId"/);
       assert(body.csv.includes(projectAudit.id));
+      assertScalarCsv(body.csv, scalarChanges);
       assert(body.csv.includes('Inspect [redacted action token]'));
       assert(!body.csv.includes(historicalAction));
       assert(!body.csv.includes('not-exported@example.test'));

@@ -583,6 +583,10 @@ For an interrupted response, choose **Retry the same publication** or reload the
 
 Run `npm run test:audit-governance` against a disposable local PostgreSQL 16 instance configured through `WORKOS_TEST_DATABASE_URL`. The command creates and removes its own randomized database. It captures the test-mode application's mounted write routes before the listener starts and compares them with the production mutation review. Add a cited regression case when a new write route changes the inventory. Use the same candidate's packaged readiness and restore receipts for the release checkpoint. [Production mutation review](../04-quality/PRODUCTION_MUTATION_REVIEW.md) · [WOS-03 acceptance evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md)
 
+For WOS-CORE-005, run `npm run test:audit-record` and the [browser journey](../../tests/import-audit-journey-browser-smoke.mjs) with a disposable local database. In Audit Trail, open an entry with the keyboard and compare **Previous value** and **New value** against the selected-row report and full traceability download. A recorded `false` or `0` must remain visible. A present empty string appears as `""` after CSV parsing. Missing snapshots retain the existing fallback.
+
+An older null snapshot cannot establish which value was originally supplied. Never backfill a guess or mutate audit history. Preserve the operation reference, verify independent source evidence and record any authorized correction as a new event. A rollback to the older writer risks dropping new scalar values. Suspend affected writes until the fix is restored. No database migration is needed.
+
 ## Exporting selected audit history
 
 In Audit Trail, select the legal entity and filter its history. **Export Logs** exports the visible selection, and **Report** exports the open entry. Both actions require audit and report export access. If the export could not be confirmed, look for an **Export Audit History** entry before retrying. The receipt records UTC generation time, selected row IDs, file bytes and SHA-256. Reload if any entry has aged out of the latest 500 records. Application rollback requires no migration and preserves the export receipts.

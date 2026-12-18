@@ -1,5 +1,11 @@
 # WOS-03 engineering acceptance evidence
 
+## Audit values and corrections
+
+The current [mutation inventory](PRODUCTION_MUTATION_REVIEW.md) covers 284 mounted write routes including compatibility registrations. The latest local capture identifies 122 cited test files. The count verifies the documented route map. Use the linked cases to assess each business operation.
+
+The [writer contract](../../tests/audit-record-smoke.mjs) distinguishes an omitted snapshot from false, zero and an empty string. The [import and audit journey](../../tests/import-audit-journey-browser-smoke.mjs) uses [synthetic changes](../../tests/support/audit-scalar-journey.mjs) to verify PostgreSQL, keyboard review, narrow rendering and both CSV formats. The same journey covers scope denial, export permission loss and rollback. The [runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-mutation-and-audit-evidence) explains how to handle incomplete historical values.
+
 ## Reviewed candidate
 
 Draft #707 at `67df5f7688174e049b57ad703f0896cf96db11e3` is the common engineering revision for WOS-03 through WOS-05. All 12 hosted jobs passed and the tested merge `f7266ebeb0f72501343fd8bee54bf0d7bfb62b43` matched its source tree. The checks used synthetic data and role-specific sessions. [Draft #707](https://github.com/APReddy-AutoBotz/WorkOS/pull/707) · [Hosted run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/48299129122) · [Tested image](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/48299129122/artifacts/16284001878)

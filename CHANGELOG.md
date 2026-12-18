@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Audit change values
+
+Audit Trail preserves zero, false and empty strings in new change records. The [review panel and CSV exports](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-mutation-and-audit-evidence) distinguish a saved empty string from an absent snapshot. Existing audit records remain unchanged.
+
 ## Source verification
 
 The [source check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) now stops packaging checks on incomplete source inputs, linked entries, changed import evidence or matches to excluded content in the declared scan. The [provenance record](PROVENANCE.md#6-import-evidence) identifies the import, review and integrated revisions.
