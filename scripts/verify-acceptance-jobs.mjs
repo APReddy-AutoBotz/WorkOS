@@ -15,13 +15,31 @@ export const review = Object.freeze({
 });
 
 export const repository = 'https://github.com/APReddy-AutoBotz/WorkOS';
-const readReview = id => readFileSync(new URL(
-  '../docs/04-quality/' + id + '_ACCEPTANCE_REVIEW.md', import.meta.url), 'utf8');
+export const securityReview = Object.freeze({
+  documents: Object.freeze(['security']),
+  commit: 'caf3d11399ac25ddd0b97455edbaba697f7e571c',
+  run: 50370389638,
+  attempt: 1,
+  jobs: 13,
+  citations: 35,
+  digest: '873be2ce79ae468630805942750e55283ddd31de06ab327255a98e122c0af7dc',
+});
+
+function readReview(id) {
+  if (id === 'security') {
+    // Earlier entries refer to their own runs. Never count them as current evidence.
+    const ledger = readFileSync(new URL('../docs/05-delivery/SECURITY_ACCEPTANCE_LEDGER.md', import.meta.url), 'utf8');
+    const section = ledger.split(/^## Integrated security evidence\s*$/m);
+    assert.equal(section.length, 2, 'Expected one integrated security section');
+    return section[1].split(/^## /m)[0];
+  }
+  return readFileSync(new URL('../docs/04-quality/' + id + '_ACCEPTANCE_REVIEW.md', import.meta.url), 'utf8');
+}
 
 export function reviewLinks(read = readReview, record = review) {
   const run = repository + '/actions/runs/' + record.run;
   const links = new Set();
-  for (const id of ['WOS_03', 'WOS_04', 'WOS_05']) {
+  for (const id of record.documents ?? ['WOS_03', 'WOS_04', 'WOS_05']) {
     const text = read(id);
     assert.ok(text.includes('](' + repository + '/commit/' + record.commit + ')'), id + ' revision');
     const urls = [...text.matchAll(/\]\(([^)]+\/actions\/runs\/[^)]+)\)/g)].map(match => match[1]);
@@ -75,7 +93,9 @@ export function verifyJobs(response, record = review, read = readReview) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  assert.equal(process.argv.length, 3, 'Usage: node scripts/verify-acceptance-jobs.mjs <jobs.json>');
-  const response = JSON.parse(readFileSync(process.argv[2], 'utf8').replace(/^\uFEFF/, ''));
-  console.log(JSON.stringify(verifyJobs(response)));
+  const [file, mode, ...extra] = process.argv.slice(2);
+  assert.ok(file && (mode === undefined || mode === '--security') && !extra.length,
+    'Usage: node scripts/verify-acceptance-jobs.mjs <jobs.json> [--security]');
+  const response = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  console.log(JSON.stringify(verifyJobs(response, mode ? securityReview : review)));
 }

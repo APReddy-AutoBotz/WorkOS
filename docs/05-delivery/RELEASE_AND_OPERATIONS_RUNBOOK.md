@@ -17,6 +17,19 @@ Require the pinned commit, all 13 jobs, the reviewed step names and outcomes and
 
 For a new engineering decision, review the changed tests and job steps before replacing the references and digest together. If the check or evidence is wrong, withdraw the affected decision and revert the evidence update through review. Preserve earlier results for comparison. There is no database rollback.
 
+## Verify integrated security evidence
+
+Read the [release threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) and [integrated security evidence](SECURITY_ACCEPTANCE_LEDGER.md#integrated-security-evidence) together. With authenticated read access to the private repository, use Bash to verify the retained run.
+
+```bash
+EVIDENCE_DIRECTORY=$(mktemp -d) &&
+printf '%s\n' "$EVIDENCE_DIRECTORY" &&
+gh api 'repos/APReddy-AutoBotz/WorkOS/actions/runs/50370389638/attempts/1/jobs?per_page=100' > "$EVIDENCE_DIRECTORY/security-jobs.json" &&
+node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/security-jobs.json" --security
+```
+
+Require commit `caf3d11399ac25ddd0b97455edbaba697f7e571c`, attempt one, all 13 jobs, the reviewed step digest and 35 successful step references. Keep this receipt separate from earlier workstream reviews. Inspect the actual assertions and deployment decisions before applying the evidence to a later build. If the record or test is wrong, withdraw the affected evidence and correct it through review. Preserve previous job responses and revocation records. No schema rollback is needed.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
