@@ -9,7 +9,7 @@ import express from 'express';
 const brand = 'Synthetic & Co';
 const deploymentIcon = '/workos-mark.svg?deployment';
 execFileSync(process.execPath, ['scripts/build-frontend.mjs'], {
-  env: {...process.env, VITE_PRODUCT_NAME: brand, VITE_PRODUCT_LOGO_URL: deploymentIcon, VITE_APP_MODE: 'production'},
+  env: {...process.env, APP_MODE:'production', VITE_PRODUCT_NAME: brand, VITE_PRODUCT_LOGO_URL: deploymentIcon, VITE_APP_MODE: 'production'},
   stdio: 'inherit',
 });
 
@@ -58,6 +58,48 @@ try {
   await page.waitForFunction(()=>document.title==='Synthetic Buyer Portal');
   assert.equal(await page.locator('#workos-favicon').getAttribute('href'),'/workos-mark.svg?buyer-icon');
   await page.locator('img[src="/workos-mark.svg?buyer"]').first().waitFor();
+  const retry = page.getByRole('button',{name:'Try again'});
+  const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+  const local = page.locator('form, input, [autocomplete="current-password"]');
+  await retry.waitFor();
+  assert.equal(await local.count(),0);
+  let healthy = false;
+  let provider = {enabled:true,provider:'entra',startUrl:'/api/auth/entra/start',redirectUri:origin+'/api/auth/entra/callback'};
+  await page.route('**/api/health/ready',route=>route.fulfill({json:{
+    status:'ready',database:'connected',migrations:'current',identityProvider:healthy?'available':'unavailable',
+  }}));
+  await page.route('**/api/auth/entra/config',route=>route.fulfill({json:provider}));
+  const fail = async () => {
+    await retry.click();
+    await retry.waitFor();
+    assert.equal(await enter.count(),0);
+    assert.equal(await local.count(),0);
+  };
+  await fail();
+  healthy=true;
+  const valid = provider;
+  for (const change of [{enabled:'true'},{startUrl:'https://foreign.example.test/'},
+    {provider:'local'},{redirectUri:'https://other.example.test/api/auth/entra/callback'}]) {
+    provider={...valid,...change};
+    await fail();
+  }
+  provider=valid;
+  await retry.click();
+  await enter.waitFor();
+  assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
+  assert.equal(await local.count(),0);
+  assert.equal(await page.getByText('Test account shortcuts').count(),0);
+  for (const width of [1440,375]) {
+    await page.setViewportSize({width,height:860});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await enter.focus();
+    assert.ok(await enter.evaluate(el=>el===document.activeElement));
+    if (process.env.WORKOS_LOGIN_CAPTURE) await page.screenshot({path:process.env.WORKOS_LOGIN_CAPTURE+'-'+width+'.png',fullPage:true});
+  }
+  await page.goto(origin+'/login?error=entra_callback_failed&logout=unconfirmed&returnTo=bad');
+  await page.getByText(/Sign-in failed/).waitFor();
+  await page.getByText(/Server sign-out could not be confirmed/).waitFor();
+  assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
   assert.deepEqual(errors, []);
   await new Promise(resolve => server.close(resolve));
   // Use a fresh client connection to check the proxy after the upstream has closed.

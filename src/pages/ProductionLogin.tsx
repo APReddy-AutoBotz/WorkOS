@@ -1,0 +1,105 @@
+import {useEffect, useState} from 'react';
+import {useLocation} from 'react-router-dom';
+import {ArrowRight, LockKeyhole, RefreshCw, ShieldCheck} from 'lucide-react';
+import {productConfig} from '../config/productConfig';
+import {resetBackendCheck} from '../services/apiClient';
+
+const start = '/api/auth/entra/start';
+
+async function available(signal:AbortSignal) {
+  const read = async (path:string) => {
+    const response = await fetch(path,{signal,credentials:'omit',redirect:'error',cache:'no-store'});
+    if (response.status !== 200) return null;
+    return response.json();
+  };
+  const [ready,provider] = await Promise.all([read('/api/health/ready'),read('/api/auth/entra/config')]);
+  return ready?.status === 'ready' && ready.identityProvider === 'available' &&
+    ready.database === 'connected' && ready.migrations === 'current' &&
+    provider?.enabled === true && provider.provider === 'entra' && provider.startUrl === start &&
+    provider.redirectUri === window.location.origin + '/api/auth/entra/callback';
+}
+
+function ScheduleArtwork() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 580 310" className="w-full overflow-visible">
+      <defs>
+        <linearGradient id="bar" x1="0" x2="1" y1="0" y2="0">
+          <stop stopColor="#63d8ef" stopOpacity=".65"/><stop offset="1" stopColor="#4da3da" stopOpacity=".25"/>
+        </linearGradient>
+        <pattern id="grid" width="56" height="42" patternUnits="userSpaceOnUse">
+          <path d="M56 0H0V42" fill="none" stroke="#bceefb" strokeOpacity=".18"/>
+        </pattern>
+      </defs>
+      <g transform="rotate(-9 290 155)">
+        <rect x="-30" y="0" width="670" height="295" fill="url(#grid)"/>
+        {[[4,86,144],[46,154,212],[88,288,177],[130,224,200],[172,108,148],[214,198,177],[256,348,148]].map(([y,x,w])=>
+          <g key={y}>
+            <rect x={x} y={y} width={w} height="32" rx="9" fill={y===130?'var(--color-primary)':'url(#bar)'} />
+            <rect x={x+13} y={y+10} width="4" height="12" rx="2" fill="white" opacity=".85"/>
+            <path d={`M${x+27} ${y+16}h${w*0.38}`} stroke="white" opacity=".48" strokeWidth="4" strokeLinecap="round"/>
+          </g>)}
+        <path d="M314 -16V311" stroke="white" strokeOpacity=".7" strokeDasharray="4 5"/>
+        <circle cx="314" cy="146" r="22" fill="white" opacity=".18"/>
+        <circle cx="314" cy="146" r="12" fill="white"/>
+        <path d="M309 146l3 3 7-7" fill="none" stroke="var(--color-heading)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>
+      </g>
+    </svg>
+  );
+}
+
+export function ProductionLogin() {
+  const query = new URLSearchParams(useLocation().search);
+  const [attempt,retry] = useState(0);
+  const [state,setState] = useState<'checking'|'ready'|'unavailable'>('checking');
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(()=>controller.abort(),8000);
+    let current = true;
+    available(controller.signal).catch(()=>false).then(ok=>{
+      if (current) setState(ok ? 'ready' : 'unavailable');
+    }).finally(()=>window.clearTimeout(timer));
+    return () => { current=false; window.clearTimeout(timer); controller.abort(); };
+  },[attempt]);
+  const action = 'flex min-h-13 w-full items-center justify-center gap-3 rounded-xl bg-heading px-5 py-3.5 text-center text-sm font-bold text-white hover:brightness-110 focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-primary';
+  return (
+    <main className="min-h-dvh grid bg-white lg:grid-cols-[1.04fr_1fr]">
+      <aside aria-hidden="true" className="relative hidden overflow-hidden bg-slate-dark text-white lg:flex lg:flex-col lg:justify-center"
+        style={{backgroundImage:'radial-gradient(ellipse at 80% 65%, #115976, transparent 54%),linear-gradient(135deg,#091c33,transparent)'}}>
+        <div className="mx-auto w-full max-w-[680px]">
+          <div className="px-[13%]">
+            <p className="text-sm font-semibold text-sky-200">Project operations</p>
+            <p className="mt-5 text-[clamp(2rem,3.5vw,3.6rem)] font-semibold tracking-tight leading-[1.13]">From work plans<br/>to approvals.</p>
+          </div>
+          <div className="mt-14"><ScheduleArtwork /></div>
+        </div>
+      </aside>
+      <div className="flex min-w-0 flex-col items-center justify-center px-6 py-12 sm:px-12">
+        <section className="w-full max-w-[404px] [overflow-wrap:anywhere]" aria-labelledby="access-title">
+          <div className="mb-14 flex items-center gap-3">
+            <img src={productConfig.logoUrl} className="h-11 max-w-[45%] object-contain" alt=""/>
+            <span className="text-xl font-bold tracking-tight text-heading">{productConfig.productName}</span>
+          </div>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Sign in</p>
+          <h1 id="access-title" className="mt-3 text-[2rem] leading-tight sm:text-4xl">Welcome back</h1>
+          <p className="mb-8 mt-3 text-base leading-7">Use your work account to access {productConfig.productName}.</p>
+          {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}
+          {query.has('error') && <p className="mb-4 text-sm text-danger" role="alert">Sign-in failed. Check your work account or contact your administrator.</p>}
+          {state==='checking' && <p className="py-4 text-sm" role="status">Checking sign-in availability…</p>}
+          {state==='ready' && <a href={start+'?returnTo=%2F'} className={action}>
+            <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
+          </a>}
+          {state==='unavailable' && <>
+            <p role="alert" className="mb-5 rounded-xl bg-bg-secondary p-4 text-sm leading-6">Single sign-on is unavailable. Try again or contact your administrator.</p>
+            <button type="button" onClick={()=>{resetBackendCheck();setState('checking');retry(v=>v+1);}} className={action}>
+              <RefreshCw size={17} aria-hidden="true"/>Try again
+            </button>
+          </>}
+          <div className="mt-10 flex items-start gap-3 border-t border-border-light pt-6 text-sm leading-6">
+            <ShieldCheck size={19} className="mt-0.5 shrink-0 text-heading" aria-hidden="true"/>
+            <p>Your organization manages sign-in and determines which workspaces you can access.</p>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

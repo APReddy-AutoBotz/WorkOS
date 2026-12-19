@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Production sign-in
+
+[Production sign-in](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) uses the configured work identity and offers a retry when unavailable. Local credentials remain available only in the separate non-production flow.
+
 ## Pilot deployment checks
 
 The [pilot sequence](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment) separates migration, audited session setup and startup. Operators can verify the packaged migration checksums before launch and compare the running app and HTTPS origin with the approved revision, routing inventory and delivery signals.

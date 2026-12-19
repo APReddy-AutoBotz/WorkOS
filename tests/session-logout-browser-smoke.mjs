@@ -13,7 +13,10 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
   await pool.query('update users set password_hash=$1,must_change_password=true where id=$2',
     [`scrypt$${salt}$${scryptSync(password,salt,64).toString('hex')}`, identities.manager.id]);
   await withCommercialApi({databaseUrl,identities}, async ({baseUrl:apiUrl,request}) => {
-    const fixtureServer = await startFixtureServer({root, application: true, apiUrl, modules: {authService: 'src/services/authService.ts'}});
+    // Local password changes are a non-production flow. Keep API authentication
+    // mandatory and exercise the same durable database revocation on logout.
+    const fixtureServer = await startFixtureServer({root, application:true, apiUrl, mode:'test',
+      publicEnv:{VITE_ALLOW_TEST_FALLBACK:'false'}, modules:{authService:'src/services/authService.ts'}});
     let browser;
     try {
       browser = await chromium.launch({headless:true});
