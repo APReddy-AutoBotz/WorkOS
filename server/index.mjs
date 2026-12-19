@@ -166,6 +166,12 @@ const sessionSecret = process.env.API_SESSION_SECRET || 'dev-only-change-me';
 
 const app = express();
 if (isProduction) {
+  // Protect sign-in redirects, preflight, errors and authenticated reads before
+  // any middleware can finish the request. Static assets keep their own policy.
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
   const contentSecurityPolicy = [
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:", "connect-src 'self'",
@@ -212,7 +218,6 @@ if (isProduction) {
   app.use('/api', (req, res, next) => {
     const origin = req.get('origin');
     if (origin !== undefined && origin !== browserOrigin && !safeMethods.has(req.method)) {
-      res.set('Cache-Control', 'no-store');
       return res.status(403).json({code: 'ORIGIN_FORBIDDEN', error: 'Request origin is unavailable for this operation.'});
     }
     return next();

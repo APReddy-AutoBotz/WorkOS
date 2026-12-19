@@ -291,6 +291,7 @@ const closeDiscovery = async () => {
 const beginAuthorization = async () => {
   const discoveryRequestsBeforeAuth = discoveryRequests;
   const response = await fetchWithTimeout(`${serviceOrigin}/api/auth/entra/start`, {redirect: 'manual'}, 1000);
+  assert.equal(response.headers.get('cache-control'), 'no-store', 'Entra redirect must not be stored');
   assert.equal(response.status, 302);
   assert.ok(discoveryRequests > discoveryRequestsBeforeAuth, 'authentication initiation must use configured discovery');
   const authorizationLocation = new URL(response.headers.get('location') || '');
@@ -317,6 +318,7 @@ const assertCallbackRejected = async ({name, claimOverrides, expectedLocation = 
   );
   const location = callback.headers.get('location');
   assert.equal(callback.status, 302, `${name} must terminate through a redirect`);
+  assert.equal(callback.headers.get('cache-control'), 'no-store', name);
   assert.equal(location, expectedLocation,
     `${name} must fail closed at the governed error route. Production server output: ${productionOutputForCallback()}`);
   assert.equal(hasSetCookie(callback.headers, 'workos_session'), false, `${name} must not create a WorkOS session`);
@@ -494,6 +496,7 @@ try {
 
   const identityConfig = await fetchWithTimeout(`${serviceOrigin}/api/auth/entra/config`, {}, 1000);
   assert.equal(identityConfig.status, 200);
+  assert.equal(identityConfig.headers.get('cache-control'), 'no-store');
   const identityConfigBody = await identityConfig.json();
   assert.equal(identityConfigBody.enabled, true);
   assert.equal(identityConfigBody.provider, 'entra');
@@ -508,10 +511,12 @@ try {
   const protectedApi = await fetchWithTimeout(`${serviceOrigin}/api/employees`);
   assert.equal(protectedApi.status, 401, 'anonymous protected API access must remain closed');
   assertBrowserHeaders(protectedApi);
+  assert.equal(protectedApi.headers.get('cache-control'), 'no-store');
 
   const preflight = await fetchWithTimeout(serviceOrigin + '/api/auth/logout', {method: 'OPTIONS',
     headers: {origin: rootOrigin, 'access-control-request-method': 'POST'}}, 1000);
   assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('cache-control'), 'no-store');
   assert.equal(preflight.headers.get('access-control-allow-origin'), rootOrigin);
   assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
   const outside = await fetchWithTimeout(serviceOrigin + '/api/auth/logout', {
@@ -650,6 +655,7 @@ try {
     'x-operation-id': 'caller-selected-callback-operation',
   }}, 2000);
   assert.equal(callback.status, 302);
+  assert.equal(callback.headers.get('cache-control'), 'no-store', 'session redirect must not be stored');
   assert.equal(
     callback.headers.get('location'),
     `${rootOrigin}/auth/entra/complete`,
@@ -664,6 +670,7 @@ try {
   assert.deepEqual(issuedClaims.entraGroups, ['mock-entra-group-employee','mock-entra-group-secondary']);
   const mappedIdentity = await fetchWithTimeout(`${serviceOrigin}/api/auth/me`, {headers:{cookie:issuedSession}}, 2000);
   assert.equal(mappedIdentity.status, 200, 'A callback-issued mapped-only account remains authorized');
+  assert.equal(mappedIdentity.headers.get('cache-control'), 'no-store', 'authenticated identity must not be stored');
   assert.equal((await mappedIdentity.json()).activeRole, 'Admin');
   await pool.query("update entra_group_role_mappings set active=false where group_id='mock-entra-group-employee'");
   const alternativeMapping = await fetchWithTimeout(`${serviceOrigin}/api/auth/me`, {headers:{cookie:issuedSession}}, 2000);

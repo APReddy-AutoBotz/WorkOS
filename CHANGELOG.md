@@ -1,5 +1,9 @@
 # Changelog
 
+## Hosted API privacy
+
+Production API responses now tell browsers and proxies not to store sign-in redirects, session data or protected responses. See [verification and recovery](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-api-cache-policy).
+
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
 ## Hosted database startup

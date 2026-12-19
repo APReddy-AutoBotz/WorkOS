@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Hosted API response caching
+
+WOS-01, WOS-08 and WOS-09. WOS-NFR-SEC-003 and WOS-NFR-SEC-009. [Production API middleware](../../server/index.mjs) applies the [no-store policy](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-api-cache-policy) before CORS or routing. The [production identity test](../../tests/production-identity-smoke.mjs) checks preflight, anonymous denial, identity configuration, authorization redirects, accepted and rejected callbacks and the authenticated profile.
+
 ## Hosted database startup
 
 WOS-01, WOS-08 and WOS-09. WOS-OPS-001/002, WOS-NFR-SEC-001 and WOS-NFR-RELSE-002. [Production startup](../../server/start-production.mjs) supports an explicit [managed database verification mode](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-managed-database-at-startup). [PostgreSQL](../../tests/delivery-health-postgres.mjs), [configuration](../../tests/runtime-environment-smoke.mjs) and [production identity tests](../../tests/production-identity-smoke.mjs) exercise empty, unknown and unverified ledgers, startup refusal and session policy enforcement.

@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Check the API cache policy
+
+Keep caching disabled for the entire production `/api` route at each proxy. Preserve the origin's `Cache-Control: no-store` header on successful, redirected and failed requests. Leave the separate caching rules for versioned static files intact.
+
+Before enabling the pilot, compare headers at the origin and the public URL for sign-in configuration, a sign-in redirect without following it, an anonymous employee request and a signed-in profile. Repeat the profile request after logout without the cookie and require denial. Retain only route names, status codes and cache directives. Never record callback parameters, cookies or authorization URLs. On a mismatch, close the public API route, purge affected caches and check for exposure before reopening. Keep the proxy rule in place if rolling back the application.
+
 ## Verify a managed database at startup
 
 For a dedicated PostgreSQL database, run the reviewed image's `node server/migrate.mjs` separately using the migration role during a write freeze. Protect the backup and validate the restore first. Complete the [pilot deployment checks](#verify-a-pilot-deployment), including the audited session lifetime. Use a session connection, verified TLS, a trusted CA and the expected database name. Confirm that `public` is the current application schema. Do not use the migration owner as the application login.
