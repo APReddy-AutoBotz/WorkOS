@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Hosted database startup
+
+WOS-01, WOS-08 and WOS-09. WOS-OPS-001/002, WOS-NFR-SEC-001 and WOS-NFR-RELSE-002. [Production startup](../../server/start-production.mjs) supports an explicit [managed database verification mode](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-managed-database-at-startup). [PostgreSQL](../../tests/delivery-health-postgres.mjs), [configuration](../../tests/runtime-environment-smoke.mjs) and [production identity tests](../../tests/production-identity-smoke.mjs) exercise empty, unknown and unverified ledgers, startup refusal and session policy enforcement.
+
 ## Production sign-in
 
 WOS-ORG-005 and WOS-NFR-UX-001/002. The [default vector mark](../../public/workos-mark.svg) is independent of the configured product name. [Browser tests](../../tests/production-frontend-browser.mjs) check rendering at 16, 28 and 44 pixels and replacement by configured branding.

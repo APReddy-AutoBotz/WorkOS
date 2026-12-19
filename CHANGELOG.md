@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Hosted database startup
+
+After a separate migration job, a [hosted API](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-managed-database-at-startup) can verify the complete packaged migration ledger without schema changes. Existing installations retain automatic migration by default.
+
 ## Production sign-in
 
 The default [product mark](public/workos-mark.svg) uses a white backing for contrast on dark browser tabs. Administrators can still supply separate marks. [Verify the deployed identity](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) after updating.

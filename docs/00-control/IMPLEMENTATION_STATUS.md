@@ -42,6 +42,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) · [Verify reporting and integration evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) |
 | Report discovery | [Verify scoped report discovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery) |
 | Production sign-in | [Verify production sign-in](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) |
+| Hosted database startup | [Verify a managed database at startup](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-managed-database-at-startup) |
 | Pilot deployment | [Verify a pilot deployment](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment) |
 | Pilot source reconciliation | [Verify historical import results](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-historical-import-results) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |

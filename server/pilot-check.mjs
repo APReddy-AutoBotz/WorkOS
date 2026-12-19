@@ -1,18 +1,17 @@
 import {createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 import {validateRuntimeEnvironment} from './environment.mjs';
 import {getGovernedAppUrls} from './identity-discovery.mjs';
 import {databaseConnectionOptions} from './database-connection.mjs';
-import {getMigrationManifest} from './migration-runner.mjs';
+import {verifyLedger} from './migration-runner.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
 import {readBoundedBody} from './bounded-response.mjs';
 import {readDeliveryHealth, readCommercialRiskHealth} from './delivery-health.mjs';
 import {readRoutingInventory, reconcileCommercialSources} from './modules/commercial-drafting/risk-routing-check.mjs';
 
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+export {verifyLedger};
 const requireCheck = condition => {
   if (!condition) throw new Error('Pilot check failed');
 };
@@ -30,19 +29,6 @@ export async function approvedInventory(input, expected) {
   const inventory = await readRoutingInventory(measured(), {reconcile:true});
   requireCheck(hash.digest('hex') === expected);
   return inventory;
-}
-
-export async function verifyLedger(client) {
-  const manifest = await getMigrationManifest();
-  const {rows} = await client.query('select id, checksum from public.schema_migrations');
-  const entries = new Map(rows.map(row => [row.id, row.checksum]));
-  requireCheck(rows.length === manifest.length && entries.size === manifest.length);
-  // Null legacy checksums need separate review. Never backfill them to obtain a pass.
-  for (const {id, file, baseline} of manifest) {
-    const path = new URL(baseline ? file : 'migrations/' + file, import.meta.url);
-    requireCheck(entries.get(id) === sha256(await readFile(path)));
-  }
-  return {migrationLevel:manifest.at(-1).id, checked:manifest.length};
 }
 
 export async function verifyServing(origin, expected, request = fetch) {

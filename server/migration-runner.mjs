@@ -55,6 +55,46 @@ export const getMigrationManifest = async ({rootDir = serverDir} = {}) => {
   ];
 };
 
+// The startup and operator checks must agree on the exact packaged SQL.
+// Missing legacy checksums require separate review. Never backfill them here.
+export async function verifyLedger(client) {
+  const manifest = await getMigrationManifest();
+  const {rows} = await client.query('select id, checksum from public.schema_migrations');
+  const entries = new Map(rows.map(row => [row.id, row.checksum]));
+  const invalid = () => Object.assign(new Error('Installed migration ledger does not match this build.'), {
+    code: 'MIGRATION_LEDGER_INVALID',
+  });
+  if (rows.length !== manifest.length || entries.size !== manifest.length) throw invalid();
+  for (const {id, file, baseline} of manifest) {
+    const path = join(serverDir, baseline ? '' : 'migrations', file);
+    if (entries.get(id) !== sha256(await readFile(path))) throw invalid();
+  }
+  return {migrationLevel:manifest.at(-1).id, checked:manifest.length};
+}
+
+export async function verifyInstalledSchema({databaseUrl, sslMode, sslRootCert}) {
+  const client = new pg.Client({
+    ...databaseConnectionOptions({databaseUrl, sslMode, sslRootCert}),
+    connectionTimeoutMillis: 10000, statement_timeout: 10000, query_timeout: 12000,
+  });
+  try {
+    await client.connect();
+    await client.query('begin isolation level read committed read only');
+    // As in the pilot check, refuse an RLS-filtered result instead of accepting a partial ledger.
+    await client.query('set local row_security = off');
+    // Wait for an in-flight migration before taking the ledger snapshot.
+    await client.query('select pg_advisory_xact_lock_shared($1, $2)', [MIGRATION_LOCK_NAMESPACE, MIGRATION_LOCK_ID]);
+    const {rows} = await client.query("select current_schema() = 'public' as expected_schema");
+    if (!rows[0]?.expected_schema) throw new Error('Unexpected application schema.');
+    const report = await verifyLedger(client);
+    await client.query('commit');
+    return report;
+  } finally {
+    // A dedicated connection releases the transaction and lock on every failure.
+    await client.end();
+  }
+}
+
 export const getMigrationStatus = async (queryable, {rootDir = serverDir} = {}) => {
   const expected = await getMigrationManifest({rootDir});
   const result = await queryable.query('select id, checksum from schema_migrations');

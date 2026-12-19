@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomBytes, randomUUID} from 'node:crypto';
 import {verifyLedger} from '../server/pilot-check.mjs';
+import {verifyInstalledSchema} from '../server/migration-runner.mjs';
 import {spawnSync} from 'node:child_process';
 import {readDeliveryHealth, readCommercialRiskHealth} from '../server/delivery-health.mjs';
 import {checkRoster, coverageSummary, routingCommand} from './support/check-risk-routing.mjs';
@@ -42,6 +43,13 @@ async function verifyPilotPreflight(pool,databaseUrl) {
   const client = await pool.connect();
   try {
     await client.query('begin');
+    const reader = 'ledger_reader_' + randomBytes(8).toString('hex');
+    await client.query('create role ' + reader);
+    await client.query('grant usage on schema public to ' + reader);
+    await client.query('grant select (id,checksum) on public.schema_migrations to ' + reader);
+    await client.query('set local role ' + reader);
+    assert.deepEqual(await verifyLedger(client),report.ledger);
+    await client.query('reset role');
     for (const value of [null,'0'.repeat(64)]) {
       await client.query('update schema_migrations set checksum=$1 where id=$2',[value,report.ledger.migrationLevel]);
       await assert.rejects(verifyLedger(client));
@@ -85,7 +93,18 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(missingRiskSchema.status, 1);
   assert.equal(missingRiskSchema.stdout, '');
   assert.deepEqual(JSON.parse(missingRiskSchema.stderr), {error: 'DELIVERY_HEALTH_UNAVAILABLE'});
+  const verify = () => verifyInstalledSchema({databaseUrl, sslMode:'disable'});
+  await assert.rejects(verify(), {code:'42P01'});
+  assert.equal((await pool.query("select to_regclass('public.schema_migrations') as ledger")).rows[0].ledger, null);
   await migrateCommercialDatabase(pool);
+  const installed = await verify();
+  const saved = await pool.query('select id, checksum from schema_migrations order by id');
+  assert.equal(installed.checked, saved.rowCount);
+  assert.equal(installed.migrationLevel, saved.rows.at(-1).id);
+  await pool.query("insert into schema_migrations(id) values ('unknown_fixture')");
+  await assert.rejects(verify(), {code:'MIGRATION_LEDGER_INVALID'});
+  await pool.query("delete from schema_migrations where id='unknown_fixture'");
+  assert.deepEqual((await pool.query('select id, checksum from schema_migrations order by id')).rows,saved.rows);
   await verifyPilotPreflight(pool,databaseUrl);
   const empty = coverageSummary(databaseUrl,scope);
   assert.equal(empty.complete,false);

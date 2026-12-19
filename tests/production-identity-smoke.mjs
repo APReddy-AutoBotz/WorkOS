@@ -52,6 +52,7 @@ const serviceOrigin = `http://127.0.0.1:${positivePort}`;
 const rootOrigin = 'https://app.example.test';
 const entraAuthority = 'https://login.microsoftonline.com';
 const testKeys = [
+  'WORKOS_STARTUP_SCHEMA',
   'PORT',
   'NODE_ENV',
   'APP_MODE',
@@ -403,9 +404,22 @@ try {
   }));
 
   await pool.query('insert into deployment_session_policy(lifetime_ms) values (28800000) on conflict (singleton) do update set lifetime_ms=excluded.lifetime_ms');
+  // A legacy entry without a checksum would be skipped by the normal migrator.
+  // The hosted verifier must refuse it before opening the application port.
+  const baseline = (await pool.query('select id, checksum from schema_migrations order by id limit 1')).rows[0];
+  try {
+    await pool.query('update schema_migrations set checksum=null where id=$1',[baseline.id]);
+    await assertStartupFailure({
+      name:'unverified-hosted-schema', port:positivePort + 16,
+      overrides:{WORKOS_STARTUP_SCHEMA:'verify'}, expected:/Production startup blocked: .*MIGRATION_LEDGER_INVALID/,
+    });
+    assert.equal((await pool.query('select checksum from schema_migrations where id=$1',[baseline.id])).rows[0].checksum,null);
+  } finally {
+    await pool.query('update schema_migrations set checksum=$2 where id=$1',[baseline.id,baseline.checksum]);
+  }
   results.push(await assertStartupFailure({
     name: 'session-lifetime-mismatch', port: positivePort + 16,
-    overrides: {API_SESSION_TTL_HOURS: '4'}, expected: /must match the audited database policy/,
+    overrides: {API_SESSION_TTL_HOURS: '4', WORKOS_STARTUP_SCHEMA:'verify'}, expected: /must match the audited database policy/,
   }));
 
   const beforeUsers = Number((await pool.query('select count(*)::int as count from users')).rows[0].count);
@@ -415,6 +429,7 @@ try {
 
   const environment = cleanEnvironment({
     PORT: positivePort,
+    WORKOS_STARTUP_SCHEMA: process.argv.includes('--verify-hosted-schema') ? 'verify' : 'migrate',
     APP_URL: rootOrigin,
     ENTRA_REDIRECT_URI: `${rootOrigin}/api/auth/entra/callback`,
   });

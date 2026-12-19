@@ -2,7 +2,7 @@ import 'dotenv/config';
 import {getGovernedAppUrls, loadEntraOpenIdConfiguration} from './identity-discovery.mjs';
 import {createIdentityProviderReadinessMonitor, setIdentityProviderAvailability} from './identity-readiness.mjs';
 import {validateRuntimeEnvironment} from './environment.mjs';
-import {formatSafeMigrationFailure, runMigrations} from './migration-runner.mjs';
+import {formatSafeMigrationFailure, runMigrations, verifyInstalledSchema} from './migration-runner.mjs';
 
 process.env.NODE_ENV = 'production';
 process.env.APP_MODE = 'production';
@@ -55,7 +55,12 @@ identityReadinessTimer.unref();
 
 let migrationsReady = false;
 try {
-  await runMigrations({databaseUrl: runtimeEnvironment.databaseUrl, sslMode: runtimeEnvironment.pgSslMode, sslRootCert: runtimeEnvironment.pgSslRootCert});
+  const prepareSchema = runtimeEnvironment.startupSchema === 'verify' ? verifyInstalledSchema : runMigrations;
+  await prepareSchema({
+    databaseUrl: runtimeEnvironment.databaseUrl,
+    sslMode: runtimeEnvironment.pgSslMode,
+    sslRootCert: runtimeEnvironment.pgSslRootCert,
+  });
   migrationsReady = true;
 } catch (error) {
   console.error(`Production startup blocked: ${formatSafeMigrationFailure(error)}`);

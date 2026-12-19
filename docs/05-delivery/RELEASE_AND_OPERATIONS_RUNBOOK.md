@@ -1,5 +1,15 @@
 # WorkOS Release and Operations Runbook
 
+## Verify a managed database at startup
+
+For a dedicated PostgreSQL database, run the reviewed image's `node server/migrate.mjs` separately using the migration role during a write freeze. Protect the backup and validate the restore first. Complete the [pilot deployment checks](#verify-a-pilot-deployment), including the audited session lifetime. Use a session connection, verified TLS, a trusted CA and the expected database name. Confirm that `public` is the current application schema. Do not use the migration owner as the application login.
+
+Set `WORKOS_STARTUP_SCHEMA=verify` on the hosted API. The running role needs read access to the migration ledger and the usual application permissions. This setting does not grant permissions, validate every table definition or disable the separate migration job. Compose still starts its migration service with the configured database URL. Use separate jobs and role-specific configuration for split credentials.
+
+The API waits on the shared migration lock in a read-only transaction and verifies the exact packaged IDs and checksums. A missing, unknown, changed or unverified entry, wrong schema or lock timeout stops startup. Check the image digest, database target and migration job before retrying. Do not backfill historical checksums. Test a successful start with `node tests/production-identity-smoke.mjs --verify-hosted-schema` on disposable local PostgreSQL. Verify readiness and access denials again on the deployed URL.
+
+Omitting the variable retains the existing `migrate` behavior. An explicit blank or unknown value is rejected. For rollback, suspend traffic and restore the last verified image and compatible database together. Keep the restricted role in place and resolve drift before resuming.
+
 ## Verify production sign-in
 
 On an unbranded deployment, check the default mark in a fresh tab, on the sign-in screen and in both navigation widths. Check light and dark browser chrome. Verify that a configured logo, compact mark and favicon each take precedence on their intended surface. Confirm the configured name fits a phone screen and is announced only once beside the image. If needed, restore the prior frontend bundle and refresh cached icons. No brand configuration or database changes are needed.
