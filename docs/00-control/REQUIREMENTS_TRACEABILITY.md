@@ -1332,6 +1332,10 @@ WOS-INV-002 managed-service approval. Migration 082y and the commercial drafting
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-INV-006 and WOS-INV-007 are covered for service-unit export and confirmation by migration `082z_wos06_service_unit_invoice_export.sql` and the finance journey in `tests/commercial-drafting-journey-browser-smoke.mjs`. WOS-INV-004 full-line service-unit credits use migration `083_wos06_service_unit_corrections.sql` and the same finance journey to verify reviewer independence, signed amounts, replay and original artifact lineage.
 
+## Contract version comparison
+
+WOS-CTR-001/003, WOS-IAM-005 and WOS-NFR-UX-001/002/005. The [drafting fixture](../../tests/commercial-drafting-browser-smoke.mjs) covers local search, no current terms, keyboard navigation and reflow. The [PostgreSQL journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks both exact values after a future revision. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-contract-directory).
+
 ## Managed-service fixed-period contract terms
 
 WOS-COM-010 and the fixed-period source prerequisite of WOS-INV-001 use migration `084_wos06_service_period_charge_terms.sql`. The commercial drafting browser journey exercises capture, version history, inheritance, explicit removal, scope denial and invalid schedules. See [charge approval](#closed-managed-service-charge-decisions) and [billing registration](#approved-fixed-period-billing-registration).
