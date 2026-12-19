@@ -4,6 +4,10 @@
 
 WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).
 
+## Pilot source reconciliation
+
+WOS-01, WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007/009. [Historical verifier](../../scripts/verify-source-import.mjs), [source scanner and adversarial fixtures](../../scripts/scan-bootstrap.mjs) and [current templates](../../tests/import-template-smoke.mjs) cover separate questions in [#3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3). [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-historical-import-results).
+
 ## Onboarding CSV examples
 
 WOS-CORE-007, WOS-ORG-010 and WOS-OPS-008/009. The [template check](../../tests/import-template-smoke.mjs) validates all five sample layouts and keeps credentials, external identity bindings and elevated roles out of employee examples. [Handover procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples).
@@ -39,6 +43,10 @@ WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 an
 ## Commercial and invoice read access
 
 WOS-IAM-003/004/005, WOS-INV-002, WOS-GOV-002 and WOS-NFR-SEC-004. [Production review checks](../../tests/support/production-review-access.mjs) verify role change audit records, the direct assignment requirement, foreign scope rejection, read-only UI and API behavior and grant revocation. [Operating procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access).
+
+## Pilot routing reconciliation
+
+WOS-07, WOS-INT-004, WOS-OPS-006 and WOS-NFR-OBS-003/006. [Delivery monitoring tests](../../tests/delivery-health-postgres.mjs) cover malformed lists, limits and restricted readers. The [commercial journey](../../tests/service-effort-reconciliation-postgres-smoke.mjs) checks equal-count substitution, missing policy and foreign scope. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list).
 
 ## Commercial delivery coverage
 

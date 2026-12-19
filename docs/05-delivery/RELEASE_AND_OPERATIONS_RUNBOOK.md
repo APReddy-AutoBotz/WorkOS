@@ -60,6 +60,16 @@ node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/reporting-jobs.json
 
 Require 13 successful jobs, the reviewed step digest, 26 distinct successful steps, all 13 event and policy pairs, five reporting and integration groups and ten leakage signals. Check that each linked test ran under the cited parent step. The verifier checks the reviewed pairings and step results. It cannot infer which assertions ran inside a step. Repeat the review if any source, step or scope changes. If a citation is incorrect, withdraw the affected evidence and correct the record through review. Retain the original receipt. No database rollback is required.
 
+## Verify historical import results
+
+Use a restricted WorkOS clone containing the retained objects for [the original import](https://github.com/APReddy-AutoBotz/WorkOS/commit/590bc6a6d28ac185e4c4a0dd486649f3a8c9cc60). From the current checkout run `node scripts/verify-source-import.mjs`. The command reads local commercial Git objects only. Missing objects or a mismatch stop verification. Do not check out historical examples into a pilot. The original PR branch is outside the squash ancestry.
+
+Confirm 125 additions, including 118 matching manifest results and seven named files beyond the manifest targets. Of the 118, 62 result hashes differ from their recorded source hashes. None of the additions match the 82 distinct excluded payloads. The three withdrawn employee rows must match the blocked fingerprints. Changed manifest, missing file, substitute result and extra path checks run in memory.
+
+Run `npm run test:bootstrap-scan -- --self-test` and `node tests/import-template-smoke.mjs` on the proposed build. Withhold the package on a match or scan failure. Replace stale handover copies with the validated templates and repeat the checks. The retired-row check covers intact lines, including line-ending changes and surrounding whitespace, within the scanner roots. Edited or re-encoded records still require review.
+
+Keep the historical content decision and reference write history open in [#3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3). Neither matching bytes nor a read-only checkout proves both claims. A rollback must retain the distribution hold until equivalent manual checks pass. No data conversion is involved.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
@@ -241,6 +251,20 @@ Deploy the server before the web bundle. The POST page reader has no write side 
 Run `npm run test:standard-profile-browser` with disposable fixtures. Delay the terminology response, select a region, type a client name into a new entry or search the approval queue. Release the response. Expect the updated label with the same selection, input and focus. Check that the dashboard report and initial approval page each load once.
 
 Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. These workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.
+
+## Verify the approved commercial source list
+
+For each legal entity, prepare the full approved inventory using the [mandatory routing input](#verify-mandatory-commercial-routing). Include every fixed-fee and managed-service engagement, purchase order and retainer version, including unused and historical sources. Obtain it independently of the database being tested. Store its digest and approval separately. Protect both the input and the output.
+
+```sh
+node server/delivery-health.mjs --commercial-reconcile < protected-inventory.json
+```
+
+Use the authorized routing operator and a single UTF-8 file per scope. Reconciliation accepts 1 to 10,000 distinct kind and source pairs within 1 MiB. Do not split a scope into partial lists. Larger inventories require an independent full comparison. The existing per-source diagnostic keeps its 100-row and 64 KiB limits.
+
+Exit 0 requires exact membership and all three duties for every stored source. Exit 2 means hold the pilot. For each kind, `missingFromScope` counts approved entries absent from storage, while `missingFromRoster` counts stored entries absent from the approved list. Equal totals can conceal both. Review policy and recipient counts independently. Exit 1 means no usable sample, including restricted access, timeout or invalid input. The command cannot verify named people, role separation, provider delivery or completeness of the approved list.
+
+Preserve the revision and sampled counts, correct the discrepancy through authorized workflows and repeat before release. If rolling back the command, retain the hold until a separate full comparison and routing check succeed. No message is sent and no data migration is needed.
 
 ## Verify delivery commands
 
