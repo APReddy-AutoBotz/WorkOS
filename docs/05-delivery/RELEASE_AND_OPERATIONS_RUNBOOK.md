@@ -50,6 +50,12 @@ The scanner verifies the [import manifest](../00-control/SOURCE_IMPORT_MANIFEST.
 
 On failure, restore missing inputs from the reviewed source, remove unexpected links from the proposed change or resolve the flagged content through review. Investigate any manifest change against [provenance](../../PROVENANCE.md) before changing a pin. A previous scanner can miss files. If a tooling rollback is necessary, hold release until coverage is verified. No database or runtime rollback is required.
 
+## Verify scoped report discovery
+
+Open Reports Center or Import / Export → Data Exports. Check the displayed organization and legal entity before downloading. Search and category choices narrow the list of authorized reports. They do not filter rows inside the CSV. Use the arrow keys to change category or Reset filters to return focus to search.
+
+Run `npm run test:project-import-ui-browser` with the browser fixture server. Verify the category list omits inaccessible reports, the controls pause during a download, and an export receipt remains visible after filtering. Changing scope clears the filters and receipt. On an uncertain outcome check the original scope's export history before retrying. Reverting the catalog UI leaves export authorization, audit records and schema unchanged.
+
 ## Verify a native controller review
 
 1. Run `node .github/scripts/test-workos-continuous-controller.cjs` from the reviewed checkout. Require a clean read-only controller validation run for changes to the controller, its policy or workflows.

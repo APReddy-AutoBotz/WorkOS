@@ -70,6 +70,10 @@ The [release threat model](docs/02-architecture/SECURITY_ARCHITECTURE.md#release
 
 Audit Trail preserves zero, false and empty strings in new change records. The [review panel and CSV exports](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-mutation-and-audit-evidence) distinguish a saved empty string from an absent snapshot. Existing audit records remain unchanged.
 
+## Report discovery
+
+Search the Reports Center or the export tab by name, description or category. The latest export result stays visible when the list changes. [Verify scoped report discovery](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery).
+
 ## Source verification
 
 The [source check](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) now stops packaging checks on incomplete source inputs, linked entries, changed import evidence or matches to excluded content in the declared scan. The [provenance record](PROVENANCE.md#6-import-evidence) identifies the import, review and integrated revisions.

@@ -38,6 +38,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Organization setup checks | [Verify organization setup checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-organization-setup-checks) |
 | PostgreSQL capacity | [Verify PostgreSQL connection capacity](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) |
 | Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) · [Verify reporting and integration evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) |
+| Report discovery | [Verify scoped report discovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |
 | Notification center | [Review protected delivery history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) |
 | Commercial notice handover | [Verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) · [Compare the full stored inventory](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) |
