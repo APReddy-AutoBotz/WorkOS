@@ -1,3 +1,4 @@
+import {containsRetiredExample, retiredRowCount} from './retired-import-examples.mjs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -205,6 +206,7 @@ for (const file of [...new Set(files)].sort()) {
   const bytes = await readFile(file);
   if (matchesExclusion(bytes, excludedHashes)) failures.push(`excluded import content: ${relative}`);
   const text = bytes.toString('utf8');
+  if (containsRetiredExample(text)) failures.push(`retired employee example: ${relative}`);
   const credentialText = decodeTextEscapes(text);
   if (!isRetainedTestPath(relative) && credentialText.includes(TEST_ONLY_PASSWORD)) {
     failures.push(`test-only plaintext outside retained tests: ${relative}`);
@@ -335,6 +337,13 @@ if (selfTest) {
     await runFixture('shared-legacy-copy', { 'shared/caption.mjs': "export const label = 'Authorized Internal Access';" }, false);
     await runFixture('shared-runtime-brand', { 'shared/caption.mjs': "export const label = 'WorkOS';" }, false);
     await runFixture('escaped-product-name', { 'server/label.mjs': String.raw`export const title = 'W\u006frkOS';` }, false);
+    const row = 'synthetic,'.repeat(19) + 'retired';
+    const withdrawn = new Set([sha256(row)]);
+    for (const copy of [row, 'header\r\n' + row + '\r\n', '\uFEFF' + row, 'sample\n ' + row + ' \nother']) {
+      assert.ok(containsRetiredExample(copy, withdrawn));
+    }
+    assert.ok(!containsRetiredExample(row + '-other', withdrawn));
+    assert.equal(retiredRowCount, 3);
     const forbidden = new Set([sha256('synthetic exclusion\n'), sha256(Buffer.from([0xff, 0x00]))]);
     assert.ok(matchesExclusion(Buffer.from('synthetic exclusion\n'), forbidden));
     assert.ok(matchesExclusion(Buffer.from('synthetic exclusion\r\n'), forbidden));
@@ -382,4 +391,4 @@ if (selfTest) {
   console.log(JSON.stringify({ status: 'passed', check: 'adversarial-fixtures' }));
 }
 console.log(JSON.stringify({status:'passed', filesScanned:files.length, excludedRows:excluded.length,
-  distinctExcludedHashes:excludedHashes.size, roots:[...scanRoots, ...rootFiles]}, null, 2));
+  distinctExcludedHashes:excludedHashes.size, retiredEmployeeRows:retiredRowCount, roots:[...scanRoots, ...rootFiles]}, null, 2));
