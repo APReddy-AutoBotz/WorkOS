@@ -223,6 +223,26 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     await page.getByRole('button', {name: 'Try again'}).click();
     const weeklyTile = page.getByText('Weekly actual', {exact: true}).locator('..');
     await weeklyTile.getByText('10%', {exact: true}).waitFor();
+    const totals = page.getByRole('region', {name: 'Portfolio totals', exact: true});
+    const originalViewport = page.viewportSize();
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({width, height: 850});
+      assert(await totals.evaluate(el => {
+        const labels = [...el.querySelectorAll('dt')];
+        const accent = getComputedStyle(el.querySelector('dt')).color;
+        const heading = getComputedStyle(document.querySelector('main h1')).color;
+        return labels.length === 4 && accent !== heading && labels.every(label =>
+          getComputedStyle(label).color === accent && label.scrollWidth <= label.clientWidth &&
+          getComputedStyle(label.nextElementSibling).color === heading &&
+          getComputedStyle(label.querySelector('svg')).color === accent);
+      }), 'portfolio labels, icons and values at ' + width);
+    }
+    await page.setViewportSize(originalViewport);
+    const brandOverride = await page.addStyleTag({content: ':root { --color-primary: #643281 !important; }'});
+    assert(await totals.locator('dt').evaluateAll(labels => labels.length === 4 && labels.every(label =>
+      getComputedStyle(label).color === 'rgb(100, 50, 129)' &&
+      getComputedStyle(label.nextElementSibling).color !== 'rgb(100, 50, 129)')));
+    await brandOverride.evaluate(el => el.remove());
     await page.getByText(`1 of ${weekly.overall.eligible} measured`, {exact: true}).first().waitFor();
     await page.getByText('Weeks ending by ' + weekly.sourceDate + ' UTC', {exact: true}).waitFor();
     const reviewWeekly = page.getByRole('link', {name: 'Review weekly actuals'});
@@ -323,6 +343,27 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     assert.equal(await page.locator('#directory-status').inputValue(), 'Active');
     await page.locator('select:has(option[value="director-journey"]:checked)').waitFor();
     await verifyDashboardStaffing({pool, page, request, browserUrl, otherScope, projectId: project.id, employeeId: employee.id});
+    for (const [path, control] of [
+      ['/employees', 'Add Employee'], ['/allocations', 'Overlap worker'], ['/approvals', 'Pending'],
+      ['/admin/retention', 'Retention rules'],
+    ]) {
+      await page.goto(browserUrl + path);
+      if (path === '/allocations') await page.getByLabel(control, {exact:true}).waitFor();
+      else await page.getByText(control, {exact:true}).first().waitFor();
+      for (const width of [320, 390, 768]) {
+        await page.setViewportSize({width, height: 820});
+        if (path === '/admin/retention') {
+          const fields = page.getByRole('group', {name: 'Retention rules'}).locator('input');
+          assert.equal(await fields.count(), 10);
+          assert(await fields.evaluateAll(inputs => inputs.every(input => {
+            const rect = input.getBoundingClientRect();
+            return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+          })), 'retention controls fit at ' + width);
+        }
+        assert(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth),
+          path + ' should fit at ' + width);
+      }
+    }
     console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped import receipts and a snapshot-bound weekly CSV.');
   } finally {
     await browser.close();

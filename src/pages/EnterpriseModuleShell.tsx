@@ -41,7 +41,7 @@ export const EnterpriseModuleShell = ({
       <Card className="p-6">
         <div className="flex flex-col gap-5 md:flex-row md:items-start md:justify-between">
           <div className="flex gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-primary">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary-strong">
               <Icon size={24} />
             </div>
             <div>
@@ -69,7 +69,7 @@ export const EnterpriseModuleShell = ({
         ))}
       </div>
 
-      <Card className="border-primary/20 bg-orange-50 p-5">
+      <Card className="border-primary/20 bg-primary-soft p-5">
         <p className="text-[10px] font-black uppercase tracking-widest text-primary">Next Milestone</p>
         <p className="mt-2 text-sm font-bold leading-relaxed text-heading">{nextMilestone}</p>
       </Card>

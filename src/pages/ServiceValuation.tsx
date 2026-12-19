@@ -225,7 +225,7 @@ export function ServiceValueReceipt({context,source}:{context:CommercialDrafting
     </button>
     {busy && <p role="status" className="text-sm text-slate-600">Verifying operational value…</p>}
     {value && <dl className="rounded-lg bg-slate-50 px-3 py-2 tabular-nums [overflow-wrap:anywhere]">
-      <dt className="text-xs font-medium text-slate-600">Operational management value</dt>
+      <dt className="text-xs font-semibold text-primary-strong">Operational management value</dt>
       <dd className="mt-1 text-xl font-semibold tracking-tight text-heading">{value.currency} {value.amount}</dd>
       <dt className="sr-only">Source</dt>
       <dd className="mt-1 text-sm text-slate-700">{'quantity' in value

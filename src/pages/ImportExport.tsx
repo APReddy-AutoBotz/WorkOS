@@ -1192,7 +1192,7 @@ export const ImportExport = () => {
       </div>
 
       {lastResult && (
-        <div className="mb-8 bg-orange-50 border border-primary/20 rounded-2xl px-5 py-4 text-xs font-bold text-heading flex flex-wrap items-center justify-between gap-4">
+        <div className="mb-8 bg-primary-soft border border-primary/20 rounded-2xl px-5 py-4 text-xs font-bold text-heading flex flex-wrap items-center justify-between gap-4">
           <div role="status" className="min-w-0 flex-1">
             <span>{lastResult}</span>
             <ImportFailureReferences references={failureReferences} />
@@ -1262,7 +1262,7 @@ export const ImportExport = () => {
                       >
                          <Download size={14} className="text-primary" /> Template
                       </button>
-                      <label className="focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-heading flex items-center justify-center gap-2 py-3 bg-white border-2 border-dashed border-slate-200 hover:border-primary/50 hover:bg-orange-50 rounded-xl text-[10px] font-bold uppercase tracking-widest text-primary transition-all cursor-pointer">
+                      <label className="focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-heading flex items-center justify-center gap-2 py-3 bg-white border-2 border-dashed border-slate-200 hover:border-primary/50 hover:bg-primary-soft rounded-xl text-[10px] font-bold uppercase tracking-widest text-primary-strong transition-all cursor-pointer">
                          <Upload size={14} /> Dry Run CSV
                          <input
                           type="file"

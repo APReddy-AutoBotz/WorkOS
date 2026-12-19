@@ -20,7 +20,7 @@ export function OwnPeriodCapacity({capacity}: {capacity: CapacityResult}) {
     <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200 lg:grid-cols-5">
       {metrics.map(([label, value], i) => (
         <div key={label} className={i === 0 ? 'col-span-2 bg-heading p-4 text-white lg:col-span-1' : 'bg-white p-4 text-heading'}>
-          <dt className="text-xs font-semibold">{label}</dt>
+          <dt className={i === 0 ? "text-xs font-semibold" : "metric-label text-xs"}>{label}</dt>
           <dd className="mt-1 text-lg font-bold tabular-nums">{hours(value)}</dd>
         </div>
       ))}

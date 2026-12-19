@@ -67,7 +67,7 @@ export const PageHeader = ({ title, subtitle, breadcrumb, actions }: PageHeaderP
                         {label}
                       </Link>
                     ) : (
-                      <span aria-current={current ? 'page' : undefined}>{label}</span>
+                      <span className={current ? 'font-semibold text-primary-strong' : undefined} aria-current={current ? 'page' : undefined}>{label}</span>
                     )}
                   </li>
                 );

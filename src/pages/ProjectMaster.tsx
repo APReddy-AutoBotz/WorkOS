@@ -1,3 +1,4 @@
+import {MetricCard} from '../components/ui/MetricCard';
 import {matchesProjectRegister,operationalRegisterCsv,operationalRegisterData,projectRegistryResources} from '../../shared/operational-registers.mjs';
 import {useOperationalRegisterExport} from '../services/operationalRegisterExport';
 import {ApiClientError} from '../services/apiClient';
@@ -177,10 +178,10 @@ export const ProjectMaster = () => {
     const allocatedFte = currentAllocations.reduce((sum, allocation) => sum + allocation.percentage / 100, 0);
 
     return [
-      { label: 'Active Projects', value: active.length, icon: Briefcase, color: 'text-primary' },
-      { label: 'Staffed Projects', value: staffedProjects, icon: Users, color: 'text-heading' },
-      { label: 'Allocated FTE', value: allocatedFte.toFixed(1), icon: Users, color: 'text-heading' },
-      { label: 'Pipeline', value: filteredProjects.filter(p => p.status === 'Proposed').length, icon: Layers, color: 'text-blue-600' }
+      { label: 'Active Projects', value: active.length, icon: Briefcase },
+      { label: 'Staffed Projects', value: staffedProjects, icon: Users },
+      { label: 'Allocated FTE', value: allocatedFte.toFixed(1), icon: Users },
+      { label: 'Pipeline', value: filteredProjects.filter(p => p.status === 'Proposed').length, icon: Layers }
     ];
   }, [filteredProjects, allocations, currentDate]);
 
@@ -232,19 +233,23 @@ export const ProjectMaster = () => {
         actions={
           <div className="flex bg-white border border-border-light rounded-lg p-1 shadow-sm">
             <button
+              aria-label="Project table"
+              aria-pressed={view === 'table'}
               onClick={() => setView('table')}
               className={cn(
                 "p-2 rounded-md transition-all",
-                view === 'table' ? "bg-bg-secondary text-primary shadow-inner" : "text-gray-400 hover:text-heading"
+                view === 'table' ? "bg-primary text-white shadow-sm" : "text-body hover:bg-primary-soft hover:text-heading"
               )}
             >
               <List size={18} />
             </button>
             <button
+              aria-label="Project cards"
+              aria-pressed={view === 'card'}
               onClick={() => setView('card')}
               className={cn(
                 "p-2 rounded-md transition-all",
-                view === 'card' ? "bg-bg-secondary text-primary shadow-inner" : "text-gray-400 hover:text-heading"
+                view === 'card' ? "bg-primary text-white shadow-sm" : "text-body hover:bg-primary-soft hover:text-heading"
               )}
             >
               <LayoutGrid size={18} />
@@ -255,22 +260,14 @@ export const ProjectMaster = () => {
 
       {/* Quick KPI Strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-         {stats.map((stat, i) => (
-           <div key={i} className="bg-white border border-border-light rounded-2xl p-4 flex items-center gap-4 shadow-sm">
-              <div className={cn("p-2.5 rounded-xl bg-bg-secondary", stat.color)}>
-                 <stat.icon size={20} />
-              </div>
-              <div>
-                 <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest leading-none mb-1">{stat.label}</p>
-                 <p className="text-xl font-bold text-heading leading-none">{stat.value}</p>
-              </div>
-           </div>
+         {stats.map(stat => (
+           <MetricCard key={stat.label} label={stat.label} value={stat.value} icon={stat.icon} />
          ))}
       </div>
 
       <div className="flex flex-col gap-4 mb-8">
         {selectedDirector && (
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-orange-50 border border-primary/20 rounded-2xl px-5 py-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-primary-soft border border-primary/20 rounded-2xl px-5 py-4">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-widest text-primary">{`${productConfig.terminology.regionalOwner} Project Scope`}</p>
               <p className="text-sm font-black text-heading mt-1">
@@ -335,7 +332,7 @@ export const ProjectMaster = () => {
         {showFilters && (
           <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-5 gap-4 p-5 bg-white border border-border-light rounded-2xl animate-in slide-in-from-top-2 duration-200">
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Client</label>
+              <label className="text-xs font-semibold text-body">Client</label>
               <select
                 value={clientFilter}
                 onChange={(e) => setClientFilter(e.target.value)}
@@ -352,7 +349,7 @@ export const ProjectMaster = () => {
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Status</label>
+              <label className="text-xs font-semibold text-body">Status</label>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -363,7 +360,7 @@ export const ProjectMaster = () => {
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Billing</label>
+              <label className="text-xs font-semibold text-body">Billing</label>
               <select
                 value={billingFilter}
                 onChange={(e) => setBillingFilter(e.target.value)}
@@ -447,7 +444,7 @@ export const ProjectMaster = () => {
                             <Link
                               key={allocation.id}
                               to={`/employees/${employee.id}`}
-                              className="inline-flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 hover:border-primary/30 hover:bg-orange-50/70 transition-all"
+                              className="inline-flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50 px-2.5 py-1.5 hover:border-primary/30 hover:bg-primary-soft/70 transition-all"
                               title={`${employee.name} is allocated ${allocation.percentage}% on ${proj.name}`}
                             >
                               <span className="max-w-[130px] truncate text-[10px] font-bold text-heading">{employee.name}</span>
@@ -462,7 +459,7 @@ export const ProjectMaster = () => {
                           {remainingCount > 0 && (
                             <Link
                               to={`/projects/${proj.id}`}
-                              className="inline-flex items-center rounded-xl border border-primary/20 bg-orange-50 px-2.5 py-1.5 text-[10px] font-bold text-primary hover:bg-primary hover:text-white transition-all"
+                              className="inline-flex items-center rounded-xl border border-primary/20 bg-primary-soft px-2.5 py-1.5 text-[10px] font-bold text-primary-strong hover:bg-primary hover:text-white transition-all"
                             >
                               +{remainingCount} more
                             </Link>
@@ -488,14 +485,14 @@ export const ProjectMaster = () => {
                       <div className="flex items-center justify-end gap-1 font-bold">
                         <Link
                           to={`/projects/${proj.id}`}
-                          className="p-2 text-gray-400 hover:text-primary hover:bg-orange-50 rounded-lg transition-all"
+                          className="p-2 text-gray-400 hover:text-primary-strong hover:bg-primary-soft rounded-lg transition-all"
                         >
                           <Eye size={16} />
                         </Link>
                         {canEditProjects && (
                           <button
                             onClick={() => handleEdit(proj)}
-                            className="p-2 text-gray-400 hover:text-primary hover:bg-orange-50 rounded-lg transition-all"
+                            className="p-2 text-gray-400 hover:text-primary-strong hover:bg-primary-soft rounded-lg transition-all"
                             title="Edit Project"
                           >
                             <Edit2 size={16} />
@@ -536,7 +533,7 @@ export const ProjectMaster = () => {
 
               <div className="p-6">
                 <div className="flex justify-between items-start mb-6">
-                  <div className="p-2.5 bg-bg-secondary group-hover:bg-orange-50 rounded-xl text-slate-dark group-hover:text-primary transition-colors border border-border-light group-hover:border-primary/20">
+                  <div className="p-2.5 bg-bg-secondary group-hover:bg-primary-soft rounded-xl text-slate-dark group-hover:text-primary-strong transition-colors border border-border-light group-hover:border-primary/20">
                      <Layers size={20} />
                   </div>
                   <Badge variant={project.status === 'Active' ? 'success' : project.status === 'Proposed' ? 'neutral' : 'warning'}>
@@ -578,7 +575,7 @@ export const ProjectMaster = () => {
                     <Link
                       key={allocation.id}
                       to={`/employees/${employee.id}`}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 hover:border-primary/30 hover:bg-orange-50/70 transition-all"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 hover:border-primary/30 hover:bg-primary-soft/70 transition-all"
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-heading truncate">{employee.name}</p>

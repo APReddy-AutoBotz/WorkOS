@@ -164,8 +164,8 @@ export const Sidebar = ({onDismiss, onSignOut}: {onDismiss?: () => void; onSignO
 
       <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4">
         {filteredGroups.map((group, index) => (
-          <div key={group.group} className={cn("space-y-1", index > 0 && (isCollapsed ? "mt-3 border-t border-white/15 pt-3" : "mt-5"))}>
-            {!isCollapsed && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/70">
+          <div key={group.group} className={cn("space-y-1", index > 0 && (isCollapsed ? "mt-3 border-t border-white/15 pt-3" : "mt-4"))}>
+            {!isCollapsed && <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/80">
               {group.group}
             </p>}
             {group.items.map(item => (
@@ -182,11 +182,8 @@ export const Sidebar = ({onDismiss, onSignOut}: {onDismiss?: () => void; onSignO
                   isActive ? "bg-white/15 font-semibold text-white" : "text-white/80 hover:bg-white/10 hover:text-white"
                 )}
               >
-                {({isActive}) => <>
-                  {isActive && <span className="absolute inset-y-2 left-0 w-1 rounded-full bg-primary-on-dark" />}
-                  <item.icon className="shrink-0" size={18} aria-hidden="true" />
-                  {!isCollapsed && <span className="break-words">{item.name}</span>}
-                </>}
+                <item.icon className="shrink-0" size={18} aria-hidden="true" />
+                {!isCollapsed && <span className="break-words">{item.name}</span>}
               </NavLink>
             ))}
           </div>

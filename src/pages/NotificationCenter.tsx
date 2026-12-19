@@ -1,3 +1,4 @@
+import {MetricCard as Metric} from '../components/ui/MetricCard';
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
 import {ProtectedDeliveryHistory} from '../components/ProtectedDeliveryHistory';
 import {LEGACY_RECEIPT_EVENTS, OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
@@ -54,7 +55,7 @@ const ProtectedApprovalChannels = ({canConfigure}: {canConfigure: boolean}) => {
   }, []);
   return (
     <>
-      <label className="mb-3 block text-sm">
+      <label className="mb-3 block max-w-lg text-sm font-semibold text-heading">
         External delivery event
         <select className="input-field" value={eventKey}
           onChange={event => setEventKey(event.target.value as keyof typeof retainedChannelEventLabels)}>
@@ -186,21 +187,6 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
     </Card>
   );
 };
-
-const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof MailCheck }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
 
 const readProblem = (error: unknown, subject: string) => {
   if (error instanceof ApiClientError && [401, 403].includes(error.status)) return `Access to ${subject} could not be confirmed.`;
@@ -416,13 +402,13 @@ const ScopedNotificationCenter = () => {
   };
 
   return (
-    <div className="space-y-6 pb-12">
-      <CanonicalApprovalInbox/>
+    <div className="notification-center min-w-0 space-y-6 pb-12 [overflow-wrap:anywhere]">
       <PageHeader
         title="Notifications"
         subtitle="In-app notification inbox, preferences, templates, and delivery monitoring."
         breadcrumb={['Workforce OS', 'Notifications']}
       />
+      <CanonicalApprovalInbox/>
       {notice && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
       {loading ? <Card><p role="status">Loading notification center...</p></Card>
         : readError ? <Card><ReadFailure message={readError} retry={retryReads}/></Card> : (
@@ -473,7 +459,7 @@ const ScopedNotificationCenter = () => {
                     <div key={preference.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
                       <p className="text-sm font-black text-heading">{preference.eventType}</p>
                       <p className="mt-1 text-xs font-bold text-body/60">{preference.employeeName || 'Current user'} delivery choices</p>
-                      <div className="mt-3 grid grid-cols-3 gap-2">
+                      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-2">
                         {([
                           ['inApp', 'In-app'],
                           ['email', 'Email'],
@@ -526,7 +512,7 @@ const ScopedNotificationCenter = () => {
                   <div className="space-y-3">
                     {templates.map(template => (
                       <div key={template.id} className="rounded-lg border border-slate-100 bg-slate-50 p-4">
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
                           <p className="text-sm font-black text-heading">{template.eventType}</p>
                           <button type="button" onClick={() => toggleTemplate(template)} className="btn-secondary px-3 py-2 text-xs">{template.active ? 'Disable' : 'Enable'}</button>
                         </div>
@@ -555,7 +541,7 @@ const ScopedNotificationCenter = () => {
                         type="button"
                         onClick={() => toggleTestChannel(channel)}
                         aria-pressed={testChannels.includes(channel)}
-                        className={`rounded-lg border px-3 py-2 text-xs font-black uppercase tracking-widest ${testChannels.includes(channel) ? 'border-orange-300 bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500'}`}
+                        className={`rounded-lg border px-3 py-2 text-xs font-black uppercase tracking-widest ${testChannels.includes(channel) ? 'border-primary bg-primary-soft text-primary-strong' : 'border-slate-200 bg-white text-slate-500'}`}
                       >
                         {channel}
                       </button>

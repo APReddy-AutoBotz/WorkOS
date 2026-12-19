@@ -32,7 +32,7 @@ function StaffingSummary({staffing}: {staffing: DashboardReport['staffing']}) {
     <section aria-label="Staffing gaps" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border-light bg-white p-4 shadow-sm sm:p-5">
       <div className="min-w-0 flex-1 basis-64 space-y-1">
         <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
-          <Briefcase size={17} aria-hidden="true" /> Staffing gaps
+          <Briefcase size={17} aria-hidden="true" className="text-primary" /> Staffing gaps
           {staffing && <span className={cn('rounded-md px-2 py-0.5 text-sm tabular-nums',
             staffing.unassignedCount ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900')}>
             {staffing.unassignedCount}
@@ -267,8 +267,8 @@ export const Dashboard = () => {
             {label:'Awaiting approval', value:stats.globalStats.pendingTimesheets, detail:`Submitted ${termPlural('worklog')}`, Icon:ClipboardList},
           ].map(({label, value, detail, Icon}) => (
             <div key={label} className="min-w-0 bg-white p-4 sm:p-5">
-              <dt className="flex flex-wrap items-center gap-2 font-medium text-heading">
-                <Icon size={17} aria-hidden="true" className="hidden lg:block" />{label}
+              <dt className="metric-label flex flex-wrap items-center gap-2">
+                <Icon size={17} aria-hidden="true" className="hidden shrink-0 lg:block" />{label}
               </dt>
               <dd className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-heading sm:text-3xl">{value}</dd>
               <dd className="mt-1 text-xs leading-5">{detail}</dd>
@@ -279,7 +279,7 @@ export const Dashboard = () => {
           <section aria-label="Data confidence" className="flex flex-wrap items-center justify-between gap-x-4 border-t border-border-light bg-bg-secondary px-4 py-2 sm:px-5">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="inline-flex items-center gap-2 font-semibold text-heading">
-                <ShieldCheck aria-hidden="true" size={17} />Data confidence {stats.globalStats.dataQualityScore}%
+                <ShieldCheck aria-hidden="true" size={17} className="text-primary-strong" />Data confidence {stats.globalStats.dataQualityScore}%
               </span>
               <span>{stats.globalStats.dataQualityIssues} open issue{stats.globalStats.dataQualityIssues === 1 ? '' : 's'}</span>
             </div>
@@ -294,10 +294,10 @@ export const Dashboard = () => {
 
       <section aria-label="Portfolio review" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
         <div>
-          <div className="grid items-center gap-5 bg-slate-dark p-4 text-white sm:p-6 xl:grid-cols-[1fr_1.45fr_1.25fr]">
+          <div className="grid items-center gap-5 bg-slate-dark p-4 text-white sm:px-6 sm:py-5 xl:grid-cols-[1fr_1.45fr_1.25fr]">
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-xs font-medium text-white/80">
-                <MapPin size={15} aria-hidden="true" /> {selectedScopeRegion}
+                <MapPin size={15} aria-hidden="true" className="text-primary-on-dark" /> {selectedScopeRegion}
               </p>
               <h2 className="mt-2 text-xl font-semibold tracking-tight text-white" aria-live="polite">{selectedScopeName}</h2>
               <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
@@ -319,7 +319,7 @@ export const Dashboard = () => {
                 ].map(metric => {
                   const content = (
                     <>
-                      <p className="text-xs font-medium text-white/80">{metric.label}</p>
+                      <p className="text-xs font-semibold text-primary-on-dark">{metric.label}</p>
                       <p className={cn(
                         "font-bold mt-0.5 tabular-nums", metric.value === 'Unavailable' ? "text-sm" : "text-xl",
                         metric.href && "underline decoration-primary-on-dark/70 underline-offset-4"
@@ -375,7 +375,7 @@ export const Dashboard = () => {
                   onClick={() => setSelectedCDId('all')}
                   className={cn(
                     "px-3 py-1.5 rounded-xl text-sm font-semibold transition-colors",
-                    selectedCDId === 'all' ? "bg-slate-dark text-white shadow-sm" : "text-body hover:text-heading"
+                    selectedCDId === 'all' ? "bg-primary text-white shadow-sm" : "text-body hover:text-heading"
                   )}
                 >
                   All Regions
@@ -395,7 +395,7 @@ export const Dashboard = () => {
                     className={cn(
                       "@container relative min-w-0 rounded-xl border p-4 transition-colors",
                       isSelected
-                        ? "border-heading bg-slate-50 ring-1 ring-heading"
+                        ? "border-primary bg-primary-soft ring-1 ring-primary"
                         : "border-slate-200 bg-white hover:border-primary/40 hover:bg-slate-50"
                     )}
                   >
@@ -419,11 +419,11 @@ export const Dashboard = () => {
 
                     <div className="mt-3 grid grid-cols-2 gap-3 @lg:grid-cols-4">
                       <div>
-                        <p className="text-xs font-medium text-body">Planned</p>
+                        <p className="text-xs font-semibold text-primary-strong">Planned</p>
                         <p className="text-base font-semibold text-heading tabular-nums">{region.avgUtil}%</p>
                       </div>
                       <div>
-                        <p className="text-xs font-medium text-body">Weekly actuals</p>
+                        <p className="text-xs font-semibold text-primary-strong">Weekly actuals</p>
                         <p className="text-base font-semibold text-heading tabular-nums">{region.actual?.average == null
                           ? <span aria-label="Unavailable">—</span> : weeklyPercent(region.actual)}</p>
                       </div>
@@ -432,7 +432,7 @@ export const Dashboard = () => {
                         className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm"
                         title={`Open employees mapped to ${region.name}`}
                       >
-                        <p className="text-xs font-medium text-body">Active people</p>
+                        <p className="text-xs font-semibold text-primary-strong">Active people</p>
                         <p className="text-base font-semibold text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.totalPeople}</p>
                       </Link>
                       <Link
@@ -440,7 +440,7 @@ export const Dashboard = () => {
                         className="relative rounded-lg -m-1 p-1 hover:bg-white hover:shadow-sm"
                         title={`Open projects associated with ${region.name}`}
                       >
-                        <p className="text-xs font-medium text-body">Projects</p>
+                        <p className="text-xs font-semibold text-primary-strong">Projects</p>
                         <p className="text-base font-semibold text-heading tabular-nums underline decoration-primary/30 underline-offset-2">{region.projectCount}</p>
                       </Link>
                     </div>

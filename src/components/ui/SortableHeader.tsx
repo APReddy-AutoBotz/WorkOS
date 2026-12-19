@@ -28,7 +28,7 @@ export const SortableHeader = <T extends string>({
 
   return (
     <th className={cn(
-      'py-4 px-6 text-[10px] font-bold uppercase tracking-widest',
+      'py-4 px-6 text-xs font-semibold',
       align === 'center' && 'text-center',
       align === 'right' && 'text-right',
       className
@@ -44,14 +44,14 @@ export const SortableHeader = <T extends string>({
           align === 'center' && 'mx-auto justify-center',
           align === 'right' && 'ml-auto justify-end',
           active
-            ? 'border-primary/25 bg-primary/10 text-primary shadow-sm'
+            ? 'border-primary bg-primary-soft text-primary-strong'
             : 'border-gray-200 bg-white text-gray-500 hover:border-primary/30 hover:bg-primary/5 hover:text-heading'
         )}
       >
         <span>{label}</span>
         <span className={cn(
           'flex h-5 w-5 items-center justify-center rounded-full transition-colors',
-          active ? 'bg-primary text-white' : 'bg-primary/10 text-primary group-hover:bg-primary group-hover:text-white'
+          active ? 'bg-primary text-white' : 'bg-primary-soft text-primary-strong group-hover:bg-primary group-hover:text-white'
         )}>
           <Icon size={13} strokeWidth={2.4} />
         </span>

@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Workspace accents
+
+WOS-ORG-005, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Workspace styles](../../src/index.css) and [summary cards](../../src/components/ui/MetricCard.tsx) use existing configurable accent roles. The [dashboard journey](../../tests/buyer-data-reconciliation-journey-browser-smoke.mjs) checks label and figure separation, custom brand propagation and responsive widths. The [workspace journey](../../tests/support/workspace-shell.mjs) checks active navigation under both employee and administrator roles. See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-accents).
+
 ## Client deployment capacity
 
 WOS-RPT-001, WOS-RES-004, WOS-IAM-005 and WOS-NFR-PERF-003. The [client deployment report](../../server/modules/reports/client-deployment.mjs) batches capacity reads after employee and project scope checks. The [PostgreSQL suite](../../tests/native-forecast-postgres-smoke.mjs) checks a 100-person cohort, missing profiles, narrowed scopes, query count and fixed hours after leave. See [operational verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-client-deployment).

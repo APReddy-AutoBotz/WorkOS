@@ -259,7 +259,7 @@ export const EmployeeMaster = () => {
                 aria-pressed={view === v.key}
                 className={cn(
                   'p-2 rounded-md transition-all',
-                  view === v.key ? 'bg-bg-secondary text-primary shadow-inner' : 'text-gray-400 hover:text-heading'
+                  view === v.key ? 'bg-primary text-white shadow-sm' : 'text-body hover:bg-primary-soft hover:text-heading'
                 )}
               >
                 {v.icon}
@@ -271,7 +271,7 @@ export const EmployeeMaster = () => {
 
       <div className="flex flex-col gap-4 mb-8">
         {selectedDirector && (
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-orange-50 border border-primary/20 rounded-2xl px-5 py-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-primary-soft border border-primary/20 rounded-2xl px-5 py-4">
             <div>
               <p className="text-[10px] font-bold uppercase tracking-widest text-primary">{`${productConfig.terminology.regionalOwner} Scope`}</p>
               <p className="text-sm font-black text-heading mt-1">
@@ -294,8 +294,8 @@ export const EmployeeMaster = () => {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-xl flex items-center gap-3">
-            <div className="relative flex-1">
+          <div className="relative flex min-w-0 max-w-xl flex-auto flex-wrap items-center gap-3 sm:flex-1">
+            <div className="relative min-w-0 flex-[1_1_12rem]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
               <input
                 type="text"
@@ -324,7 +324,7 @@ export const EmployeeMaster = () => {
               </select>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowFilters(!showFilters)}
               className={cn(
@@ -352,7 +352,7 @@ export const EmployeeMaster = () => {
         {showFilters && (
           <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-4 p-5 bg-white border border-border-light rounded-2xl animate-in slide-in-from-top-2 duration-200">
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Department</label>
+              <label className="text-xs font-semibold text-body">Department</label>
               <select
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
@@ -363,7 +363,7 @@ export const EmployeeMaster = () => {
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Country</label>
+              <label className="text-xs font-semibold text-body">Country</label>
               <select
                 value={countryFilter}
                 onChange={(e) => setCountryFilter(e.target.value)}
@@ -387,7 +387,7 @@ export const EmployeeMaster = () => {
             </div>
             {view === 'org' && (
               <div className="space-y-1.5 font-bold">
-                <label className="text-[10px] text-gray-400 uppercase tracking-widest">Role</label>
+                <label className="text-xs font-semibold text-body">Role</label>
                 <select
                   value={roleFilter}
                   onChange={(e) => setRoleFilter(e.target.value)}
@@ -399,7 +399,7 @@ export const EmployeeMaster = () => {
               </div>
             )}
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Assignment</label>
+              <label className="text-xs font-semibold text-body">Assignment</label>
               <select
                 value={assignFilter}
                 onChange={(e) => setAssignFilter(e.target.value)}
@@ -411,7 +411,7 @@ export const EmployeeMaster = () => {
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Utilization</label>
+              <label className="text-xs font-semibold text-body">Utilization</label>
               <select
                 value={utilFilter}
                 onChange={(e) => setUtilFilter(e.target.value)}
@@ -437,7 +437,7 @@ export const EmployeeMaster = () => {
             )}
             <div className="space-y-1.5 font-bold">
               <div className="flex items-center gap-1.5">
-                <label className="text-[10px] text-gray-400 uppercase tracking-widest">{`${productConfig.terminology.regionalOwner}`}</label>
+                <label className="text-xs font-semibold text-body">{`${productConfig.terminology.regionalOwner}`}</label>
                 <div className="group relative">
                   <Info size={12} className="text-slate-300 cursor-help" />
                   <div className="absolute left-0 bottom-full mb-2 w-64 p-2 bg-slate-800 text-white text-[10px] rounded shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10 font-medium">{`
@@ -555,7 +555,7 @@ export const EmployeeMaster = () => {
                 <tr key={emp.id} className="hover:bg-bg-secondary transition-colors group">
                   <td className="py-5 px-6">
                     <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-xl bg-slate-50 text-slate-dark border border-slate-200 flex items-center justify-center font-bold shadow-sm group-hover:bg-orange-50 group-hover:text-primary group-hover:border-primary/20 transition-colors">
+                      <div className="w-10 h-10 rounded-xl bg-slate-50 text-slate-dark border border-slate-200 flex items-center justify-center font-bold shadow-sm group-hover:bg-primary-soft group-hover:text-primary-strong group-hover:border-primary/20 transition-colors">
                         {emp.name.split(' ').map(n => n[0]).join('')}
                       </div>
                       <div className="flex flex-col min-w-0">
@@ -614,7 +614,7 @@ export const EmployeeMaster = () => {
                       {allocations
                         .filter(a => a.employeeId === emp.id && a.status === 'Active')
                         .map((a, idx) => (
-                          <span key={idx} className="px-2 py-0.5 bg-orange-50 text-primary border border-primary/10 rounded-md text-[10px] font-bold truncate max-w-[150px]" title={a.projectName}>
+                          <span key={idx} className="px-2 py-0.5 bg-primary-soft text-primary-strong border border-primary/10 rounded-md text-[10px] font-bold truncate max-w-[150px]" title={a.projectName}>
                             {a.projectName}
                           </span>
                         ))
@@ -630,7 +630,7 @@ export const EmployeeMaster = () => {
                     <div className="flex items-center justify-end gap-1 font-bold">
                       <Link
                         to={`/employees/${emp.id}`}
-                        className="p-2 text-gray-400 hover:text-primary hover:bg-orange-50 rounded-lg transition-all"
+                        className="p-2 text-gray-400 hover:text-primary-strong hover:bg-primary-soft rounded-lg transition-all"
                         title="View Full Profile"
                       >
                         <Eye size={16} />
@@ -638,7 +638,7 @@ export const EmployeeMaster = () => {
                       {canEditEmployee && (
                         <button
                           onClick={() => handleEdit(emp)}
-                          className="p-2 text-gray-400 hover:text-primary hover:bg-orange-50 rounded-lg transition-all"
+                          className="p-2 text-gray-400 hover:text-primary-strong hover:bg-primary-soft rounded-lg transition-all"
                           title="Quick Edit"
                         >
                           <Edit2 size={16} />

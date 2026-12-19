@@ -1,3 +1,4 @@
+import {MetricCard as Metric} from '../components/ui/MetricCard';
 import { useState, type ReactNode } from 'react';
 import { Activity, CheckCircle2, KeyRound, Link2, RefreshCw, ShieldCheck, UsersRound } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -52,21 +53,6 @@ const IntegrationReadNotice = ({status, label, retry}: {
 
 const roleOptions: UserRole[] = ['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'];
 const statusVariant = (status: string) => status === 'Linked' || status === 'Success' ? 'success' : status === 'Failed' ? 'danger' : 'warning';
-
-const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof Activity }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
 
 const integrationEventLabels: Record<string, string> = {
   InvoiceDraftOccupancyConflict: 'Invoice reservation conflict',

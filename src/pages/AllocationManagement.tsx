@@ -1,3 +1,4 @@
+import {MetricCard} from '../components/ui/MetricCard';
 import {
   allocationRegisterScope,matchesAllocationRegister,operationalRegisterCsv,operationalRegisterData,
 } from '../../shared/operational-registers.mjs';
@@ -271,19 +272,21 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
   const viewToggle = (
     <div className="flex bg-white border border-border-light rounded-lg p-1 shadow-sm">
       <button
+        aria-pressed={view === 'employee'}
         onClick={() => setView('employee')}
         className={cn(
           "flex items-center gap-2 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all",
-          view === 'employee' ? "bg-primary text-white shadow-md shadow-primary/20" : "text-gray-400 hover:text-heading"
+          view === 'employee' ? "bg-primary text-white shadow-sm" : "text-body hover:text-heading"
         )}
       >
         <User size={12} /> By Resource
       </button>
       <button
+        aria-pressed={view === 'project'}
         onClick={() => setView('project')}
         className={cn(
           "flex items-center gap-2 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all",
-          view === 'project' ? "bg-primary text-white shadow-md shadow-primary/20" : "text-gray-400 hover:text-heading"
+          view === 'project' ? "bg-primary text-white shadow-sm" : "text-body hover:text-heading"
         )}
       >
         <Briefcase size={12} /> By Project
@@ -300,15 +303,12 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
   }
 
   return (
-    <div id="allocation-control" className="animate-in fade-in duration-500 pb-12 scroll-mt-6">
-      <AssignmentOverlapPolicy workers={employees.map(w=>({id:w.id,code:w.employeeId,name:w.name}))}/>
-      {policyNotice&&<p role="status">{policyNotice}</p>}
+    <div id="allocation-control" className="workflow-panels animate-in fade-in duration-500 pb-12 scroll-mt-6">
       {embedded ? (
         <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-primary">Source of Record</p>
-            <h2 className="mt-2 text-2xl font-black text-heading">Allocation Control</h2>
-            <p className="mt-1 text-sm font-medium text-body/65">Create and edit planned project percentages directly from the planning workspace.</p>
+            <h2 className="text-xl font-semibold text-heading">Assignment register</h2>
+            <p className="mt-1 text-sm text-body">Create and edit planned project percentages.</p>
           </div>
           {viewToggle}
         </div>
@@ -321,27 +321,18 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
         />
       )}
 
+      {policyNotice&&<p role="status">{policyNotice}</p>}
       {versionAssignmentId&&<AssignmentVersions key={versionAssignmentId} assignmentId={versionAssignmentId} onClose={()=>setVersionAssignmentId(null)} onChanged={()=>refreshData()}/>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         {allocationSummary.map(item => (
-          <div key={item.label} className="bg-white border border-border-light rounded-2xl p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{item.label}</p>
-                <p className="text-2xl font-black text-heading mt-2 tabular-nums">{item.value}</p>
-                <p className="text-[10px] font-bold text-slate-400 mt-1">{item.sub}</p>
-              </div>
-              <div className="w-9 h-9 rounded-xl bg-orange-50 text-primary flex items-center justify-center">
-                <item.icon size={16} />
-              </div>
-            </div>
-          </div>
+          <MetricCard key={item.label} label={item.label} value={item.value} sub={item.sub} icon={item.icon} />
         ))}
       </div>
+      <AssignmentOverlapPolicy workers={employees.map(w=>({id:w.id,code:w.employeeId,name:w.name}))}/>
 
       <div className="flex flex-col gap-4 mb-8">
         {focus && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-primary/20 bg-orange-50 px-4 py-3 text-sm font-bold text-heading sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-2xl border border-primary/20 bg-primary-soft px-4 py-3 text-sm font-bold text-heading sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-[10px] font-black uppercase tracking-widest text-primary">Focused by Planning Signal</p>
               <p className="mt-1">{focus.label}</p>
@@ -373,7 +364,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
               className="w-full bg-white border border-border-light rounded-xl py-2.5 pl-10 pr-4 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all shadow-sm"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowFilters(!showFilters)}
               className={cn(
@@ -404,7 +395,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
         {showFilters && (
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-5 bg-white border border-border-light rounded-2xl animate-in slide-in-from-top-2 duration-200 shadow-sm">
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Practice Unit</label>
+              <label className="text-xs font-semibold text-body">Practice Unit</label>
               <select
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
@@ -417,7 +408,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">{`${productConfig.terminology.regionalOwner}`}</label>
+              <label className="text-xs font-semibold text-body">{`${productConfig.terminology.regionalOwner}`}</label>
               <select
                 value={cdFilter}
                 onChange={(e) => setCdFilter(e.target.value)}
@@ -428,7 +419,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Util Load Band</label>
+              <label className="text-xs font-semibold text-body">Util Load Band</label>
               <select
                 value={utilFilter}
                 onChange={(e) => setUtilFilter(e.target.value as UtilFilter)}
@@ -486,19 +477,19 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
 
           return (
             <div key={idx} className="bg-white border border-border-light rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-shadow group">
-              <div className="bg-slate-50 border-b border-gray-100 p-5 flex items-center justify-between">
-                <div className="flex items-center gap-4">
+              <div className="bg-slate-50 border-b border-gray-100 p-5 flex flex-wrap gap-3 items-center justify-between">
+                <div className="flex min-w-0 items-center gap-4 [overflow-wrap:anywhere]">
                   {isEmployeeView ? (
                     <div className="w-10 h-10 rounded-xl bg-white border border-border-light flex items-center justify-center text-primary font-bold shadow-sm">
                       {header.name.split(' ').map((n: string) => n[0]).join('')}
                     </div>
                   ) : (
-                    <div className="w-10 h-10 rounded-xl bg-orange-50 border border-primary/20 flex items-center justify-center text-primary shadow-sm">
+                    <div className="w-10 h-10 rounded-xl bg-primary-soft border border-primary/20 flex items-center justify-center text-primary-strong shadow-sm">
                       <Briefcase size={18} />
                     </div>
                   )}
                   <div>
-                    <h3 className="text-sm font-bold text-heading flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-heading flex flex-wrap items-center gap-2">
                        {header.name}
                        <span className="text-[10px] text-body opacity-50 font-mono font-normal">
                          {isEmployeeView ? header.employeeId : header.projectCode}
@@ -533,7 +524,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
                   <div className="w-px h-8 bg-gray-200 hidden sm:block"></div>
                   <Link
                     to={isEmployeeView ? `/employees/${header.id}` : `/projects/${header.id}`}
-                    className="p-2 text-gray-400 hover:text-primary hover:bg-orange-50 rounded-lg transition-all active:scale-95"
+                    className="p-2 text-gray-400 hover:text-primary-strong hover:bg-primary-soft rounded-lg transition-all active:scale-95"
                     title={isEmployeeView ? 'Open employee profile' : 'Open project profile'}
                   >
                     <ArrowUpRight size={18} />
@@ -541,9 +532,9 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
                 </div>
               </div>
 
-              <div className="p-5">
-                <table className="w-full text-left text-xs">
-                  <thead className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
+              <div className="overflow-x-auto p-5">
+                <table className="w-full min-w-[44rem] text-left text-xs">
+                  <thead className="text-xs font-semibold text-body">
                     <tr>
                       <th className="pb-4 font-bold w-1/3">{isEmployeeView ? 'Project / Process' : 'Resource / Project Role'}</th>
                       <th className="pb-4 font-bold w-1/4">Planned Load</th>
@@ -582,7 +573,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
                           </td>
                           <td className="py-4 pr-6">
                             <div className={cn("flex items-center gap-4", isPast ? "grayscale" : "")}>
-                              <span className="bg-orange-50 border border-primary/10 px-2.5 py-1 rounded-md text-primary font-bold min-w-[50px] text-center shadow-sm">
+                              <span className="bg-primary-soft border border-primary/10 px-2.5 py-1 rounded-md text-primary-strong font-bold min-w-[50px] text-center shadow-sm">
                                 {alc.percentage}%
                               </span>
                               <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden hidden sm:block">
@@ -643,16 +634,16 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
         })}
       </div>
 
-      <div className="mt-12 bg-slate-dark text-white rounded-2xl p-8 flex flex-col md:flex-row items-center justify-between gap-8 shadow-xl">
-        <div className="flex gap-5">
+      <div className="mt-8 bg-slate-dark text-white rounded-2xl p-5 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+        <div className="flex min-w-0 flex-col gap-5 sm:flex-row [overflow-wrap:anywhere]">
            <div className="p-4 bg-primary text-white rounded-2xl h-fit">
               <Target size={32} />
            </div>
            <div>
               <h3 className="text-xl font-bold tracking-tight">Planning Governance Summary</h3>
-              <p className="text-white/50 text-sm mt-2 leading-relaxed max-w-xl">
-                 Current planned aggregate utilization is at <span className="text-primary font-bold">{aggregatePlanned.toFixed(1)}%</span>.
-                 Recommended corrective action for <span className="text-primary font-bold">{overAllocatedCount}</span> over-allocated
+              <p className="text-white/90 text-sm mt-2 leading-relaxed max-w-xl">
+                 Current planned aggregate utilization is at <span className="text-primary-on-dark font-bold">{aggregatePlanned.toFixed(1)}%</span>.
+                 Recommended corrective action for <span className="text-primary-on-dark font-bold">{overAllocatedCount}</span> over-allocated
                  resources, with the highest current load concentrated in <span className="text-white font-bold">{focusDepartment}</span>.
               </p>
            </div>

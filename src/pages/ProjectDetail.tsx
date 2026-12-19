@@ -366,7 +366,7 @@ export const ProjectDetail = () => {
                    ].map(item => (
                      <div key={item.label} className="rounded-2xl border border-slate-100 bg-slate-50 p-3 text-center">
                        <p className="text-lg font-black text-heading tabular-nums">{item.value}</p>
-                       <p className="mt-1 text-[9px] font-bold uppercase tracking-widest text-slate-400">{item.label}</p>
+                       <p className="mt-1 text-xs font-semibold text-primary-strong [overflow-wrap:anywhere]">{item.label}</p>
                      </div>
                    ))}
                 </div>
@@ -456,7 +456,7 @@ export const ProjectDetail = () => {
                               {canUseAllocationControl && (
                                <Link
                                 to={`/allocations?allocationId=${alc.id}&returnTo=${encodeURIComponent(`/projects/${project.id}`)}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-widest text-gray-400 hover:bg-orange-50 hover:text-primary transition-colors"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-widest text-gray-400 hover:bg-primary-soft hover:text-primary-strong transition-colors"
                                 title="Manage this planned allocation in Allocation Control"
                                >
                                   <Edit2 size={14} /> Plan

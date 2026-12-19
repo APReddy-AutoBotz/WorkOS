@@ -1,3 +1,4 @@
+import {MetricCard as Metric} from '../components/ui/MetricCard';
 import {useRejectionReview} from '../components/RejectionReview';
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
 import {CanonicalDelegations} from '../components/CanonicalDelegations';
@@ -32,21 +33,6 @@ const formatDateTime = (value?: string) => value ? new Date(value).toLocaleStrin
   minute: '2-digit',
 }) : '-';
 
-const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof Clock }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
-
 const ApprovalTable = ({
   title,
   rows,
@@ -62,7 +48,7 @@ const ApprovalTable = ({
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-slate-100 text-[10px] font-black uppercase tracking-widest text-slate-400">
+          <tr className="border-b border-slate-100 text-xs font-semibold text-body">
             <th className="py-3 pr-4">Item</th>
             <th className="py-3 pr-4">Employee</th>
             <th className="py-3 pr-4">Submitted</th>
@@ -113,7 +99,7 @@ const ApprovalTable = ({
             );
           })}
           {rows.length === 0 && (
-            <tr><td className="py-8 text-center text-sm font-bold text-slate-400" colSpan={onDecide ? 6 : 5}>No approval records in this scope.</td></tr>
+          <tr><td className="py-8 text-center text-sm text-body" colSpan={onDecide ? 6 : 5}>No approval records in this scope.</td></tr>
           )}
         </tbody>
       </table>
@@ -261,19 +247,17 @@ export const ApprovalsWorkspace = () => {
   };
 
   return (
-    <div className="space-y-6 pb-12">
-      <CanonicalDelegations/><ReviewedApprovalBatch/><MaterialAssignmentApprovals/><AssignmentCreationApprovals/>{isEnterpriseFeatureEnabled('leave') && <GovernedLeaveApprovals/>}<GovernedWorkApprovals/><WorkPeriodNoticeProducer/>
+    <div className="workflow-panels space-y-6 pb-12">
       <PageHeader
         title="Approvals Inbox"
         subtitle="Shared approval inbox, approval history, delegations, and SLA governance."
         breadcrumb={['Workforce OS', 'Approvals']}
       />
       {rejection.dialog}
-      <CommercialApprovalRecords/>
       {notice && <div role="status" className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-bold text-blue-700">{notice}</div>}
       {loading ? <Card>Loading approval workspace...</Card> : (
         <>
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Metric label="Pending" value={pending.length} sub="Open approval records" icon={Clock} />
             <Metric label="Overdue" value={overdueCount} sub="Past configured SLA" icon={ShieldCheck} />
             <Metric label="Avg Age" value={`${averageAgeHours}h`} sub="Pending approval age" icon={History} />
@@ -330,6 +314,14 @@ export const ApprovalsWorkspace = () => {
           </div>
         </>
       )}
+      <CommercialApprovalRecords/>
+      <ReviewedApprovalBatch/>
+      <MaterialAssignmentApprovals/>
+      <AssignmentCreationApprovals/>
+      {isEnterpriseFeatureEnabled('leave') && <GovernedLeaveApprovals/>}
+      <GovernedWorkApprovals/>
+      <CanonicalDelegations/>
+      <WorkPeriodNoticeProducer/>
     </div>
   );
 };

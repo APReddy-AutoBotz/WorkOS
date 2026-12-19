@@ -217,14 +217,14 @@ export const AuditTrail = () => {
       />
 
       {(canViewDeploymentAudit || canViewOrganizationAudit || canFetchScopedAudit) && (
-        <div className="flex items-center gap-2 mb-6" role="tablist" aria-label="Audit record scope">
+        <div className="flex flex-wrap items-center gap-2 mb-6" role="tablist" aria-label="Audit record scope">
           {canFetchScopedAudit && <button
             type="button"
             role="tab"
             aria-selected={auditView === 'scope'}
             onClick={() => { setAuditView('scope'); setSelectedLog(null); }}
-            className={cn('rounded-xl border px-4 py-2 text-xs font-bold transition-colors',
-              auditView === 'scope' ? 'border-primary bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500')}
+            className={cn('min-h-11 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors',
+              auditView === 'scope' ? 'border-primary bg-primary-soft text-primary-strong underline decoration-2 underline-offset-4' : 'border-slate-200 bg-white text-body hover:border-primary')}
           >Selected organization
           </button>}
           {canViewOrganizationAudit && <button
@@ -232,8 +232,8 @@ export const AuditTrail = () => {
             role="tab"
             aria-selected={auditView === 'organization'}
             onClick={() => { setAuditView('organization'); setSelectedLog(null); }}
-            className={cn('rounded-xl border px-4 py-2 text-xs font-bold transition-colors',
-              auditView === 'organization' ? 'border-primary bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500')}
+            className={cn('min-h-11 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors',
+              auditView === 'organization' ? 'border-primary bg-primary-soft text-primary-strong underline decoration-2 underline-offset-4' : 'border-slate-200 bg-white text-body hover:border-primary')}
           >Organization-wide
           </button>}
           {canViewDeploymentAudit && <button
@@ -241,8 +241,8 @@ export const AuditTrail = () => {
             role="tab"
             aria-selected={auditView === 'deployment'}
             onClick={() => { setAuditView('deployment'); setSelectedLog(null); }}
-            className={cn('rounded-xl border px-4 py-2 text-xs font-bold transition-colors',
-              auditView === 'deployment' ? 'border-primary bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500')}
+            className={cn('min-h-11 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors',
+              auditView === 'deployment' ? 'border-primary bg-primary-soft text-primary-strong underline decoration-2 underline-offset-4' : 'border-slate-200 bg-white text-body hover:border-primary')}
           >Deployment-wide
           </button>}
           {canViewDeploymentAudit && <button
@@ -250,8 +250,8 @@ export const AuditTrail = () => {
             role="tab"
             aria-selected={auditView === 'deployment-integration'}
             onClick={() => { setAuditView('deployment-integration'); setSelectedLog(null); }}
-            className={cn('rounded-xl border px-4 py-2 text-xs font-bold transition-colors',
-              auditView === 'deployment-integration' ? 'border-primary bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500')}
+            className={cn('min-h-11 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors',
+              auditView === 'deployment-integration' ? 'border-primary bg-primary-soft text-primary-strong underline decoration-2 underline-offset-4' : 'border-slate-200 bg-white text-body hover:border-primary')}
           >Integration events
           </button>}
         </div>
@@ -318,7 +318,7 @@ export const AuditTrail = () => {
                 onClick={() => setTodayOnly(value => !value)}
                 className={cn(
                   "p-2.5 border rounded-xl text-heading transition-colors",
-                  todayOnly ? "bg-orange-50 border-primary/20 text-primary" : "bg-slate-50 hover:bg-slate-100 border-slate-100"
+                  todayOnly ? "bg-primary-soft border-primary/20 text-primary-strong" : "bg-slate-50 hover:bg-slate-100 border-slate-100"
                 )}
                 title="Toggle today's audit events"
              >
@@ -328,7 +328,7 @@ export const AuditTrail = () => {
                 onClick={() => setCriticalOnly(value => !value)}
                 className={cn(
                   "p-2.5 border rounded-xl text-heading transition-colors",
-                  criticalOnly ? "bg-orange-50 border-primary/20 text-primary" : "bg-slate-50 hover:bg-slate-100 border-slate-100"
+                  criticalOnly ? "bg-primary-soft border-primary/20 text-primary-strong" : "bg-slate-50 hover:bg-slate-100 border-slate-100"
                 )}
                 title="Toggle critical governance events"
              >

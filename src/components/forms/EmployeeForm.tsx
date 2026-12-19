@@ -258,7 +258,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
                 {cds.map(cd => (
                   <label key={cd.id} className={cn(
                     "flex items-center gap-3 p-3 border rounded-xl cursor-pointer transition-all group",
-                    formData.mappedCountryDirectorIds?.includes(cd.id) ? "border-primary bg-orange-50/30" : "border-border-light hover:bg-slate-50"
+                    formData.mappedCountryDirectorIds?.includes(cd.id) ? "border-primary bg-primary-soft/30" : "border-border-light hover:bg-slate-50"
                   )}>
                     <input
                       type="checkbox"
@@ -403,7 +403,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
         <button
           onClick={handleSubmit}
           disabled={loading}
-          className="btn-primary flex items-center gap-2 px-10 py-3 shadow-xl shadow-primary/20"
+          className="btn-primary flex items-center gap-2 min-h-11 px-8 text-sm shadow-sm"
         >
           {loading ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
           {employee ? 'Save Changes' : 'Update Registry'}

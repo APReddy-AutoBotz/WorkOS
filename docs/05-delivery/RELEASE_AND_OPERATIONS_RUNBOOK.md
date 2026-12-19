@@ -1,5 +1,17 @@
 # WorkOS Release and Operations Runbook
 
+## Verify workspace accents
+
+In Record retention, check all five categories at phone and desktop widths. The minimum days, legal hold reference and effective review must stay together and remain readable without horizontal scrolling. No policy publication is needed.
+
+When Notifications is enabled, check that the external delivery event selector and preference controls fit at 320 pixels. Use the notification diagnostics browser journey for synthetic delivery tests. Do not send live messages during a visual check.
+
+In an isolated test deployment run the buyer reconciliation and workspace search browser journeys. At 320, 768 and 1440 pixels check all four portfolio labels against the primary accent and the figures against the heading accent. With a different validated primary color, confirm that the labels and icons follow it. Inspect selected navigation and focus with keyboard input, then collapse and reopen navigation. Keep approval, warning and failure states distinguishable by text.
+
+Spot-check project and client totals, planning and allocation summaries, the weekly hours strip, audit tabs, administration links, report lenses, commercial navigation and invoice totals. Verify that labels wrap without hiding values. A narrow card may omit its decorative icon. Compare the same scope and period before and after deployment. If styling or navigation regresses, restore the previous verified frontend and matching service revision using the existing release procedure. No branding records, access rules or schema changes are required.
+
+At 320 pixels, verify the employee actions wrap, the allocation worker selector stays in its panel and the approvals list precedes policy configuration. Long assignment tables scroll within the card. Verify each form still exposes the same actions for the same role.
+
 ## Verify client deployment
 
 Use a working date covered by the legal entity calendar and adopted capacity profiles. Compare client hours with eligible daily capacity multiplied by the active assignment percentages. Check a smaller authorized scope and a fixed-hour assignment spanning approved leave. Record response time separately from query count. The PostgreSQL forecast test limits the percentage-only 100-person example to 16 report queries.

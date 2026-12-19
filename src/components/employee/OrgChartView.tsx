@@ -257,7 +257,7 @@ export const OrgChartView = ({ employees, allocations, allEmployees }: OrgChartV
       <div className="dashboard-card p-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-lg bg-orange-50 text-primary flex items-center justify-center border border-primary/10">
+            <div className="w-10 h-10 rounded-lg bg-primary-soft text-primary-strong flex items-center justify-center border border-primary/10">
               <Users size={18} />
             </div>
             <div>

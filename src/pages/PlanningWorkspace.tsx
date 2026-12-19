@@ -1,3 +1,4 @@
+import {MetricCard as Metric} from '../components/ui/MetricCard';
 import {ClientDeployment} from '../components/ClientDeployment';
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
 import {CapabilityPlanner} from '../components/CapabilityPlanner';
@@ -26,21 +27,6 @@ const bandForRow = (row: ResourcePlanningRow) => {
   if (row.underloaded) return { label: 'Underload', variant: 'info' as const };
   return { label: 'Balanced', variant: 'success' as const };
 };
-
-const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof Gauge }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
 
 interface ResourcePlanningSignalsProps {
   embedded?: boolean;
@@ -123,7 +109,7 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
                   setSearch('');
                   setVisibleRows(10);
                 }}
-                className="flex w-full items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 text-left transition-colors hover:border-primary/30 hover:bg-orange-50"
+                className="flex w-full items-center justify-between gap-4 rounded-xl border border-slate-100 bg-slate-50 px-4 py-3 text-left transition-colors hover:border-primary/30 hover:bg-primary-soft"
               >
                 <span>
                   <span className="block text-sm font-black text-heading">{action.label}</span>
@@ -179,7 +165,7 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
                         search: row.employeeName,
                         view: 'employee',
                       })}
-                      className="text-right text-[10px] font-black uppercase tracking-widest text-primary hover:text-primary-dark"
+                      className="text-right text-[10px] font-black uppercase tracking-widest text-primary hover:text-primary-strong"
                     >
                       Focus
                     </button>
@@ -202,7 +188,7 @@ export const ResourcePlanningSignals = ({ embedded = false, onFocusAllocation }:
                 key={row.employeeId}
                 disabled={!canFocusAllocationControl}
                 onClick={() => onFocusAllocation?.({label:`${row.employeeName} roll-off review`,search:row.employeeName,view:'employee'})}
-                className="rounded-lg border border-slate-100 bg-slate-50 p-4 text-left transition-colors hover:border-primary/30 hover:bg-orange-50"
+                className="rounded-lg border border-slate-100 bg-slate-50 p-4 text-left transition-colors hover:border-primary/30 hover:bg-primary-soft"
               >
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm font-black text-heading">{row.employeeName}</p>
@@ -234,7 +220,7 @@ export const PlanningWorkspace = () => {
   };
 
   return (
-    <div className="space-y-8 pb-12">
+    <div className="workflow-panels space-y-6 pb-12">
       <PageHeader
         title={planning ? "Planning Workspace" : "Allocation Control"}
         subtitle={planning ? "Review capacity signals and update allocation plans in one workspace." : "Review resource demand and manage assignments."}

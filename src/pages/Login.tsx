@@ -189,7 +189,7 @@ const LocalLogin = () => {
                 <h2 className="text-2xl font-black text-heading mt-2">{productConfig.productName} workspace access</h2>
                 <p className="text-gray-400 text-sm mt-2">Use your assigned username and password.</p>
               </div>
-              <div className="hidden sm:flex h-11 w-11 rounded-2xl bg-orange-50 text-primary items-center justify-center">
+              <div className="hidden sm:flex h-11 w-11 rounded-2xl bg-primary-soft text-primary-strong items-center justify-center">
                 <Shield size={20} />
               </div>
             </div>
@@ -263,7 +263,7 @@ const LocalLogin = () => {
                         onClick={() => setSelectedRole(r.role)}
                         className={`p-3 rounded-xl flex items-center justify-center gap-2 transition-all border text-[10px] font-bold uppercase tracking-widest ${
                           selectedRole === r.role
-                            ? 'border-primary bg-orange-50/50 text-primary shadow-sm'
+                            ? 'border-primary bg-primary-soft/50 text-primary-strong shadow-sm'
                             : 'border-border-light hover:border-gray-300 bg-white text-gray-400'
                         }`}
                         title={r.desc}
@@ -288,7 +288,7 @@ const LocalLogin = () => {
                 <button
                   type="button"
                   onClick={startEntraLogin}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-border-light bg-white py-3.5 text-sm font-bold text-heading transition-all hover:border-primary/40 hover:bg-orange-50/30"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-border-light bg-white py-3.5 text-sm font-bold text-heading transition-all hover:border-primary/40 hover:bg-primary-soft/30"
                 >
                   <KeyRound size={18} className="text-primary" />
                   Continue with Microsoft Entra
@@ -305,42 +305,42 @@ const LocalLogin = () => {
               <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
                 <button
                   onClick={() => selectDemoUser(employees.find(e => e.employeeId === 'ADMIN-1'), 'Admin')}
-                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-orange-50/30 transition-colors"
+                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-primary-soft/30 transition-colors"
                 >
                   <p className="text-[10px] font-bold text-heading">Admin-1</p>
                   <p className="text-[9px] text-gray-400 truncate">admin-1 / password required</p>
                 </button>
                 <button
                    onClick={() => selectDemoUser(employees.find(e => e.employeeId === 'EMP-1'), 'Employee')}
-                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-orange-50/30 transition-colors"
+                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-primary-soft/30 transition-colors"
                 >
                   <p className="text-[10px] font-bold text-heading">Emp-1</p>
                   <p className="text-[9px] text-gray-400 truncate">emp-1 / password required</p>
                 </button>
                  <button
                    onClick={() => selectDemoUser(employees.find(e => e.employeeId === 'CD-1'), 'CountryDirector')}
-                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-orange-50/30 transition-colors"
+                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-primary-soft/30 transition-colors"
                 >
                   <p className="text-[10px] font-bold text-heading">CD-1</p>
                   <p className="text-[9px] text-gray-400 truncate">cd-1 / password required</p>
                 </button>
                  <button
                    onClick={() => selectDemoUser(employees.find(e => e.employeeId === 'PM-1'), 'ProjectManager')}
-                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-orange-50/30 transition-colors"
+                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-primary-soft/30 transition-colors"
                 >
                   <p className="text-[10px] font-bold text-heading">PM-1</p>
                   <p className="text-[9px] text-gray-400 truncate">pm-1 / password required</p>
                 </button>
                  <button
                    onClick={() => selectDemoUser(employees.find(e => e.employeeId === 'EMP-12'), 'Employee')}
-                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-orange-50/30 transition-colors"
+                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-primary-soft/30 transition-colors"
                 >
                   <p className="text-[10px] font-bold text-heading">Emp-12</p>
                   <p className="text-[9px] text-gray-400 truncate">multi-project test account</p>
                 </button>
                  <button
                    onClick={() => selectDemoUser(employees.find(e => e.employeeId === 'HR-1'), 'HR')}
-                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-orange-50/30 transition-colors"
+                  className="text-left p-3 rounded-xl border border-border-light hover:border-primary/30 hover:bg-primary-soft/30 transition-colors"
                 >
                   <p className="text-[10px] font-bold text-heading">HR-1</p>
                   <p className="text-[9px] text-gray-400 truncate">hr-1 / password required</p>

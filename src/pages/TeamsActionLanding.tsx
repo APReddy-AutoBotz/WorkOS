@@ -58,7 +58,7 @@ export const TeamsActionLanding = () => {
             `}</p>
             {tokenPreview && <p className="mt-4 text-xs font-black uppercase tracking-widest text-slate-400">Token {tokenPreview}</p>}
           </div>
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-primary">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary-strong">
             <ShieldCheck size={24} />
           </div>
         </div>

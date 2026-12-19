@@ -21,7 +21,7 @@ export const Card = ({ children, title, subtitle, className, headerAction, foote
         )}>
           <div>
             {title && <h3 className={cn(
-               "text-[#0A1B3D]",
+               "text-heading",
                (title === 'Attention Needed' || title === 'Recent Activity' || title === 'High-Priority Project Status') ? "text-[11px] font-bold uppercase tracking-wider" : "text-sm font-bold"
             )}>{title}</h3>}
           </div>

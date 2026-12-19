@@ -294,6 +294,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.deepEqual([channelAudit[0].organization_id,channelAudit[0].legal_entity_id,channelAudit[0].active_role],
      [f.organizationId,f.legalEntityId,'Admin']);
    const deliveryEvent = page.getByLabel('External delivery event');
+   const desktop = page.viewportSize();
+   for (const width of [320, 390, 768]) {
+     await page.setViewportSize({width, height: 820});
+     assert(await deliveryEvent.evaluate(field => {
+       const bounds = field.getBoundingClientRect();
+       return bounds.width > 0 && bounds.left >= 0 && bounds.right <= innerWidth &&
+         document.documentElement.scrollWidth <= innerWidth;
+     }), 'delivery settings fit at ' + width);
+   }
+   await page.setViewportSize(desktop);
    await deliveryEvent.selectOption('work_period.submission_overdue');
    await page.getByRole('button',{name:'Refresh protected delivery status',exact:true}).click();
    await externalPolicy.getByLabel('Delivery mode').selectOption('Required');
