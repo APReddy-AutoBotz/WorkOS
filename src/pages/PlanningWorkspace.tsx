@@ -220,7 +220,7 @@ export const PlanningWorkspace = () => {
   };
 
   return (
-    <div className="space-y-8 pb-12">
+    <div className="workflow-panels space-y-6 pb-12">
       <PageHeader
         title={planning ? "Planning Workspace" : "Allocation Control"}
         subtitle={planning ? "Review capacity signals and update allocation plans in one workspace." : "Review resource demand and manage assignments."}

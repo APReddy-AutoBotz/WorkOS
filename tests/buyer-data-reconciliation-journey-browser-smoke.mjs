@@ -343,6 +343,18 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     assert.equal(await page.locator('#directory-status').inputValue(), 'Active');
     await page.locator('select:has(option[value="director-journey"]:checked)').waitFor();
     await verifyDashboardStaffing({pool, page, request, browserUrl, otherScope, projectId: project.id, employeeId: employee.id});
+    for (const [path, control] of [
+      ['/employees', 'Add Employee'], ['/allocations', 'Overlap worker'], ['/approvals', 'Pending'],
+    ]) {
+      await page.goto(browserUrl + path);
+      if (path === '/allocations') await page.getByLabel(control, {exact:true}).waitFor();
+      else await page.getByText(control, {exact:true}).first().waitFor();
+      for (const width of [320, 390, 768]) {
+        await page.setViewportSize({width, height: 820});
+        assert(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth),
+          path + ' should fit at ' + width);
+      }
+    }
     console.log('Buyer reconciliation passed: 1 worker, client, project and assignment; 2 approved timesheets; 2 unique source claims; 6 billable hours; 60% planned, 10% latest approved actual; 12 scoped import receipts and a snapshot-bound weekly CSV.');
   } finally {
     await browser.close();

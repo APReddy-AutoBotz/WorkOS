@@ -294,8 +294,8 @@ export const EmployeeMaster = () => {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-xl flex items-center gap-3">
-            <div className="relative flex-1">
+          <div className="relative flex min-w-0 max-w-xl flex-auto flex-wrap items-center gap-3 sm:flex-1">
+            <div className="relative min-w-0 flex-[1_1_12rem]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
               <input
                 type="text"
@@ -324,7 +324,7 @@ export const EmployeeMaster = () => {
               </select>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowFilters(!showFilters)}
               className={cn(

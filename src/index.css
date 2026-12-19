@@ -39,6 +39,40 @@
 }
 
 @layer components {
+  /* Keep policy controls inside their own panel even with long directory options. */
+  .workflow-panels > section.border {
+    @apply min-w-0 rounded-xl border-border-light bg-white p-4 text-sm leading-relaxed shadow-sm [overflow-wrap:anywhere] sm:p-5;
+  }
+
+  .workflow-panels > section.border > h2 {
+    @apply text-base font-semibold text-heading;
+  }
+
+  .workflow-panels > section.border :where(fieldset, legend, label, button) {
+    @apply min-w-0 max-w-full;
+  }
+
+  .workflow-panels > section.border :where(fieldset.flex) {
+    @apply items-end;
+  }
+
+  .workflow-panels > section.border :where(fieldset.flex > label) {
+    @apply flex-[1_1_13rem];
+  }
+
+  .workflow-panels > section.border :where(legend, label) {
+    @apply text-sm font-semibold text-heading;
+  }
+
+  .workflow-panels > section.border :where(input:not([type="checkbox"], [type="radio"]), select, textarea),
+  .workflow-panels .input-field {
+    @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base font-normal text-heading disabled:bg-slate-50 sm:text-sm;
+  }
+
+  .workflow-panels > section.border:not(.delegation-controls) :where(button:not([class])) {
+    @apply me-2 min-h-11 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-primary enabled:hover:border-primary enabled:hover:bg-primary-soft enabled:hover:text-primary-strong disabled:cursor-not-allowed disabled:text-slate-500;
+  }
+
   .delegation-controls {
     overflow-wrap: anywhere;
   }
