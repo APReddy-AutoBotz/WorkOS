@@ -45,6 +45,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await p.getByRole('button',{name:'Overview',exact:true}).click();
    const personalActions=p.getByRole('region',{name:'My timesheet actions',exact:true});
    await personalActions.getByRole('link',{name:'Start timesheet for '+currentFridayWorkWeek(today),exact:true}).waitFor();
+   const answers = p.getByRole('region',{name:'Ask about my week'});
+   const question = answers.getByRole('textbox');
+   await question.fill('What is my utilization?');
+   await question.press('Enter');
+   await answers.getByText(/Latest approved week ·/).waitFor();
+   await question.fill('Change my utilization to 80%');
+   await question.press('Enter');
+   await answers.getByText(/cannot change records/).waitFor();
+   await answers.getByRole('button',{name:'My plan today'}).click();
+   await answers.getByText(/Planned load ·/).waitFor();
+   await answers.getByRole('button',{name:'What’s pending?'}).click();
+   assert.equal(await answers.getByRole('link',{name:'Start recording work'}).getAttribute('href'),'/timesheets');
    await p.clock.setFixedTime(new Date());
    const capacity = own.getByRole('region', {name:'Period capacity'});
    const checkCapacity = async value => {
@@ -135,6 +147,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await correction.waitFor();
    assert.equal(await correction.getAttribute('href'),'/timesheets?savedWeek='+pastFriday);
    await personalActions.getByText('Synthetic own workspace correction request',{exact:true}).waitFor();
+   await answers.getByRole('button',{name:'What’s pending?'}).click();
+   assert.equal(await answers.getByRole('link',{name:'Review week ending '+pastFriday}).getAttribute('href'),'/timesheets?savedWeek='+pastFriday);
+   await answers.getByText('Synthetic own workspace correction request',{exact:true}).waitFor();
+   await answers.getByRole('button',{name:'What’s pending?'}).click();
    await load(pastMonday,dates[4]);await own.getByText(/Current state: Rejected/).waitFor();
    const rejectedRow = own.getByRole('list',{name:'My saved work periods'}).getByRole('listitem').filter({hasText:'Current state: Rejected'});
    const savedLink = rejectedRow.getByRole('link',{name:'Correct rejected timesheet for '+pastFriday,exact:true});

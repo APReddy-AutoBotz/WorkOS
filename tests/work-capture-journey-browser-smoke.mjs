@@ -76,6 +76,24 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal((await pool.query('select total_hours::text from timesheets where id=$1', [header])).rows[0].total_hours, '1.25');
       assert.equal(writes.filter(write => write.path === '/api/timesheets').length, 1);
       assert.equal(await page.evaluate(() => window.syntheticCaptureExecuted), undefined);
+      await page.getByText('Quick entry',{exact:true}).click();
+      const quick=page.getByLabel('Quick entry lines');
+      await quick.fill('Tue 2h internal\nSat 1h internal');
+      await page.getByText(/Only visible days can be filled/).waitFor();
+      assert.equal(await page.locator('tbody tr').count(),2);
+      await quick.fill('Tue 2h internal #SYN-7\nWed 0.75h internal');
+      await page.getByRole('button',{name:'Add 2.75h to editor'}).click();
+      assert.equal(await page.locator('tbody tr').count(),4);
+      await quick.fill('Tue 1h internal');
+      await page.getByText(/already has an entry/).waitFor();
+      await page.getByRole('button',{name:'Clear preview'}).click();
+      assert.equal(writes.filter(write=>write.path==='/api/timesheets').length,1,'preview never saves');
+      const quickSave=response('/api/timesheets');
+      await page.getByRole('button',{name:'Save Draft',exact:true}).click();
+      const quickResult=await quickSave;
+      assert.equal(quickResult.status(),200,await quickResult.text());
+      assert.equal((await pool.query('select total_hours::text from timesheets where id=$1',[header])).rows[0].total_hours,'4');
+      assert.equal(writes.filter(write=>write.path==='/api/timesheets').at(-1).body.entries.find(row=>row.work_reference==='SYN-7').hours,'2');
       await page.getByRole('button', {name: 'Configure capture policy', exact: true}).click();
       await page.getByText('No explicit capture policy. Existing neutral compatibility applies.', {exact: true}).waitFor();
       await page.getByLabel('Minimum increment (hours)').fill('0');
@@ -120,7 +138,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await page.getByRole('button', {name: 'Reload capture policy', exact: true}).click();
       await page.getByText(`Version 3, effective ${addUtcDays(today, 14)}:`, {exact: false}).waitFor();
       await page.getByRole('button', {name: 'Enter work', exact: true}).click(); await page.getByRole('button', {name: 'Previous week', exact: true}).click();
-      await page.getByRole('region', {name: 'Preserved off-grid entries'}).waitFor(); assert.equal(await page.locator('tbody tr').count(), 2);
+      await page.getByRole('region', {name: 'Preserved off-grid entries'}).waitFor(); assert.equal(await page.locator('tbody tr').count(), 4);
       assert.deepEqual(errors, []); assert.deepEqual(external, []); await context.close();
     } finally { await browser?.close(); await fixtureServer.close(); }
   });
