@@ -4,6 +4,10 @@
 
 WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).
 
+## Pilot source reconciliation
+
+WOS-01, WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007/009. [Historical verifier](../../scripts/verify-source-import.mjs), [source scanner and adversarial fixtures](../../scripts/scan-bootstrap.mjs) and [current templates](../../tests/import-template-smoke.mjs) cover separate questions in [#3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3). [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-historical-import-results).
+
 ## Onboarding CSV examples
 
 WOS-CORE-007, WOS-ORG-010 and WOS-OPS-008/009. The [template check](../../tests/import-template-smoke.mjs) validates all five sample layouts and keeps credentials, external identity bindings and elevated roles out of employee examples. [Handover procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples).
