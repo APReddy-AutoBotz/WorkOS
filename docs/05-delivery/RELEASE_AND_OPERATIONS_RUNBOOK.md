@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Data Quality read recovery
+
+Run `node tests/data-quality-export-browser-smoke.mjs` with a disposable test database and the locked browser installed. With an issue type selected, delay the report read. Verify **Stop waiting** appears after five seconds, the page ends the wait after one minute and **Reload report** restores the filter. A late response must never replace newer results. Switching workspace clears the previous selection. No score, rows or download should be available before verification.
+
+Stopping the browser read does not guarantee that a running database query has ended. Investigate repeated delays using service readiness and request timings. Never retry an audited export automatically. Revert the report change through review and rebuild the frontend if needed. No database rollback is required.
+
 ## Sign-in recovery
 
 Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. A production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger three additional checks after 3, 8 and 16 seconds. Leaving the page cancels outstanding checks. The browser does not keep the host awake between visits.
