@@ -29,6 +29,12 @@ Project, allocation and timesheet imports validate explicit billability before a
 
 The replacement unit for a timesheet import is one resolved employee and week ending. A row rejected for a business validation error prevents replacement of that entire identified week. Repeated work keys retain the established first-row result and a duplicate-row diagnostic. Preview and apply can still accept complete weeks for other employees. Error results identify each withheld row so the operator can correct and resubmit the complete week.
 
+### Operational CSV structure
+
+Employee, client, project, allocation and timesheet uploads require distinct nonempty column names. Every logical record must match the header width. Keep a delimiter for each empty cell. The browser accepts quoted commas, line breaks and doubled quotation marks. It preserves spaces in quoted values and the exact category code, source namespace and external worklog ID.
+
+Malformed quoting or ambiguous structure stops the whole file before preview. Format diagnostics omit the cell contents. Valid structure proceeds to the existing row and server checks. Commercial Drafts retains its own required columns, row limit and whitespace rules.
+
 ### Commercial Drafts CSV
 
 In Import / Export, download the Commercial Drafts template. The selected role needs `imports.manage`, `commercial.contracts.view` and `commercial.contracts.manage`. Use one selected legal entity per file. Put a contract row before any engagement in the same file that needs its terms. Existing scoped contracts are resolved by contract number and the engagement start date. The owner column accepts an unambiguous WorkOS worker ID or employee code. Contract value and engagement budget use the amount column and the stated currency. Enter decimal amounts without grouping separators.

@@ -1316,6 +1316,14 @@ If the response is missing or inconsistent, select **Check saved terminology**. 
 Deploy or revert the editor, service and inspection route together. Keep the existing versions and audit history. No migration is required. Run `npm run test:terminology-configuration`, `npm run test:terminology-runtime`, `npm run test:terminology-dates` with disposable PostgreSQL and the compiled terminology browser journey. The [original editor task](../tasks/TERMINOLOGY-CONFIGURATION-EDITOR.md) records the baseline scope.
 
 
+## Resolve CSV format errors before preview
+
+If Import / Export reports a duplicate or missing column name, start from a fresh template. For a field-count error, inspect the reported logical CSV row. The header is row 1. Count empty fields, including any trailing blanks. Quote cells that contain commas or line breaks and double any quotation marks inside them. Check the entire file before selecting it again.
+
+A format error clears any pending preview and prevents a new server request. Fix the source file and run the dry run again. If you already applied a previous file, reconcile the prior batch before resubmitting. Never paste rows containing credentials into tickets or logs.
+
+Verify with `npm run test:import-templates`, the [browser fixture](../../tests/project-import-ui-browser-smoke.mjs) and the PostgreSQL import journeys. On rollback keep malformed files out of ingestion and retain earlier batches. No database change.
+
 ## Reconcile organization setup dates
 
 Use the stored calendar dates when reviewing catalog versions, working calendars, holidays and reporting periods. Each setup API returns effective dates, holiday dates and period boundaries as `YYYY-MM-DD`. Audit creation times and other timestamps still identify instants. Compare the effective dates in a new audit entry with the setup receipt. Older entries can show a timestamp for a date field. Reconcile those with the source record or corresponding version and preserve the original entry.
