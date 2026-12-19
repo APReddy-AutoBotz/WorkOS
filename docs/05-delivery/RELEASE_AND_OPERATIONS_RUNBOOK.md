@@ -146,6 +146,18 @@ Run `npm run test:timesheet-export-browser` and `npm run test:work-capture-role-
 
 Before a bulk approval, check the count and expand the list of selected submissions. Inspect individual outcomes before retrying any failures. If a submission changed or a decision could not be confirmed, reload the queue and verify its status first. Revert the queue UI and its tests together if necessary. Existing approvals and audit history stay in place.
 
+## Verify pilot invoice read access
+
+Use a disposable environment for the automated rehearsal. Run the packaged production identity CI journey or build the frontend and run `npm run test:production-identity -- --rehearse-module-releases` with the isolated identity test prerequisites. The synthetic operator uses an active Project Manager assignment in the same browser session. The test fixture temporarily adds user grants and removes them before the next role switch.
+
+For a buyer exercise, agree the expected access with Finance and the commercial owner first. Use named test accounts and authorized administration workflows. Keep authorization to prepare or export invoices separate from review.
+
+1. Confirm protected reads are denied without commercial access. Verify that contract read and invoice draft view without T&M billing view do not open the invoice desk.
+2. With all approved read permissions, check the returned actor, role and organization scope. Confirm both foreign organization and foreign entity reads fail. Attempted preparation must be denied and release administration must stay inaccessible.
+3. After the approved withdrawal of invoice access, verify the server denies the next invoice read before refreshing permissions. After sign-in refresh, confirm contract review remains available and only the access-required message remains in the invoice section. Withdraw contract access and verify the protected deep link is denied.
+
+Keep only operation references and outcomes in the restricted record. On divergence, stop the pilot, revoke temporary access and investigate the effective grants. Reverting the test cannot establish acceptance. No production permissions or schema change is required.
+
 ## Rehearse commercial read access
 
 The production role rehearsal also opens Audit Trail and compares role changes with the recorded operation IDs. In the disposable database the account has a provider-mapped Admin role. Even with explicit commercial read permissions, that mapping alone cannot open the commercial workspace or invoice batches. Both paths check a current direct assignment to the active role.

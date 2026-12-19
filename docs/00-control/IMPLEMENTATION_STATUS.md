@@ -52,6 +52,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Integrated candidate verification | [Verify an integrated candidate](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-integrated-candidate) |
 | Release security | [Review the threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) · [Verify integrated security evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence) |
 | Credit reservations and whole-batch cancellation | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-correction-batches) |
+| Non-administrator pilot access | [Verify pilot invoice read access](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-pilot-invoice-read-access) |
 | Role boundaries | [Rehearse production role changes](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) |
 | Reversal requests, replacement reviews and credits | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-corrections) |
 | Original charge adjustments | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-charge-adjustments) |
