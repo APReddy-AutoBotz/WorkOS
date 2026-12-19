@@ -6,17 +6,31 @@ import {resetBackendCheck} from '../services/apiClient';
 
 const start = '/api/auth/entra/start';
 
-async function available(signal:AbortSignal) {
-  const read = async (path:string) => {
+const retryDelays = [3000, 8000, 16000];
+type Check = 'ready' | 'transient' | 'unavailable';
+
+async function check(path:string, signal:AbortSignal, valid:(data:Record<string, unknown>)=>boolean):Promise<Check> {
+  try {
     const response = await fetch(path,{signal,credentials:'omit',redirect:'error',cache:'no-store'});
-    if (response.status !== 200) return null;
-    return response.json();
-  };
-  const [ready,provider] = await Promise.all([read('/api/health/ready'),read('/api/auth/entra/config')]);
-  return ready?.status === 'ready' && ready.identityProvider === 'available' &&
-    ready.database === 'connected' && ready.migrations === 'current' &&
-    provider?.enabled === true && provider.provider === 'entra' && provider.startUrl === start &&
-    provider.redirectUri === window.location.origin + '/api/auth/entra/callback';
+    if (response.status === 502 || response.status === 504) return 'transient';
+    if (response.status !== 200) return 'unavailable';
+    const data = await response.json();
+    return data && valid(data) ? 'ready' : 'unavailable';
+  } catch {
+    return signal.aborted ? 'transient' : 'unavailable';
+  }
+}
+
+async function availability(signal:AbortSignal):Promise<Check> {
+  // A definitive failure on either endpoint takes precedence over a gateway timeout.
+  const checks = await Promise.all([
+    check('/api/health/ready',signal,ready => ready.status === 'ready' && ready.identityProvider === 'available' &&
+      ready.database === 'connected' && ready.migrations === 'current'),
+    check('/api/auth/entra/config',signal,provider => provider.enabled === true && provider.provider === 'entra' &&
+      provider.startUrl === start && provider.redirectUri === window.location.origin + '/api/auth/entra/callback'),
+  ]);
+  if (checks.includes('unavailable')) return 'unavailable';
+  return checks.includes('transient') ? 'transient' : 'ready';
 }
 
 function ScheduleArtwork() {
@@ -50,14 +64,25 @@ function ScheduleArtwork() {
 export function ProductionLogin() {
   const query = new URLSearchParams(useLocation().search);
   const [attempt,retry] = useState(0);
-  const [state,setState] = useState<'checking'|'ready'|'unavailable'>('checking');
+  const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(()=>controller.abort(),8000);
     let current = true;
-    available(controller.signal).catch(()=>false).then(ok=>{
-      if (current) setState(ok ? 'ready' : 'unavailable');
-    }).finally(()=>window.clearTimeout(timer));
+    let timer:number;
+    let controller:AbortController;
+    async function probe(index:number) {
+      controller = new AbortController();
+      timer = window.setTimeout(()=>controller.abort(),8000);
+      const result = await availability(controller.signal);
+      if (!current) return;
+      window.clearTimeout(timer);
+      if (result === 'transient' && index < retryDelays.length) {
+        setState(index + 1);
+        timer = window.setTimeout(()=>void probe(index + 1),retryDelays[index]);
+        return;
+      }
+      setState(result === 'ready' ? 'ready' : 'unavailable');
+    }
+    void probe(0);
     return () => { current=false; window.clearTimeout(timer); controller.abort(); };
   },[attempt]);
   const action = 'flex min-h-13 w-full items-center justify-center gap-3 rounded-xl bg-heading px-5 py-3.5 text-center text-sm font-bold text-white hover:brightness-110 focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-primary';
@@ -85,6 +110,14 @@ export function ProductionLogin() {
           {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}
           {query.has('error') && <p className="mb-4 text-sm text-danger" role="alert">Sign-in failed. Check your work account or contact your administrator.</p>}
           {state==='checking' && <p className="py-4 text-sm" role="status">Checking sign-in availability…</p>}
+          {typeof state==='number' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4" role="status">
+            <p className="flex items-center gap-2 font-semibold text-heading">
+              <RefreshCw size={17} className="shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true"/>
+              Connecting to your workspace
+            </p>
+            <p className="mt-2 text-sm leading-6">The service is taking longer to respond. We’ll check again automatically.</p>
+            <p className="mt-2 text-sm font-semibold text-primary">Retry {state} of {retryDelays.length}</p>
+          </div>}
           {state==='ready' && <a href={start+'?returnTo=%2F'} className={action}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
