@@ -62,7 +62,7 @@ function ScheduleArtwork() {
   );
 }
 
-export function ProductionLogin() {
+export function ProductionLogin({onReady}:{onReady:()=>void}) {
   const query = new URLSearchParams(useLocation().search);
   const [attempt,retry] = useState(0);
   const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
@@ -82,10 +82,11 @@ export function ProductionLogin() {
         return;
       }
       setState(result === 'ready' ? 'ready' : 'unavailable');
+      if (result === 'ready') onReady();
     }
     void probe(0);
     return () => { current=false; window.clearTimeout(timer); controller.abort(); };
-  },[attempt]);
+  },[attempt,onReady]);
   const action = 'flex min-h-13 w-full items-center justify-center gap-3 rounded-xl bg-heading px-5 py-3.5 text-center text-sm font-bold text-white hover:brightness-110 focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-primary';
   return (
     <main className="min-h-dvh grid bg-white lg:grid-cols-[1.04fr_1fr]">

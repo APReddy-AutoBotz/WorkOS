@@ -94,6 +94,8 @@ Build with `VITE_APP_MODE=production` as in the release image. If set, `APP_MODE
 
 Run `node tests/production-frontend-browser.mjs` with Chromium in the test checkout. Check a mismatched callback, unexpected start route, unavailable provider, a successful retry, keyboard focus and a failed callback. Confirm `node tests/development-frontend-browser.mjs` still exercises local development access. On the deployed system verify the named-user redirect and callback separately. If the retry keeps failing, check [deployment readiness](#verify-a-pilot-deployment), public origin, Entra configuration, module release state and proxy behavior. Suspend access until resolved. Roll back the complete image and keep local login disabled.
 
+When checking a cold start, record the sign-in link time separately from the result of `GET /api/organization-setup/login-brand`. If the first branding read returns HTTP 502 or 504, expect one additional read once readiness and Entra configuration have both passed. The link must remain usable while branding loads. Check that the configured name appears on recovery and the deployment defaults remain after a second failure. A denied branding read must not trigger another request. Do not change provider settings to address a branding timeout.
+
 ## Verify a pilot deployment
 
 Use this sequence for a dedicated Compose project and database before admitting pilot users. Keep traffic and outbound delivery suspended. The commands below use Bash, the two release Compose files and a protected environment file. Use the same project name and environment throughout. Keep credentials, scope identifiers, responses and logs in restricted storage.
