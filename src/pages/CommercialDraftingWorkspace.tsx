@@ -1,4 +1,5 @@
 import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
+import {ContractDirectory} from '../components/ContractDirectory';
 import {CommercialSectionIndex, commercialSectionId, type CommercialSection} from '../components/CommercialSectionIndex';
 import {CommercialDraftReview} from '../components/CommercialDraftReview';
 import {FixedFeeEffort} from './FixedFeeEffort';
@@ -553,15 +554,25 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
       <div className="grid min-w-0 gap-6 lg:grid-cols-2">
         <section id={sectionId('contracts')} tabIndex={-1} className={panelClass} aria-label="Contracts and SOWs"><h2 className="mb-4 text-lg font-bold">Contracts / SOWs ({workspace.contracts.length})</h2>
           {state.context?.canInspectRetainerRisks && <div key={state.generation}><RetainerRiskRegister context={state.context}/></div>}
-          {!workspace.contracts.length && <p>No contracts returned for this scope.</p>}
-          <ul className="space-y-4">{workspace.contracts.map(contract => <li key={contract.id} className="min-w-0 rounded-xl border border-slate-200 p-4">
-            <h3 className="break-words font-bold">{contract.number} · {contract.terms.name}</h3>
-            <p className="mt-2 break-words text-sm">Latest saved version {contract.latestVersion}. {modelLabel(contract.terms.model)}. {contract.terms.currency} {contract.terms.value}.</p>
-            <p className="mt-1 text-sm">Latest terms effective {contract.terms.effectiveFrom}. {contract.currentTerms ? `Currently effective version ${contract.currentTerms.version}: ${contract.currentTerms.currency} ${contract.currentTerms.value}.` : 'No currently effective terms returned.'}</p>
-            <button type="button" className={`${buttonClass} mt-3`} disabled={state.saving || (detail?.id === contract.id && detail.status === 'loading')} onClick={() => inspect(contract.id)}>Inspect {contract.number}</button>
-          </li>)}</ul>
+          <div key={'directory-'+state.generation} id={sectionId('contracts')+'-directory'}>
+            <ContractDirectory contracts={workspace.contracts} asOf={workspace.asOf}
+              historyId={sectionId('history')} activeId={detail?.id} loading={detail?.status === 'loading'}
+              saving={state.saving} modelLabel={modelLabel} onInspect={id => {
+                inspect(id);
+                const history = document.getElementById(sectionId('history'));
+                history?.focus({preventScroll:true});
+                history?.scrollIntoView({block:'start'});
+              }}/>
+          </div>
         </section>
         <section id={sectionId('history')} tabIndex={-1} className={panelClass} aria-label="Contract version history"><h2 className="mb-4 text-lg font-bold">Immutable contract version history</h2>
+          {detail && <button type="button" className={`${buttonClass} mb-4 min-h-11`} onClick={() => {
+            const list = document.getElementById(sectionId('contracts')+'-directory');
+            const target = list?.querySelector<HTMLElement>('button[aria-current="true"]:enabled')
+              ?? list?.querySelector<HTMLInputElement>('input[type="search"]') ?? list;
+            target?.focus({preventScroll:true});
+            target?.scrollIntoView({block:'center'});
+          }}>Back to contracts</button>}
           {!detail && <p>Select a contract to load its saved versions and full billing terms.</p>}
           {detail?.status === 'loading' && <p role="status">Loading contract versions…</p>}
           {detail?.status === 'error' && <><p role="alert">Contract versions could not be loaded. No version history is being shown.</p><button type="button" className={`${buttonClass} mt-3`} onClick={() => inspect(detail.id)}>Retry contract versions</button></>}

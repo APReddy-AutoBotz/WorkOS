@@ -414,6 +414,45 @@ try {
   assert.equal(await risks.count(), 0);
   assert.equal(await page.getByText(lastOrder.number, {exact:true}).count(), 0);
 
+  const contractsPanel = page.getByRole('region', {name:'Contracts and SOWs'});
+  const contractSearch = contractsPanel.getByRole('searchbox', {name:'Search loaded contracts'});
+  const upcoming = {...summary, id:'future-only', number:'SYN-FUTURE', currentTerms:null,
+    terms:{...terms, name:'Support renewal', effectiveFrom:future}};
+  await boot(workspace({contracts:[upcoming, summary]}));
+  await button('New draft milestone').click();
+  const pendingCode = form('New draft milestone').getByLabel('Milestone code');
+  await pendingCode.fill('SYN-UNSAVED');
+  const beforeSearch = await calls();
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({width, height:900});
+    assert(await contractsPanel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  }
+  await contractSearch.fill(' RENEWAL ');
+  assert.equal(await contractsPanel.getByRole('button', {name:'Inspect SYN-FUTURE'}).count(), 1);
+  assert.equal(await button(`Inspect ${detail.number}`).count(), 0);
+  assert((await contractsPanel.innerText()).includes('No effective terms returned'));
+  await contractSearch.fill('no such contract');
+  assert.equal(await contractsPanel.getByText('No loaded contracts match.').count(), 1);
+  await button('Clear contract search').click();
+  assert(await contractSearch.evaluate(el => el === document.activeElement));
+  await contractSearch.fill('contract-a');
+  await noDispatch(beforeSearch, 'Filtering loaded contracts never reads details or changes a draft');
+  assert.equal(await pendingCode.inputValue(), 'SYN-UNSAVED');
+  await confirmDiscard();
+  await page.setViewportSize({width:390,height:844});
+  await button(`Inspect ${detail.number}`).focus();
+  await page.keyboard.press('Enter');
+  const inspection = await pending('contract');
+  assert(await history().evaluate(el => el === document.activeElement));
+  await settle(inspection, detail);
+  await history().getByRole('heading', {name:detail.number, exact:true}).waitFor();
+  await button('Back to contracts').click();
+  assert(await button(`Inspect ${detail.number}`).evaluate(el => el === document.activeElement && el.getAttribute('aria-current') === 'true'));
+  await contractSearch.fill('renewal');
+  await button('Back to contracts').click();
+  assert(await contractSearch.evaluate(el => el === document.activeElement));
+  await page.setViewportSize({width:1100,height:900});
+
   await boot();await page.getByText('Legacy projects mapped: 1 of 1.', {exact: false}).waitFor();
   let after = await lastId();await button(`Inspect ${detail.number}`).focus();await page.keyboard.press('Enter');let request = await pending('contract', after);await settle(request, detail);
   await history().getByText(`Billing terms: ${terms.billingTerms}`, {exact: true}).waitFor();
@@ -435,7 +474,16 @@ try {
   assert.equal(await warnsOnExit(), false, 'confirmed save clears the warning');
   await history().getByRole('heading', {name: /^Version 2 · Synthetic revised terms$/}).waitFor();
   assert((await history().innerText()).includes('Version 2'));assert((await history().innerText()).includes('Version 1'));assert((await history().innerText()).includes(terms.billingTerms));
-  assert((await page.getByRole('region', {name: 'Contracts and SOWs'}).innerText()).includes('Currently effective version 1: GBP 10000.2500.'));
+  assert.equal(await contractSearch.inputValue(), '');
+  const comparison = contractsPanel.getByRole('listitem').filter({has:button(`Inspect ${detail.number}`)});
+  await comparison.getByText('Latest saved version 2.', {exact:true}).waitFor();
+  assert.equal(await comparison.locator('dd strong').nth(0).innerText(), 'GBP 11000.2500');
+  await comparison.getByText('Currently effective version 1.', {exact:true}).waitFor();
+  assert.equal(await comparison.locator('dd strong').nth(1).innerText(), 'GBP 10000.2500');
+  assert((await comparison.innerText()).includes(future));
+  assert((await comparison.innerText()).includes(terms.effectiveFrom));
+  await contractSearch.fill('Synthetic contract');
+  assert.equal(await comparison.count(), 1, 'The effective name is searchable after a future revision');
 
   await boot(empty());const contractForm = await startContract();await button('Add document link').click();await fill(contractForm, {'Document 1 name': `Synthetic doc ${hostile}`, 'Document 1 URL': 'https://example.test/new-sow.pdf'});
   assert.equal(await contractForm.getByLabel('Contract name', {exact: true}).inputValue(), `Synthetic new ${hostile}`);assert.equal(await contractForm.locator('script,img').count(), 0);

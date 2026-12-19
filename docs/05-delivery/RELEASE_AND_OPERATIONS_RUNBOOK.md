@@ -2592,6 +2592,12 @@ Save the exact server preview as a proposal, then submit it. Saving prompts the 
 
 For rollback, retain migration `151_wos06_budget_amendment_approvals.sql`, its policy, draft, decision and notification evidence, and the amendment approval links. Before returning to an earlier application, use a compatible version to record an authorized disabling policy for each affected source. Include the exact migration file in the older build, verify readiness and rehearse direct amendment behavior for opted-out sources. Keep a compatible reader available for protected approval evidence during the rollback window.
 
+## Verify the contract directory
+
+Use a synthetic contract with an effective version and append a future version with a new name and amount. In Commercial drafting compare both values and start dates against the scoped workspace response for the displayed date. An absent current version must stay empty. Never substitute the latest amount. The directory shows contract values, not an invoice or earned amount.
+
+Find the contract by its earlier name, inspect it by keyboard and return to the selected row. With a filter hiding that row, return should reach the search box. Clear the search to see all loaded records. Confirm search adds no requests or changes to draft fields. Run `test:commercial-drafting-browser` in browser CI and `test:commercial-drafting-journey` against disposable PostgreSQL. If values differ, suspend review, preserve the scoped evidence and restore the previously verified UI. No database rollback is needed.
+
 ## Contract term publication reviews
 
 Apply migration 153 with the usual backup and migration gates. Open **Commercial drafting**, inspect the contract, then choose **Load contract term reviews**. Grant `commercial.contract_term_reviews.configure` explicitly to a scoped policy operator. Grant `commercial.contract_term_reviews.decide`, approval view, commercial view and notification access to each named reviewer. Choose a current, worker-linked change owner in the legal entity. Publishing requires the proposing account and role to retain commercial manage, commercial view and notifications access. Existing contracts start with direct publication unless a policy is configured. Policies use UTC dates.

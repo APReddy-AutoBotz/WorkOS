@@ -94,6 +94,10 @@ Before locking, reopening or permanently closing a period, review the organizati
 
 Finance can review the selected credit items and signed total before reserving them. Cancellation moves from individual credit rows to the inspected batch, where the operator can verify every affected item and enter a separate reason.
 
+## Contract version comparison
+
+Commercial drafting shows saved and effective terms together with the workspace date. Reviewers can find a loaded contract by either name or number and return from its history by keyboard. [Verify the contract directory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-contract-directory).
+
 ## Invoice corrections
 
 Finance can verify the original line and reason before requesting a full reversal, replacing a pending review or issuing a credit. Cancel or press Escape to keep editing. Credit review shows the signed amount and eligibility date returned by the server.
