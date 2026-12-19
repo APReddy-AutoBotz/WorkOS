@@ -28,6 +28,10 @@ WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-OPS-001/
 
 WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 and WOS-NFR-UX-001/002/003/005. [Delivery history](../../src/components/ProtectedDeliveryHistory.tsx) separates the current retry schedule from attempt outcomes and simulation from provider acceptance. The [browser journey](../../tests/support/protected-delivery-history-journey.mjs) checks access, availability, refresh after recovery, keyboard navigation and responsive layouts. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history).
 
+## Commercial and invoice read access
+
+WOS-IAM-003/004/005, WOS-INV-002, WOS-GOV-002 and WOS-NFR-SEC-004. [Production review checks](../../tests/support/production-review-access.mjs) verify role change audit records, the direct assignment requirement, foreign scope rejection, read-only UI and API behavior and grant revocation. [Operating procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access).
+
 ## Commercial delivery coverage
 
 WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.

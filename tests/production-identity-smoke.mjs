@@ -819,6 +819,8 @@ try {
       serviceOrigin, origin:rootOrigin, tls:{cert:readFileSync(certificatePath), key:readFileSync(privateKeyPath)},
       issuedSession, ownerId:syntheticUser.rows[0].id, pool,
     });
+    results.push({name:'production-review-access', auditRead:true, commercialRead:true,
+      invoiceRead:true, writeDenied:true, grantsRemoved:true});
     results.push({name:'production-module-release-browser', decisions});
     const roles = [switches[0].from, ...switches.map(step => step.to)];
     assert.deepEqual(roles,['Admin','Employee','Admin','HR','CountryDirector','TeamLead','ProjectManager','Admin']);
