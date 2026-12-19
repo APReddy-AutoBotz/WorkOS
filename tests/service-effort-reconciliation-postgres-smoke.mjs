@@ -6,7 +6,7 @@ import {seedWorkApproval, adoptStagedPolicy, submitStagedWork, readApprovalOwner
 import {actualCatalog} from './support/actual-work-test.mjs';
 import {createAmendmentHierarchy, grantAmendmentPermissions, addUtcDays} from './support/commercial-amendments-test.mjs';
 import {verifyMonthEndDelivery} from './support/month-end-margin-delivery.mjs';
-import {assertRouting, coverageSummary} from './support/check-risk-routing.mjs';
+import {assertRouting, checkRoster, coverageSummary} from './support/check-risk-routing.mjs';
 import {verifyPeriodOnlyControls} from './support/period-only-service-controls.mjs';
 import {verifyServiceMargin} from './support/service-margin-test.mjs';
 import {assertManagedServiceAudit,refuseManagedServiceAudit} from './support/managed-service-audit-test.mjs';
@@ -128,6 +128,14 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
       assert.deepEqual(correction.body.correctionEvidence.overlappingAggregates,[]);
       await verifyMonthEndDelivery(databaseUrl,engagement.id,identities);
       assert.equal(coverageSummary(databaseUrl,commercialFixture).complete,true);
+      const roster = [{kind:'serviceMargin',sourceId:engagement.id}];
+      assert.equal(checkRoster(databaseUrl,commercialFixture,roster,true).serviceMargin.matched,1);
+      const swapped = checkRoster(databaseUrl,commercialFixture,[{kind:'serviceMargin',sourceId:'SYN-SUBSTITUTED'}],false);
+      assert.deepEqual(swapped.serviceMargin,{total:1,resolved:1,missingPolicy:0,unavailableRecipients:0,
+        approved:1,matched:0,missingFromScope:1,missingFromRoster:1});
+      const foreign = checkRoster(databaseUrl,{...commercialFixture,legalEntityId:'other-scope'},roster,false);
+      assert.equal(foreign.serviceMargin.missingFromScope,1);
+      assert.equal(foreign.serviceMargin.total,0);
       await createAmendmentHierarchy(request,'SYN-UNLISTED',{
         contract:{model:'managed_service',startsOn:today,endsOn:end,effectiveFrom:today,
           serviceDimensions:[{code:'CASE',label:'Case',precision:0,unitPrice:'50',billingPrecision:2}]},
@@ -137,6 +145,9 @@ for (const marginScenario of [false,true]) await withCommercialDatabase(async ({
       assertRouting(databaseUrl,commercialFixture,'serviceMargin',engagement.id,'RESOLVED');
       const coverage=coverageSummary(databaseUrl,commercialFixture);
       assert.equal(coverage.complete,false);
+      const omitted = checkRoster(databaseUrl,commercialFixture,roster,false);
+      assert.equal(omitted.serviceMargin.missingFromRoster,1);
+      assert.equal(omitted.serviceMargin.missingPolicy,1);
       assert.deepEqual(coverage.counts.serviceMargin,{total:2,resolved:1,missingPolicy:1,unavailableRecipients:0});
       return;
     }

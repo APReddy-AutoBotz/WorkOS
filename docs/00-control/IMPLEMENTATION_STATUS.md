@@ -41,6 +41,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Report discovery | [Verify scoped report discovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |
 | Notification center | [Review protected delivery history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) |
+| Pilot routing reconciliation | [Verify the approved commercial source list](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list) |
 | Commercial notice handover | [Verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) · [Compare the full stored inventory](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) |
 | Controller review evidence | [Verify a native controller review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review) |
 | Database transport | [Verify the PostgreSQL connection](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) |

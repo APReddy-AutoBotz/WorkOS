@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {assertRouting} from './check-risk-routing.mjs';
+import {assertRouting, checkRoster} from './check-risk-routing.mjs';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {fileURLToPath} from 'node:url';
@@ -54,6 +54,9 @@ export async function verifyMonthEndDelivery(databaseUrl,engagementId,identities
     assert.deepEqual(await namedRecipients(),required);
     await setScope(false);
     assertRouting(databaseUrl,commercialFixture,'serviceMargin',engagementId,'RECIPIENTS_UNAVAILABLE');
+    const held = checkRoster(databaseUrl,commercialFixture,[{kind:'serviceMargin',sourceId:engagementId}],false);
+    assert.equal(held.serviceMargin.matched,1);
+    assert.equal(held.serviceMargin.unavailableRecipients,1);
     await processMonthEndMarginAlerts(pool);
     assert.deepEqual((await pool.query('select failure,attempts from service_margin_risk_dispatch')).rows,
       [{failure:'RECIPIENTS_UNAVAILABLE',attempts:1}]);

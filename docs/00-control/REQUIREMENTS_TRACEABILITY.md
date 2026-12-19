@@ -40,6 +40,10 @@ WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 an
 
 WOS-IAM-003/004/005, WOS-INV-002, WOS-GOV-002 and WOS-NFR-SEC-004. [Production review checks](../../tests/support/production-review-access.mjs) verify role change audit records, the direct assignment requirement, foreign scope rejection, read-only UI and API behavior and grant revocation. [Operating procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access).
 
+## Pilot routing reconciliation
+
+WOS-07, WOS-INT-004, WOS-OPS-006 and WOS-NFR-OBS-003/006. [Delivery monitoring tests](../../tests/delivery-health-postgres.mjs) cover malformed lists, limits and restricted readers. The [commercial journey](../../tests/service-effort-reconciliation-postgres-smoke.mjs) checks equal-count substitution, missing policy and foreign scope. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list).
+
 ## Commercial delivery coverage
 
 WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.

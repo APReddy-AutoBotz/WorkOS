@@ -26,6 +26,10 @@ Operators can compare a reviewed candidate record and local ZIP with the merged 
 
 The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) reconciles the dependency inventory, npm notices and stylesheet notices with the saved image. Historical verification remains available for older archives.
 
+## Pilot routing reconciliation
+
+The commercial preflight can compare the complete approved source list with the selected entity and check effective routing in a single read-only snapshot. Discrepancies are reported by count without exposing source or recipient identifiers. [Verify the approved commercial source list](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list).
+
 ## Commercial access checks
 
 The [production rehearsal](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access) now checks direct role assignment and read-only access to contracts and invoice drafts. It compares Audit Trail with the role switch records and checks that removed permissions take effect in the same session.

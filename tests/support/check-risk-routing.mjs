@@ -28,6 +28,26 @@ export function coverageSummary(databaseUrl, {organizationId,legalEntityId}) {
   return {counts,complete};
 }
 
+export function checkRoster(databaseUrl, {organizationId,legalEntityId}, sources, complete) {
+  const result = routingCommand(databaseUrl, JSON.stringify({organizationId,legalEntityId,sources}), '--commercial-reconcile');
+  assert.equal(result.status,complete ? 0 : 2, result.stderr);
+  assert.equal(result.stderr,'');
+  const {sampledAt, counts, ...summary} = JSON.parse(result.stdout);
+  assert.deepEqual(summary,{complete});
+  assert.ok(Number.isFinite(Date.parse(sampledAt)));
+  assert.deepEqual(Object.keys(counts).sort(),['fixedFee','purchaseOrder','retainer','serviceMargin']);
+  for (const [kind,row] of Object.entries(counts)) {
+    assert.deepEqual(Object.keys(row).sort(),['approved','matched','missingFromRoster','missingFromScope',
+      'missingPolicy','resolved','total','unavailableRecipients']);
+    assert.ok(Object.values(row).every(n => Number.isSafeInteger(n) && n >= 0));
+    assert.equal(row.approved,sources.filter(source => source.kind === kind).length);
+    assert.equal(row.approved,row.matched+row.missingFromScope);
+    assert.equal(row.total,row.matched+row.missingFromRoster);
+    assert.equal(row.total,row.resolved+row.missingPolicy+row.unavailableRecipients);
+  }
+  return counts;
+}
+
 export function assertRouting(databaseUrl, {organizationId,legalEntityId}, kind, sourceId, status) {
   const sources = [{kind,sourceId}];
   const result = routingCommand(databaseUrl, JSON.stringify({organizationId,legalEntityId,sources}));
