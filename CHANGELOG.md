@@ -18,6 +18,10 @@ The [onboarding examples](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#che
 
 Closing the [exchange-rate discard review](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) no longer pulls the cursor away from the next profile field. Unsaved profile changes stay protected.
 
+## Integrated candidate verification
+
+Operators can compare a reviewed candidate record and local ZIP with the merged source, live GitHub jobs, integrated status and retained artifact before handover. [Verify an integrated candidate](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-integrated-candidate).
+
 ## Handover image verification
 
 The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) reconciles the dependency inventory, npm notices and stylesheet notices with the saved image. Historical verification remains available for older archives.

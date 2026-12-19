@@ -1,5 +1,23 @@
 # WorkOS Release and Operations Runbook
 
+## Verify an integrated candidate
+
+Use this check for a squash on main while the GitHub evidence is available. Keep the [Gate C record](../00-control/engineering-candidate.json) unchanged. The release engineer prepares a separate JSON file in restricted storage with the same fields, `integration` set to `squash`, the numeric CI `attempt` and the reviewed `jobDigest`. Record the main push as `testedMerge`. Pin the downloaded ZIP, its artifact ID, length, SHA-256, expected image configuration digest and the record checksum in the independent handover log. Check that checksum before use.
+
+For the digest, review the complete jobs response for the chosen main attempt. Confirm the two documentation scope steps skip on pushes and every other step succeeds. Use a trusted checkout, Node.js, Git and GitHub CLI with read access. Supply the reviewed numbers in place of the placeholders.
+
+```sh
+gh api --hostname github.com 'repos/APReddy-AutoBotz/WorkOS/actions/runs/<run>/attempts/<attempt>/jobs?per_page=100' > "../jobs.json"
+node --input-type=module -e "import {readFileSync} from 'node:fs'; import {jobDigest} from './scripts/verify-acceptance-jobs.mjs'; console.log(jobDigest(JSON.parse(readFileSync('../jobs.json','utf8')).jobs))"
+git fetch --no-tags origin 'refs/pull/<number>/head'
+git fetch --no-tags origin '<testedMerge>'
+node scripts/verify-integrated-candidate.mjs "<record.json>" "<artifact.zip>"
+```
+
+Use UTF-8 for the jobs file and keep it outside source control. Stop on any command failure. Check the returned revision, run, attempt and artifact ID against the log. The verifier reads the live pull, push workflow, thirteen jobs, integrated status and artifact metadata. It checks Git parents and trees and streams the local ZIP without extracting or running it. Compare the expected image configuration digest separately during [container verification](#verifying-the-tested-container).
+
+If evidence expires or changes, hold promotion, retain the discrepancy and repeat verification with fully reviewed evidence. Reverting the tool leaves the hold in place. There is no schema change. Record real routing, monitoring, restore, identity, role UAT and Gate D decisions separately in the [buyer checklist](BUYER_HANDOVER_CHECKLIST.md).
+
 ## Verify workstream evidence
 
 The [platform](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md), [workforce](../04-quality/WOS_04_ACCEPTANCE_REVIEW.md) and [approval](../04-quality/WOS_05_ACCEPTANCE_REVIEW.md) reviews use one [main revision](https://github.com/APReddy-AutoBotz/WorkOS/commit/03060e8543a08739d739d852a6113b10d95c3d7f). Keep the [Finance archive](#check-the-engineering-archive) separate.
