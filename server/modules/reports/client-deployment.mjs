@@ -1,5 +1,6 @@
 import {calculatePlannedLoad,loadForecastProjects} from '../planning/native-forecast-service.mjs';
-import {calculateScopedCapacity} from '../planning/worker-capacity-service.mjs';
+import {calculateWorkerCapacity} from '../planning/capacity-resolver.mjs';
+import {calculateScopedCapacity,loadCapacitySourceBatch} from '../planning/worker-capacity-service.mjs';
 import {compareHours,sumHours} from '../../../shared/work-hours.mjs';
 import {actualPercent} from '../../../shared/actual-work.mjs';
 
@@ -11,6 +12,7 @@ export async function clientDeployment(db,req,date,directorId,employeeScope,proj
     select a.id,a.employee_id,a.project_id,a.status,a.start_date::text,a.end_date::text,
       trim_scale(a.fixed_hours)::text fixed_hours,trim_scale(a.percentage)::text percentage,
       resource_assignment_revision(a) revision,v.id version_id,v.source_revision,
+      e.status worker_status,e.legal_entity_id,e.joining_date::text,e.exit_date::text,
       p.client,(p.billable and a.billable) billable
     from project_allocations a
     join employees e on e.id=a.employee_id and e.legal_entity_id=a.legal_entity_id and e.organization_id=a.organization_id
@@ -33,9 +35,29 @@ export async function clientDeployment(db,req,date,directorId,employeeScope,proj
     if(!byWorker.has(row.employee_id))byWorker.set(row.employee_id,[]);
     byWorker.get(row.employee_id).push(row);
   }
+  // Only the joined, scoped workers above may enter the capacity reader.
+  // Fixed hours need the entire assignment window for redistribution.
+  const dailyWorkers=[];
+  for(const [id,assignments] of byWorker){
+    if(assignments.some(row=>row.fixed_hours!==null))continue;
+    const row=assignments[0];
+    dailyWorkers.push({id,status:row.worker_status,legalEntityId:row.legal_entity_id,
+      joiningDate:row.joining_date,exitDate:row.exit_date});
+  }
+  const dailyCapacity=new Map();
+  const batchSize=100;
+  for(let offset=0;offset<dailyWorkers.length;offset+=batchSize){
+    const workers=dailyWorkers.slice(offset,offset+batchSize);
+    const sources=await loadCapacitySourceBatch(db,req,workers,date,date);
+    for(const worker of workers){
+      dailyCapacity.set(worker.id,calculateWorkerCapacity(sources.get(worker.id),date,date));
+    }
+  }
   for(const [worker,assignments] of byWorker){
     const plan=await calculatePlannedLoad(assignments,{startsOn:date,endsOn:date,sourceReason:null,points:[]},states,
-      (from,to)=>calculateScopedCapacity(db,req,worker,from,to,employeeScope),true);
+      (from,to)=>dailyCapacity.has(worker)
+        ? {result:dailyCapacity.get(worker)}
+        : calculateScopedCapacity(db,req,worker,from,to,employeeScope),true);
     if(!plan.assignmentLoads)return unavailable;
     for(const row of assignments){
       const hours=plan.assignmentLoads.get(row.id);

@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Verify client deployment
+
+Use a working date covered by the legal entity calendar and adopted capacity profiles. Compare client hours with eligible daily capacity multiplied by the active assignment percentages. Check a smaller authorized scope and a fixed-hour assignment spanning approved leave. Record response time separately from query count. The PostgreSQL forecast test limits the percentage-only 100-person example to 16 report queries.
+
+An unavailable result can indicate a missing effective capacity profile even when the organization checklist is complete. Check profile dates, calendars and assignment revisions before retrying. Preserve unknown hours as unavailable. If totals or scope differ after deployment, restore the previous server image and repeat the same date and scope checks. This change requires no data conversion.
+
 ## Check the API cache policy
 
 Keep caching disabled for the entire production `/api` route at each proxy. Preserve the origin's `Cache-Control: no-store` header on successful, redirected and failed requests. Leave the separate caching rules for versioned static files intact.

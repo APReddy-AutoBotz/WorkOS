@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Client deployment capacity
+
+WOS-RPT-001, WOS-RES-004, WOS-IAM-005 and WOS-NFR-PERF-003. The [client deployment report](../../server/modules/reports/client-deployment.mjs) batches capacity reads after employee and project scope checks. The [PostgreSQL suite](../../tests/native-forecast-postgres-smoke.mjs) checks a 100-person cohort, missing profiles, narrowed scopes, query count and fixed hours after leave. See [operational verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-client-deployment).
+
 ## Hosted API response caching
 
 WOS-01, WOS-08 and WOS-09. WOS-NFR-SEC-003 and WOS-NFR-SEC-009. [Production API middleware](../../server/index.mjs) applies the [no-store policy](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-api-cache-policy) before CORS or routing. The [production identity test](../../tests/production-identity-smoke.mjs) checks preflight, anonymous denial, identity configuration, authorization redirects, accepted and rejected callbacks and the authenticated profile.
