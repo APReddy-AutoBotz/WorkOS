@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Sign-in recovery
+
+Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. A production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger three additional checks after 3, 8 and 16 seconds. Leaving the page cancels outstanding checks. The browser does not keep the host awake between visits.
+
+Check that the status announces the retry count, that an invalid callback or explicit unready response stops automatic retries, and that keyboard activation of **Try again** starts a fresh sequence. A working pair should offer Microsoft sign-in without starting authentication. If failures recur, compare the proxy and direct readiness results, database connectivity, migration state and provider availability. Never enable local sign-in to recover production access.
+
+For rollback, revert the sign-in change through review and publish the tested frontend at the next appropriate release. No migration, permission or provider configuration change is needed.
+
 ## Portfolio review
 
 Use the buyer reconciliation and workspace search journeys in an isolated database. Check that zero staffing gaps show the portfolio scope and UTC date beside data confidence. A positive count must expose the scoped project links. Removing access must hide project names and show unavailable staffing. Select a region, verify the regional plan and directory links, then return to all regions. The global plan stays in the totals row. Check that weekly coverage and the source date still accompany the measured result.

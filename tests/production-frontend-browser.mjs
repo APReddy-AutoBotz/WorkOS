@@ -125,6 +125,7 @@ try {
   await page.getByText(/Server sign-out could not be confirmed/).waitFor();
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
   assert.deepEqual(errors, []);
+  await verifyStartupRecovery(browser,origin,valid);
   await new Promise(resolve => server.close(resolve));
   // Use a fresh client connection to check the proxy after the upstream has closed.
   const [unavailable] = await once(get(origin + '/api/preview-check', {
@@ -143,3 +144,71 @@ try {
   if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 console.log('Compiled login route, configured title, generated styles and application chunks passed.');
+
+async function verifyStartupRecovery(browser,origin,provider) {
+  const page = await browser.newPage({viewport:{width:320,height:740},reducedMotion:'reduce'});
+  const clock = page.clock;
+  await clock.install({time:new Date('2026-01-01T12:00:00Z')});
+  const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+  const retry = page.getByRole('button',{name:'Try again'});
+  const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
+  let gateway = 504, config = provider, reads = 0, configs = 0, release;
+  const starts = [];
+  page.on('request',request=>{
+    if (request.url().includes('/api/auth/entra/start') || request.method()!=='GET') starts.push(request.method());
+  });
+  await page.route('**/api/auth/entra/config',route=>{
+    configs++;
+    return route.fulfill({json:config});
+  });
+  await page.route('**/api/health/ready',async route=>{
+    reads++;
+    if (gateway==='slow') await new Promise(resolve=>{release=resolve;});
+    if (gateway===200) return route.fulfill({json:ready});
+    return route.fulfill({status:gateway,body:'unavailable'});
+  });
+  const waiting = async n=>{
+    await page.getByText('Retry '+n+' of 3',{exact:true}).waitFor({timeout:8000});
+    assert.equal(await enter.count(),0);
+    assert.equal(await retry.count(),0);
+    assert.equal(await page.locator('form,input').count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  };
+  await page.goto(origin+'/login');
+  await waiting(1);
+  if (process.env.WORKOS_LOGIN_CAPTURE) await page.screenshot({path:process.env.WORKOS_LOGIN_CAPTURE+'-waiting.png',fullPage:true});
+  gateway=502;
+  await clock.fastForward(3000);
+  await waiting(2);
+  await clock.fastForward(8000);
+  await waiting(3);
+  await clock.fastForward(16000);
+  await retry.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[4,4]);
+
+  // An invalid callback paired with a gateway failure must suppress automatic retries.
+  config={...provider,redirectUri:origin+'/unexpected'};
+  await retry.press('Enter');
+  await retry.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[5,5]);
+  assert.equal(await enter.count(),0);
+
+  config=provider;
+  gateway='slow';
+  const request = page.waitForRequest(origin+'/api/health/ready');
+  await retry.press('Enter');
+  await request;
+  await clock.fastForward(8000);
+  await waiting(1);
+  gateway=200;
+  await clock.fastForward(3000);
+  await enter.waitFor({timeout:5000});
+  release();
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[7,7]);
+  assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
+  assert.deepEqual(starts,[]);
+  await page.close();
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## Sign-in recovery
+
+When a gateway times out during startup, the production sign-in screen explains the delay and retries the readiness checks up to three times. Microsoft sign-in remains a user action.
+
 ## Portfolio review
 
 The dashboard shows zero staffing gaps alongside data confidence and expands project exceptions for review. The portfolio summary separates the regional plan from the global figure. Desktop navigation leaves account details in the header and keeps sign-out available when collapsed.
