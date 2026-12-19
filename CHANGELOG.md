@@ -2,6 +2,10 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## Pilot deployment checks
+
+The [pilot sequence](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment) separates migration, audited session setup and startup. Operators can verify the packaged migration checksums before launch and compare the running app and HTTPS origin with the approved revision, routing inventory and delivery signals.
+
 ## CSV upload checks
 
 Import / Export stops before preview when column names repeat or are missing, a record has the wrong number of fields, or quotes are malformed. [Correcting a CSV](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#resolve-csv-format-errors-before-preview) explains how to count fields when a note spans several lines.
