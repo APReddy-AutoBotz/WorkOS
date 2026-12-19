@@ -230,7 +230,7 @@ export const Dashboard = () => {
     : stats.regionStats.find(region => region.id === selectedCDId);
   const selectedScopeName = selectedRegionStats?.name || 'Consolidated View';
   const selectedScopeRegion = selectedRegionStats?.region || 'Global Portfolio';
-  const selectedScopeUtil = selectedRegionStats?.avgUtil ?? Math.round(stats.globalStats.avgPlanned);
+  const staffing = data.dashboardReport?.staffing;
   const weekly = data.dashboardReport?.weeklyActuals;
   const selectedScopeActual = selectedCDId === 'all' ? weekly?.overall : selectedRegionStats?.actual;
   const selectedScopeRisk = selectedRegionStats?.overCount ?? stats.globalStats.overloadedCount;
@@ -276,90 +276,97 @@ export const Dashboard = () => {
           ))}
         </dl>
         {data.dashboardReport && (
-          <section aria-label="Data confidence" className="flex flex-wrap items-center justify-between gap-x-4 border-t border-border-light bg-bg-secondary px-4 py-2 sm:px-5">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-t border-border-light bg-bg-secondary px-4 py-2 sm:px-5">
+            <section aria-label="Data confidence" className="flex flex-wrap items-center gap-x-3">
               <span className="inline-flex items-center gap-2 font-semibold text-heading">
                 <ShieldCheck aria-hidden="true" size={17} className="text-primary-strong" />Data confidence {stats.globalStats.dataQualityScore}%
               </span>
-              <span>{stats.globalStats.dataQualityIssues} open issue{stats.globalStats.dataQualityIssues === 1 ? '' : 's'}</span>
-            </div>
-            <Link to="/reports/data-quality" className="inline-flex min-h-11 items-center gap-1 font-semibold text-heading underline underline-offset-4">
-              Review data quality <ArrowUpRight aria-hidden="true" size={15} />
-            </Link>
-          </section>
+              <Link to="/reports/data-quality" className="inline-flex min-h-11 items-center gap-1 font-medium text-heading underline underline-offset-4">
+                <span className="sr-only">Review data quality, </span>
+                {stats.globalStats.dataQualityIssues} open issue{stats.globalStats.dataQualityIssues === 1 ? '' : 's'}
+                <ArrowUpRight aria-hidden="true" size={15} />
+              </Link>
+            </section>
+            {staffing?.unassignedCount === 0 && (
+              <section aria-label="Staffing gaps" className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
+                <h2 className="inline-flex items-center gap-2 text-sm font-semibold">
+                  <Briefcase size={17} aria-hidden="true" className="text-primary-strong" /> Staffing gaps
+                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 tabular-nums text-emerald-900">0</span>
+                </h2>
+                <p className="text-xs leading-5">Active {termPlural('project')} in scope, checked <time className="whitespace-nowrap" dateTime={staffing.sourceDate}>{staffing.sourceDate} UTC</time></p>
+                <span className="sr-only">Counts active {termPlural('project')} with no visible active assignment.</span>
+              </section>
+            )}
+          </div>
         )}
       </section>
 
-      <StaffingSummary staffing={data.dashboardReport?.staffing ?? null} />
+      {staffing?.unassignedCount !== 0 && <StaffingSummary staffing={staffing ?? null} />}
 
       <section aria-label="Portfolio review" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
         <div>
-          <div className="grid items-center gap-5 bg-slate-dark p-4 text-white sm:px-6 sm:py-5 xl:grid-cols-[1fr_1.45fr_1.25fr]">
+          <div className="grid items-center gap-x-6 gap-y-4 bg-slate-dark px-4 py-4 text-white sm:px-6 md:grid-cols-[1fr_auto] xl:grid-cols-[1fr_auto_minmax(18rem,1.25fr)]">
             <div className="min-w-0">
               <p className="flex items-center gap-2 text-xs font-medium text-white/80">
-                <MapPin size={15} aria-hidden="true" className="text-primary-on-dark" /> {selectedScopeRegion}
+                <MapPin size={15} aria-hidden="true" className="shrink-0 text-primary-on-dark" /> {selectedScopeRegion}
               </p>
-              <h2 className="mt-2 text-xl font-semibold tracking-tight text-white" aria-live="polite">{selectedScopeName}</h2>
-              <div className="mt-3 flex flex-wrap items-center gap-4 text-xs">
-                <span className="inline-flex items-center gap-2">
-                  <span className={cn("size-2 rounded-full", selectedScopeRisk ? "bg-primary-on-dark" : "bg-emerald-300")} />
-                  {selectedScopeRisk} overloaded
-                </span>
-                <Link to="/allocations" className="inline-flex items-center gap-1 font-semibold underline underline-offset-4">
+              <h2 className="mt-1 text-xl font-semibold tracking-tight text-white" aria-live="polite">{selectedScopeName}</h2>
+              <div className="mt-1 flex flex-wrap gap-x-4 text-sm">
+                <Link to={activeDirectory(selectedCDId)} className="inline-flex min-h-11 items-center gap-1.5 font-medium underline decoration-primary-on-dark underline-offset-4">
+                  Active people <span className="font-semibold tabular-nums">{selectedScopeTeam}</span>
+                </Link>
+                <Link to={selectedCDId === 'all' ? '/projects' : `/projects?countryDirectorId=${encodeURIComponent(selectedCDId)}`}
+                  className="inline-flex min-h-11 items-center gap-1.5 font-medium underline decoration-primary-on-dark underline-offset-4">
+                  Projects <span className="font-semibold tabular-nums">{selectedScopeProjects}</span>
+                </Link>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-3 border-y border-white/20 py-4 md:border-x md:border-y-0 md:px-6 md:py-1">
+              {selectedRegionStats && (
+                <div>
+                  <p className="text-xs font-semibold text-primary-on-dark">Region plan</p>
+                  <p className="mt-1 text-xl font-semibold tabular-nums">{selectedRegionStats.avgUtil}%</p>
+                </div>
+              )}
+              <div>
+                <p className="text-xs font-semibold text-primary-on-dark">Weekly actual</p>
+                <p className={cn('mt-1 font-semibold tabular-nums', selectedScopeActual?.average == null ? 'text-base' : 'text-xl')}>
+                  {weeklyPercent(selectedScopeActual)}
+                </p>
+                {selectedCDId === 'all' && weekly && selectedScopeActual && (
+                  <Link className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold underline underline-offset-4" to="/reports/utilization?lens=actual">
+                    Review weekly actuals <ArrowUpRight size={14} aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-primary-on-dark">Overloaded</p>
+                <p className="mt-1 flex items-center gap-2 text-xl font-semibold tabular-nums">
+                  <span className={cn('size-2 rounded-full', selectedScopeRisk ? 'bg-primary-on-dark' : 'bg-emerald-300')} />
+                  {selectedScopeRisk}
+                </p>
+                <Link to="/allocations" className="inline-flex min-h-11 items-center gap-1 text-xs font-semibold underline underline-offset-4">
                   Review load <ArrowUpRight size={14} aria-hidden="true" />
                 </Link>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-2">
-                {[
-                  { label: 'Planned', value: `${selectedScopeUtil}%`, href: null },
-                  { label: 'Weekly actual', value: weeklyPercent(selectedScopeActual), href: null },
-                  { label: 'Active people', value: selectedScopeTeam, href: activeDirectory(selectedCDId) },
-                  { label: 'Projects', value: selectedScopeProjects, href: selectedCDId === 'all' ? '/projects' : `/projects?countryDirectorId=${encodeURIComponent(selectedCDId)}` },
-                ].map(metric => {
-                  const content = (
-                    <>
-                      <p className="text-xs font-semibold text-primary-on-dark">{metric.label}</p>
-                      <p className={cn(
-                        "font-bold mt-0.5 tabular-nums", metric.value === 'Unavailable' ? "text-sm" : "text-xl",
-                        metric.href && "underline decoration-primary-on-dark/70 underline-offset-4"
-                      )}>{metric.value}</p>
-                    </>
-                  );
-                  return metric.href ? (
-                    <Link
-                      key={metric.label}
-                      to={metric.href}
-                      className="rounded-xl border border-white/10 bg-white/[0.04] p-3 transition-all hover:border-primary-on-dark/70 hover:bg-white/[0.08] focus:outline-none focus:ring-2 focus:ring-primary-on-dark"
-                      title={`Open ${metric.label.toLowerCase()} for ${selectedScopeName}`}
-                    >
-                      {content}
-                    </Link>
-                  ) : (
-                    <div key={metric.label} className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
-                      {content}
-                    </div>
-                  );
-                })}
-            </div>
             {weekly && selectedScopeActual ? (
-              <div className="text-sm leading-5 text-white/90">
-                <p className="font-semibold text-white">{selectedScopeActual.measured} of {selectedScopeActual.eligible} measured</p>
+              <div className="text-xs leading-5 text-white/90 md:col-span-2 xl:col-auto">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <p className="text-sm font-semibold text-white">{selectedScopeActual.measured} of {selectedScopeActual.eligible} measured</p>
+                  <p>Weeks ending by {weekly.sourceDate} UTC</p>
+                </div>
                 {selectedScopeActual.eligible > 0 && (
-                  <div className="my-3 h-1.5 overflow-hidden rounded-full bg-white/20" aria-hidden="true">
+                  <div className="my-2 h-1.5 overflow-hidden rounded-full bg-white/20" aria-hidden="true">
                     <div className="h-full rounded-full bg-primary-on-dark" style={{width:`${100 * selectedScopeActual.measured / selectedScopeActual.eligible}%`}} />
                   </div>
                 )}
                 <p>{weekly.expectedWeeklyHours > 0
                   ? `Average billable share of a ${weekly.expectedWeeklyHours}-hour week, using each person's latest approved timesheet.`
                   : 'Weekly hours must be positive to measure utilization.'}</p>
-                <p>Weeks ending by {weekly.sourceDate} UTC</p>
-                {selectedCDId === 'all' && <Link className="mt-2 inline-flex items-center gap-1 font-semibold text-white underline underline-offset-4" to="/reports/utilization?lens=actual">
-                  Review weekly actuals <ArrowUpRight size={14} aria-hidden="true" />
-                </Link>}
               </div>
             ) : (
-              <p className="text-sm text-white/80">Weekly coverage is unavailable for this view.</p>
+              <p className="text-sm text-white/80 md:col-span-2 xl:col-auto">Weekly coverage is unavailable for this view.</p>
             )}
           </div>
 

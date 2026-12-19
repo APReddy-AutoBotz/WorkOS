@@ -190,25 +190,26 @@ export const Sidebar = ({onDismiss, onSignOut}: {onDismiss?: () => void; onSignO
         ))}
       </nav>
 
-      <div className="shrink-0 border-t border-white/15 p-3">
-        <div className="flex items-center justify-center gap-2">
-          {!isCollapsed && <>
+      <div className={cn("flex shrink-0 items-center gap-2 border-t border-white/15 p-3", isCollapsed ? "flex-col" : "justify-between")}>
+        {mobile ? (
+          <>
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 text-xs font-semibold" aria-hidden="true">{getInitials(user.name)}</span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold">{user.name}</p>
               <p className="truncate text-xs text-white/75">{user.role}</p>
             </div>
-          </>}
-          <button type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out" className="shell-action hover:bg-white/10">
-            <LogOut size={17} aria-hidden="true" />
+          </>
+        ) : (
+          <button type="button" onClick={() => setIsCollapsed(value => !value)}
+            aria-expanded={!isCollapsed} aria-label={isCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+            title={isCollapsed ? 'Expand navigation' : undefined}
+            className="flex min-h-11 min-w-11 items-center gap-2 rounded-lg px-3 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white">
+            {isCollapsed ? <ChevronRight size={18} /> : <><ChevronLeft size={18} /> Collapse navigation</>}
           </button>
-        </div>
-        {!mobile && <button type="button" onClick={() => setIsCollapsed(value => !value)}
-          aria-expanded={!isCollapsed} aria-label={isCollapsed ? 'Expand navigation' : 'Collapse navigation'}
-          title={isCollapsed ? 'Expand navigation' : undefined}
-          className={cn("mt-2 flex min-h-10 w-full items-center gap-2 rounded-lg px-3 text-xs font-medium text-white/80 hover:bg-white/10 hover:text-white", isCollapsed && "justify-center")}>
-          {isCollapsed ? <ChevronRight size={18} /> : <><ChevronLeft size={18} /> Collapse navigation</>}
-        </button>}
+        )}
+        <button type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out" className="shell-action shrink-0 hover:bg-white/10">
+          <LogOut size={17} aria-hidden="true" />
+        </button>
       </div>
     </aside>
   );

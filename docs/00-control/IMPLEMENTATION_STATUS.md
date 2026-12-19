@@ -1,5 +1,7 @@
 # WorkOS implementation status
 
+Portfolio review keeps the global plan in the totals row. Regional selection adds the corresponding plan beside weekly actuals. The [portfolio review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-review) cover staffing exceptions and role navigation. Release and buyer acceptance remain separate decisions.
+
 ## Launch acceptance checkpoint
 
 **Formal acceptance covers 72% of the [programme weight](PROGRAM_CHARTER.md#10-weighted-programme-plan).** Four workstreams remain open. Buyer acceptance and the Gate D release decision are outstanding.

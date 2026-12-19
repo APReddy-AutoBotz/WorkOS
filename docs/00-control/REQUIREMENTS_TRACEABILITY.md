@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Portfolio review
+
+WOS-RPT-001 and WOS-NFR-UX-001/002. The [dashboard journey](../../tests/buyer-data-reconciliation-journey-browser-smoke.mjs) checks the scoped zero count, dated staffing context, data quality link and regional plan. [Staffing checks](../../tests/support/dashboard-staffing.mjs) cover exceptions and unavailable data. [Navigation checks](../../tests/support/workspace-shell.mjs) verify desktop account visibility, drawer identity and sign-out access.
+
 ## Workspace accents
 
 WOS-ORG-005, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Workspace styles](../../src/index.css) and [summary cards](../../src/components/ui/MetricCard.tsx) use existing configurable accent roles. The [dashboard journey](../../tests/buyer-data-reconciliation-journey-browser-smoke.mjs) checks label and figure separation, custom brand propagation and responsive widths. The [workspace journey](../../tests/support/workspace-shell.mjs) checks active navigation under both employee and administrator roles. See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-accents).
