@@ -321,9 +321,32 @@ try {
   await boot(profile(), 503);
   await page.getByText('Setup readiness could not be loaded. Profile editing is independent.', {exact: true}).waitFor();
   await input('name').fill('Synthetic Saved Despite Readiness Failure');
+  const retrySetup = setupSection.getByRole('button',{name:'Retry setup checks'});
+  await retrySetup.press('Enter');
+  await health();
+  const incomplete = await pending('readiness');
+  await settle(incomplete,{...readiness(),checks:{organization:true},ready:true});
+  await retrySetup.waitFor();
+  assert.equal(await setupSection.getByRole('progressbar').count(),0);
+  assert.equal(await input('name').inputValue(),'Synthetic Saved Despite Readiness Failure');
+  await retrySetup.click();
+  await health(incomplete.id);
+  const recovered = await pending('readiness',incomplete.id);
+  await settle(recovered,readiness());
+  await setupSection.getByRole('progressbar').waitFor();
+  const requiredOnly = setupSection.getByRole('checkbox',{name:'Show required only'});
+  await requiredOnly.press('Space');
+  assert.equal(await setupSection.getByRole('listitem').count(),checkKeys.length-1);
+  assert.equal(await setupSection.getByText('Configured',{exact:true}).count(),0);
+  assert.equal(await input('name').inputValue(),'Synthetic Saved Despite Readiness Failure');
   await save().click();
   const independentSave = await pending('save');
   await completeSave(independentSave, profile({name: 'Synthetic Saved Despite Readiness Failure'}), {readinessStatus: 'network'});
+  await expectNoPrivateError();
+
+  await boot(profile(), 403);
+  await setupSection.getByText(/Setup access could not be confirmed/).waitFor();
+  assert.equal(await retrySetup.count(),0);
   await expectNoPrivateError();
 
   // Cross-scope readiness is rejected independently rather than attached to an

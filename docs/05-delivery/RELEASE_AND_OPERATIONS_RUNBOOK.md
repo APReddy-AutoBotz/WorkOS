@@ -128,6 +128,14 @@ To revoke a grant, supply the reason on its history row, choose Review revocatio
 
 Use `npm run test:named-delegation-journey` with disposable PostgreSQL and Chromium. Also verify budget, commercial and invoice approval journeys. Roll back the frontend bundle to restore the previous submission flow. Preserve recorded grants, revocations and receipts.
 
+## Verify organization setup checks
+
+Under Administration or Organization Profile, confirm the organization and legal entity. Use Show required only to focus on missing prerequisites. The progress bar always counts all twelve checks. Each recommendation describes what to inspect. Confirm the actual cause before changing permissions, periods or configuration. Passing these checks alone does not authorize deployment.
+
+If a report is incomplete, inconsistent or from a different scope, the checklist stays hidden. Use Retry setup checks to read it again without saving an edit. For denied access, confirm the active role and settings permission first. After a scope change, reopen the intended entity.
+
+Run `npm run test:organization-profile`, the profile browser fixture and the PostgreSQL settings journey. Confirm malformed results stay hidden, a retry preserves the draft and filtering does not save. No migration. If the presentation needs rollback, retain both service checks and withhold setup confirmation until validation passes.
+
 ## Verify rejection review
 
 Use a scoped reviewer and synthetic pending record in the approval inbox or a submitted direct request in the team leave calendar. Choose Reject and check the employee, record and leave dates when shown. Cancel or press Escape before confirming. The source must remain pending or submitted. Confirm a nonblank reason and check the trimmed text in history.

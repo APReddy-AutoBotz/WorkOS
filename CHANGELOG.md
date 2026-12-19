@@ -34,6 +34,10 @@ Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPER
 
 The [workspace](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manager-workspace) stops repeating the same requests while open. If a required source fails, the page explains how to retry and keeps partial results hidden.
 
+## Organization setup checks
+
+Administration and Organization Profile show the same twelve prerequisites. Missing items appear first with a suggested check. Retry a failed profile check without reloading the draft. [Verify organization setup checks](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-organization-setup-checks).
+
 ## Protected delivery history
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.

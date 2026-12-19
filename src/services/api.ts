@@ -1,3 +1,4 @@
+import {verifySetupReadiness} from './setupReadiness';
 import {commercialDraftImportSchema} from '../../shared/commercial-draft-csv.mjs';
 import {readOverlapAssessment,overlapWarningNotice,readOverlapImportWarnings} from '../../shared/assignment-overlap-policy.mjs';
 import {OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
@@ -2047,7 +2048,8 @@ export const adminService = {
     const connected = await checkBackend();
     assertOrganizationProfileContext(captured);
     if (!connected) throw new ApiClientError('Organization readiness requires the server.', {status: 503});
-    return api.getWithScope<OrganizationSetupReadiness>('/api/organization-setup/readiness', captured.scope);
+    const result = await api.getWithScope<OrganizationSetupReadiness>('/api/organization-setup/readiness', captured.scope);
+    return verifySetupReadiness(result, captured.scope);
   },
   getLegalEntities: async (): Promise<LegalEntityProfile[]> => {
     if (!(await checkBackend())) return [];
@@ -2063,18 +2065,7 @@ export const adminService = {
       throw new Error('Setup checks need an active organization and legal entity.');
     }
     const value = await administrationRequest<OrganizationSetupReadiness>(context, 'GET', '/api/organization-setup/readiness');
-    const required = [
-      'organization', 'legal_entity', 'calendars', 'roles', 'identity', 'initial_users',
-      'imports', 'commercial_defaults', 'notifications', 'production_readiness', 'worker_type', 'reporting_period',
-    ] as const satisfies readonly (keyof OrganizationSetupReadiness['checks'])[];
-    if (value?.authority !== 'persisted-server-state' || value.organizationId !== scope.organizationId ||
-        value.legalEntityId !== scope.legalEntityId || !value.checks ||
-        Object.keys(value.checks).length !== required.length ||
-        !required.every(key => typeof value.checks[key] === 'boolean') ||
-        value.ready !== required.every(key => value.checks[key])) {
-      throw new Error('Setup checks could not be verified.');
-    }
-    return value;
+    return verifySetupReadiness(value, scope);
   },
   // Strict presentation reader: keep legacy Dashboard/report-export fallback semantics separate.
   getScopedAuditHistory: async (): Promise<AuditLog[]> => {
