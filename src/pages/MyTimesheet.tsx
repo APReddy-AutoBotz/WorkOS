@@ -2,6 +2,8 @@ import {categoryContext} from '../../shared/work-category.mjs';
 import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
 import { UnsavedWorkReview } from '../components/UnsavedWorkReview';
 import {WorkCategory} from '../components/WorkCategory';
+import {WeeklyQuickEntry, type ReviewedEntry} from '../components/WeeklyQuickEntry';
+import type {AssignedWork} from '../services/weeklyAssistant';
 import {captureCategoryContext,workCategoryService,type CategoryDay} from '../services/workCategories';
 import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
 import {normalizeWorkSourceIdentity,workSourceIdentityIsValid} from '../../shared/work-source-identity.mjs';
@@ -154,7 +156,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     window.addEventListener('workos:organization-scope-changed',changed);window.addEventListener('storage',check);window.addEventListener('focus',check);
     return()=>{mounted.current=false;++generation.current;window.removeEventListener('workos:organization-scope-switch-requested',changed);window.removeEventListener('workos:organization-scope-changed',changed);window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
   },[]);
-  const [assignedProjects, setAssignedProjects] = useState<any[]>([]);
+  const [assignedProjects, setAssignedProjects] = useState<AssignedWork[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string } | null>(null);
 
   const [rejectionNote, setRejectionNote] = useState<string | undefined>(undefined);
@@ -180,7 +182,12 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         const project=projects.find(p=>p.id===a.projectId);
         return a.employeeId===user.id&&a.status==='Active'&&project&&isProjectAvailableForPlanning(project,gridStart,weekEnding)
           &&overlapsDateRange(a.startDate,a.endDate,gridStart,weekEnding);
-      }).map(a=>({id:a.projectId,name:a.projectName,client:projects.find(p=>p.id===a.projectId)?.client||'',allocation:a.percentage}));
+      }).map(a=>{
+        const project = projects.find(p=>p.id===a.projectId)!;
+        return {id:a.projectId,name:project.name,code:project.projectCode,billable:project.billable && a.billable,
+          startsOn:a.startDate > project.startDate ? a.startDate : project.startDate,
+          endsOn:a.endDate < project.endDate ? a.endDate : project.endDate};
+      });
       setAssignedProjects(assigned);setModes(projection);setMode(previous=>previous&&projection.enabledModes.includes(previous)?previous:projection.enabledModes[0]||null);
       setDailyIndex(Math.max(0,Math.min(6,Math.floor((Date.parse(projection.serverDate+'T00:00:00Z')-Date.parse(gridStart+'T00:00:00Z'))/86400000))));
       const existing=timesheets.find(t=>t.employeeId===user.id&&t.weekEnding===weekEnding);
@@ -446,11 +453,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     } : r));
   };
 
-  const addRow = (type: WorkType = 'Project Work') => {
-    if (!editable()) return;
-    const firstProject = assignedProjects[0];
-    setRows([...rows, {
-      id: Math.random().toString(),
+  const emptyRow = (type: WorkType, firstProject?: AssignedWork) => ({
+      id: crypto.randomUUID(),
       workType: type,
       category: '',
       clientName: '',
@@ -460,7 +464,22 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       remarks: Array(7).fill(''), evidenceUrls:Array(7).fill(null),workReferences:Array(7).fill(null),
       rowRemark: '',
       billable: type==='Project Work'
-    }]);
+    });
+  const addRow = (type: WorkType = 'Project Work') => {
+    if (editable()) setRows([...rows, emptyRow(type, assignedProjects[0])]);
+  };
+  const applyQuickEntries = (items: ReviewedEntry[]) => {
+    if (!editable() || isFutureWeek || hasInvalidHours) return;
+    const additions = items.map(({day,project,hours,reference,category}) => {
+      const row = emptyRow(project ? 'Project Work' : 'Non-client Work', project ?? undefined);
+      row.workReferences[day] = reference;
+      row.billable = category?.billability !== 'non_billable' && !!project?.billable;
+      return setCaptureRowHours({...row,
+        categoryCodes: row.hours.map((_,i) => i === day ? category?.code ?? null : null),
+        categoryLabels: row.hours.map((_,i) => i === day ? category?.label ?? null : null),
+      }, day, hours);
+    });
+    setRows([...rows,...additions]);
   };
 
   const removeRow = (id: string) => {
@@ -631,6 +650,13 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         <p className="min-w-[min(100%,14rem)] flex-1 self-center leading-6">Use the note button beside each day for remarks, references and evidence. Client misc tasks require remarks.</p>
         {loaded&&!mode&&<p role="status">No capture modes enabled. Ask an authorized administrator to configure modes explicitly.</p>}
       </section>
+      {editable() && !isFutureWeek && !hasInvalidHours &&
+        <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex}><WeeklyQuickEntry
+          weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects} categoryDays={categoryDays}
+          dayHours={day => sumHours(rows.map(row => captureCellHours(row,day,hourDrafts)))}
+          occupied={(day,id) => rows.some(row => (id === null ? row.workType === 'Non-client Work' : row.projectId === id)
+            && captureCellPresent(row,day,hourDrafts))}
+          onApply={applyQuickEntries}/></Fragment>}
       <fieldset disabled={!editable()} className="min-w-0">
         <legend className="sr-only">Work entries</legend>
         <table aria-label="Work entries" className="entry-table block w-full text-left">

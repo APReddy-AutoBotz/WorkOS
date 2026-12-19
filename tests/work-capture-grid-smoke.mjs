@@ -1,5 +1,37 @@
 // Run with the existing tsx loader after validation is authorized.
 import assert from 'node:assert/strict';
+import {suggestWork, weekQuestion} from '../src/services/weeklyAssistant.ts';
+
+for (const [question,answer] of [
+  ['What’s my utilization?', 'actual'], ['Show my last approved utilisation', 'actual'],
+  ['My plan today', 'plan'], ['What is my planned load?', 'plan'], ["What's pending for me?", 'actions'],
+  ['What was my utilization last month?', null], ['Show team utilization', null], ['Set my utilization to 90%', null],
+  ['Approve my week', null], ['My plan today and submit', null],
+]) assert.equal(weekQuestion(question),answer,question);
+
+const assignment = {id:'syn-a',name:'Atlas Delivery',code:'AT1',startsOn:'2026-12-14',endsOn:'2026-12-16',billable:false};
+const scope = {weekStart:'2026-12-12',today:'2026-12-17',visibleDays:[2,3,4,5,6],projects:[assignment],
+  occupied:()=>false,dayHours:()=>'0'};
+const preview = suggestWork('Mon 4.25h on at1 #AT-42\nMonday 2 hours internal\nTue 0.1h on Atlas Delivery',scope);
+assert.equal(preview.hours,'6.35');
+assert.deepEqual(preview.items.map(row=>[row.date,row.hours,row.project?.id,row.reference]),[
+  ['2026-12-14','4.25','syn-a','AT-42'],['2026-12-14','2',undefined,null],['2026-12-15','0.1','syn-a',null],
+]);
+assert.equal(preview.items[0].project.billable,false);
+assert.equal(suggestWork('Sat 0.25h internal',{...scope,visibleDays:[0]}).items[0].date,'2026-12-12');
+assert.equal(suggestWork('Wed 0.0000000000000001h on AT1',{...scope,dayHours:()=> '23.9999999999999999'}).hours,'0.0000000000000001');
+for(const [text, overrides] of [
+  ['Mon 0h internal'],['Mon -1h internal'],['Mon 1e2h internal'],['Mon 24.0000000000000001h internal'],
+  ['Fri 1h internal'],['Sun 3h internal'],['Thu 1h on AT1'],['Mon 2h on Atlas'],
+  ['Mon 2h on AT1',{visibleDays:[3]}],['Mon 4h on AT1',{projects:[assignment,{...assignment,id:'syn-b'}]}],
+  ['Mon 4h internal',{occupied:()=>true}],['Mon 4h on AT1\nMon 1h on Atlas Delivery'],
+  ['Mon 4h internal\nMon 21h on AT1'],['Mon 1h internal',{dayHours:()=> '23.0000000000000001'}],
+  ['Mon 2h internal\nsubmit'],['Mon 2h internal #'+ 'a'.repeat(201)],['Mon 1h internal\n'.repeat(11)],
+  ['Mon 1h on '+ 'x'.repeat(1600)],['Mon 4h internal #A\tB'],['Mon 4h on AT1 #A and approve'],
+]) {
+  const invalid = suggestWork(text,{...scope,...overrides});
+  assert.ok(invalid.error && !invalid.items,'Reject the whole preview for '+text);
+}
 import pg from 'pg';
 import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,captureCalendarDate} from '../src/services/workCaptureGrid.ts';
 import {currentFridayWorkWeek} from '../shared/own-work-actions.mjs';

@@ -1740,3 +1740,7 @@ WOS-ORG-001/002, WOS-CORE-005 and WOS-IAM-005. [Organization setup](../../server
 ### Manual billing attestation recovery
 
 WOS-06, PR-012, WOS-INV-006/007, WOS-IAM-005 and WOS-NFR-UX-001/002/003. The [billing workspace](../../src/components/InvoiceBillingConfirmation.tsx) uses the [receipt and recovery controls](../../src/components/BillingAttestationReceipt.tsx) to reconcile an uncertain write against the retained batch. [Client tests](../../tests/invoice-confirmation-service-smoke.mjs) verify read-only recovery, mismatched records and notification evidence. The [browser journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) covers two interrupted replies, narrow keyboard recovery, a different role, stale status, reload and a replaced session. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-manual-billing-attestation)
+
+## Personal week shortcuts
+
+WOS-WKF-007, WOS-RPT-002 and WOS-TIM-010 reuse personal report and work-action projections in [MyWeekAnswers](../../src/components/MyWeekAnswers.tsx). WOS-TIM-001/003/004/005/006/008/009/012 and WOS-CORE-003 use [deterministic previews](../../src/services/weeklyAssistant.ts) and the existing authorized save path. See the [workflow and rollback guide](../tasks/WOS-07-MY-WEEK.md), [command tests](../../tests/work-capture-grid-smoke.mjs), [personal browser journey](../../tests/own-work-planning-journey-browser-smoke.mjs) and [editor browser journey](../../tests/work-capture-journey-browser-smoke.mjs).
