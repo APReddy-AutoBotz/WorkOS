@@ -8,6 +8,8 @@ import { DataStorage, STORAGE_KEYS } from '../services/storage';
 import { NoticeBanner } from '../components/ui/NoticeBanner';
 import { isDemoFallbackAllowed } from '../services/apiClient';
 import { applyRuntimeBrand, productConfig } from '../config/productConfig';
+import { frontendEnv } from '../config/frontendEnvironment';
+import { ProductionLogin } from './ProductionLogin';
 
 const roles: { role: UserRole; icon: any; color: string; desc: string }[] = [
   { role: 'Admin', icon: Shield, color: 'text-purple-600 bg-purple-50', desc: 'Full system control, settings, and high-level audits.' },
@@ -19,16 +21,6 @@ const roles: { role: UserRole; icon: any; color: string; desc: string }[] = [
 ];
 
 export const Login = () => {
-  const navigate = useNavigate();
-  const [identifier, setIdentifier] = useState('');
-  const [password, setPassword] = useState('');
-  const [selectedRole, setSelectedRole] = useState<UserRole | undefined>(undefined);
-  const [loading, setLoading] = useState(false);
-  const [employees, setEmployees] = useState<any[]>([]);
-  const [account, setAccount] = useState<UserAccount | undefined>(undefined);
-  const [loginError, setLoginError] = useState('');
-  const logoutUnconfirmed = new URLSearchParams(useLocation().search).get('logout') === 'unconfirmed';
-  const [entraEnabled, setEntraEnabled] = useState(false);
   const [,refreshBrand] = useState(0);
   React.useLayoutEffect(() => {
     let active = true;
@@ -41,6 +33,20 @@ export const Login = () => {
       }).catch(() => {});
     return () => { active = false; };
   },[]);
+  return frontendEnv.VITE_APP_MODE === 'production' ? <ProductionLogin /> : <LocalLogin />;
+};
+
+const LocalLogin = () => {
+  const navigate = useNavigate();
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [selectedRole, setSelectedRole] = useState<UserRole | undefined>(undefined);
+  const [loading, setLoading] = useState(false);
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [account, setAccount] = useState<UserAccount | undefined>(undefined);
+  const [loginError, setLoginError] = useState('');
+  const logoutUnconfirmed = new URLSearchParams(useLocation().search).get('logout') === 'unconfirmed';
+  const [entraEnabled, setEntraEnabled] = useState(false);
   const showDemoShortcuts = isDemoFallbackAllowed();
 
   useEffect(() => {

@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Production sign-in
+
+WOS-01, WOS-08, WOS-09. WOS-IAM-001/002, WOS-ORG-005, WOS-NFR-SEC-001/002 and WOS-NFR-UX-001/002/005. The [entry page](../../src/pages/Login.tsx) directs production builds to the [organization sign-in screen](../../src/pages/ProductionLogin.tsx). [Browser coverage](../../tests/production-frontend-browser.mjs) and [operator verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) cover discovery, origin, fail-closed retry, configured branding and mobile layout.
+
 ## Pilot deployment verification
 
 WOS-01, WOS-07, WOS-08 and WOS-09. WOS-IAM-008, WOS-INT-004, WOS-OPS-001–004/006/009/010 and WOS-NFR-RELSE-002/005. The [operator command](../../server/pilot-check.mjs) binds the running revision, schema, audited session duration, HTTPS service and approved inventory to a [deployment check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment). [Contract checks](../../tests/pilot-check-smoke.mjs) and [disposable database cases](../../tests/delivery-health-postgres.mjs) cover mismatched scope, control failures, stale health and ledger drift. Environmental approvals remain separate.

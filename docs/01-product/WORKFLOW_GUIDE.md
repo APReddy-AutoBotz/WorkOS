@@ -591,6 +591,8 @@ Switching roles records the previous and selected roles before the browser recei
 
 ### Verify sign-in and end sessions
 
+In production open your organization's workspace address and select **Continue with Microsoft Entra**. Use your named work account. If sign-in is unavailable, select **Try again**. Contact your administrator if it remains unavailable. The workspace does not ask you to enter a local password on this page.
+
 Microsoft Entra sign-in issues the session cookie after the identity link, login event and audit record commit together. If persistence fails, start a fresh sign-in after service recovers.
 
 Current-session logout and absolute expiry have PostgreSQL and browser coverage. When a named deployment operator changes the configured session lifetime, PostgreSQL records the operator and the previous and new durations. [Session policy checks](../../tests/session-policy-postgres-smoke.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configuring-session-lifetime)
