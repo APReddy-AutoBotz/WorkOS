@@ -1,5 +1,9 @@
 # Changelog
 
+## Portfolio review
+
+The dashboard shows zero staffing gaps alongside data confidence and expands project exceptions for review. The portfolio summary separates the regional plan from the global figure. Desktop navigation leaves account details in the header and keeps sign-out available when collapsed.
+
 ## Workspace accents
 
 Record retention groups each category with its days, hold reference and review outcome. Notification controls fit narrow displays.

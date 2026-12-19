@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Portfolio review
+
+Use the buyer reconciliation and workspace search journeys in an isolated database. Check that zero staffing gaps show the portfolio scope and UTC date beside data confidence. A positive count must expose the scoped project links. Removing access must hide project names and show unavailable staffing. Select a region, verify the regional plan and directory links, then return to all regions. The global plan stays in the totals row. Check that weekly coverage and the source date still accompany the measured result.
+
+At phone width open navigation and verify the signed-in name and sign-out action. On desktop check the header identity and sign-out with navigation expanded and collapsed. Keep the role recovery prompt available if a switch fails.
+
+Review routine UI changes locally and group verified changes for a planned hosted UAT round. Check usage, source revision, backend compatibility and recovery evidence before publishing. If the layout regresses, revert the presentation change through review and rebuild. No data migration or access change is required.
+
 ## Verify workspace accents
 
 In Record retention, check all five categories at phone and desktop widths. The minimum days, legal hold reference and effective review must stay together and remain readable without horizontal scrolling. No policy publication is needed.

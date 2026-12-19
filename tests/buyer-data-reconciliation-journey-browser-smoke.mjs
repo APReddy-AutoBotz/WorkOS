@@ -224,6 +224,12 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     const weeklyTile = page.getByText('Weekly actual', {exact: true}).locator('..');
     await weeklyTile.getByText('10%', {exact: true}).waitFor();
     const totals = page.getByRole('region', {name: 'Portfolio totals', exact: true});
+    const clearStaffing = totals.getByRole('region', {name: 'Staffing gaps'});
+    await clearStaffing.getByText('0', {exact: true}).waitFor();
+    assert.match(await clearStaffing.innerText(), /in scope, checked \d{4}-\d{2}-\d{2} UTC/);
+    assert.equal(await totals.getByRole('link', {name: /Review data quality/}).getAttribute('href'), '/reports/data-quality');
+    const regionalPlan = page.getByText('Region plan', {exact: true});
+    assert.equal(await regionalPlan.count(), 0);
     const originalViewport = page.viewportSize();
     for (const width of [320, 768, 1440]) {
       await page.setViewportSize({width, height: 850});
@@ -295,9 +301,13 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     const region = page.getByRole('button', {name: 'Synthetic journey director', exact: true});
     await region.press('Enter');
     assert.equal(await region.getAttribute('aria-pressed'), 'true');
+    await regionalPlan.waitFor();
+    assert.equal(await reviewWeekly.count(), 0, 'global actuals link stays out of the regional summary');
     await weeklyTile.getByText('10%', {exact: true}).waitFor();
     await page.getByRole('button', {name: 'All Regions', exact: true}).press('Space');
     assert.equal(await region.getAttribute('aria-pressed'), 'false');
+    assert.equal(await regionalPlan.count(), 0);
+    await reviewWeekly.waitFor();
     outcome = 503;
     await page.getByRole('button', {name: 'Refresh Dashboard'}).click();
     await page.getByRole('heading', {name: 'Dashboard unavailable'}).waitFor();

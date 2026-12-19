@@ -60,6 +60,8 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
       const work = nav.getByRole('link', {name: 'My Activity Record', exact: true});
       await work.waitFor();
       const close = drawer.getByRole('button', {name: 'Close navigation'});
+      await drawer.getByText(user.name || user.username, {exact:true}).waitFor();
+      await drawer.getByRole('button', {name:'Sign out', exact:true}).waitFor();
       assert(await close.evaluate(el => document.activeElement === el));
       assert.equal(await work.getAttribute('aria-current'), 'page');
       assert(await work.evaluate(el => {
@@ -130,7 +132,14 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
     await drawer.waitFor({state: 'hidden'});
     const names = await nav.getByRole('link').evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
     assert(names.length > 0 && names.every(Boolean));
+    const sidebar = page.getByRole('complementary', {name:'Workspace', exact:true});
+    const signOut = sidebar.getByRole('button', {name:'Sign out', exact:true});
+    await signOut.waitFor();
+    assert.equal(await sidebar.getByText(user.name || user.username, {exact:true}).count(), 0);
+    await account.getByText(user.name || user.username, {exact:true}).waitFor();
     await page.getByRole('button', {name: 'Collapse navigation'}).click();
+    assert(await signOut.isVisible());
+    assert(await account.isVisible());
     assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(item => item.title)), names);
     await page.getByRole('button', {name: 'Expand navigation'}).click();
     if (!admin) {
