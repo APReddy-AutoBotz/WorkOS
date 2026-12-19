@@ -4,6 +4,8 @@ For formal decisions and evidence, see the [launch acceptance checkpoint](docs/0
 
 ## Production sign-in
 
+The default [product mark](public/workos-mark.svg) uses a white backing for contrast on dark browser tabs. Administrators can still supply separate marks. [Verify the deployed identity](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) after updating.
+
 [Production sign-in](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) uses the configured work identity and offers a retry when unavailable. Local credentials remain available only in the separate non-production flow.
 
 ## Pilot deployment checks

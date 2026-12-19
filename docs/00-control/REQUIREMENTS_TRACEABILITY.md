@@ -2,6 +2,8 @@
 
 ## Production sign-in
 
+WOS-ORG-005 and WOS-NFR-UX-001/002. The [default vector mark](../../public/workos-mark.svg) is independent of the configured product name. [Browser tests](../../tests/production-frontend-browser.mjs) check rendering at 16, 28 and 44 pixels and replacement by configured branding.
+
 WOS-01, WOS-08, WOS-09. WOS-IAM-001/002, WOS-ORG-005, WOS-NFR-SEC-001/002 and WOS-NFR-UX-001/002/005. The [entry page](../../src/pages/Login.tsx) directs production builds to the [organization sign-in screen](../../src/pages/ProductionLogin.tsx). [Browser coverage](../../tests/production-frontend-browser.mjs) and [operator verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) cover discovery, origin, fail-closed retry, configured branding and mobile layout.
 
 ## Pilot deployment verification

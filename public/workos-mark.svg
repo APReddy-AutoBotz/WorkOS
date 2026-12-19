@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="WorkOS"><rect width="128" height="128" rx="28" fill="#0f172a"/><path d="M25 38h16l10 45 13-34h14l12 34 9-45h16L99 96H84L71 64 58 96H43z" fill="#f97316"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 68" width="68" height="68">
+  <rect y="5" width="68" height="58" rx="9" fill="#fff"/>
+  <path fill="#06395f" d="M1 12h13l8 22 8-22h13L27 56H17Z"/>
+  <path fill="#08678b" d="M33 46l6.5-18 4.5 12 5-14h13L51 56H37Z"/>
+  <path fill="#ea610e" d="M54 12h13l-3.5 10h-13Z"/>
+</svg>
