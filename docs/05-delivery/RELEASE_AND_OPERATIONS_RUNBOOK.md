@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Returned work navigation
+
+1. Submit a synthetic week with hours on multiple days. Have a separate reviewer send it back with a reason. Reload as the employee and verify the reason and day, project, entry number and hours for each populated cell in view.
+2. At 320, 768 and 1440 pixels, use Enter and pointer activation to focus the matching hours field. Enter 25 hours and check that the shortcut flags the invalid value and submission stays blocked. Change views and verify the draft survives, visible numbers match the grid and navigation issues no write.
+3. Correct the draft and resubmit. Check that the shortcuts disappear and both the original decision and the corrected submission remain in history.
+
+To roll back, revert this UI change and rebuild the frontend. Preserve all work and approval records. No migration, permission change or data repair is needed.
+
 ## Data Quality read recovery
 
 Run `node tests/data-quality-export-browser-smoke.mjs` with a disposable test database and the locked browser installed. With an issue type selected, delay the report read. Verify **Stop waiting** appears after five seconds, the page ends the wait after one minute and **Reload report** restores the filter. A late response must never replace newer results. Switching workspace clears the previous selection. No score, rows or download should be available before verification.

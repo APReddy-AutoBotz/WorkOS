@@ -1,5 +1,9 @@
 # Changelog
 
+## Returned worklogs
+
+Employees can jump from reviewer feedback to a visible hours field by day, assignment and entry number. The shortcuts follow the current view and preserve unsaved edits.
+
 ## Data Quality review
 
 Slow reads now show a stop option. Reviewers can reload the same selection after cancellation or a timeout. The report withholds results and CSV export until a fresh response is verified.

@@ -16,7 +16,7 @@ import {hydrateWorkCaptureGrid,parseCaptureHourInput,canonicalCaptureHourInput,c
 import type {TimesheetEntry,DuplicateEntryCheck,OvertimeWarning} from '../types';
 import {getOrganizationScope,getToken,ApiClientError,resetBackendCheck} from '../services/apiClient';
 import { TerminologyRevision } from '../config/RuntimeTerminology';
-import { Fragment, startTransition, useCallback, useContext, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { Fragment, startTransition, useCallback, useContext, useId, useState, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { Link, useNavigate, useSearchParams, Navigate } from 'react-router-dom';
 import { validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -111,6 +111,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [duplicateEntryCheck,setDuplicateEntryCheck]=useState<DuplicateEntryCheck|undefined>();
   const [workAssurance, setWorkAssurance] = useState<Assurance | undefined>();
   const [rows, setRows] = useState<any[]>([]);
+  const gridId = useId();
+  const hoursId = (rowIndex: number, day: number) => `${gridId}-hours-${rowIndex}-${day}`;
   const savedRows = useRef(rows);
   const [departure, setDeparture] = useState<-7 | 0 | 7 | null>(null);
   const loadRows = (next: typeof rows) => {
@@ -397,6 +399,22 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const dates=visibleIndices.map(index=>shiftDate(currentWeek,index-2).toLocaleDateString('en-GB',{day:'2-digit',month:'short',timeZone:'UTC'}));
   const weekLabel=`${toIsoDate(shiftDate(currentWeek,-2))} - ${getWeekEnding(currentWeek)}`;
   const visibleRows=rows.filter(row=>visibleIndices.some(index=>captureCellPresent(row,index,hourDrafts))||!row.hours.some((_:number,index:number)=>captureCellPresent(row,index,hourDrafts)));
+  const correctionTargets = loaded && status === 'Rejected' && mode
+    ? visibleIndices.flatMap((day, position) => visibleRows.flatMap((row, rowIndex) => {
+        if (!captureCellPresent(row, day, hourDrafts)) return [];
+        const label = row.workType === 'Project Work'
+          ? row.projectName || assignedProjects.find(project => project.id === row.projectId)?.name || termTitle('project')
+          : [row.clientName, row.category].filter(Boolean).join(' · ') || row.workType;
+        const hours = canonicalCaptureHourInput(captureCellText(row, day, hourDrafts));
+        return [{id: hoursId(rowIndex, day), day: allDays[day], date: dates[position], label, rowIndex, hours}];
+      }))
+    : [];
+  const focusHours = (id: string) => {
+    if (!editable()) return;
+    const input = document.getElementById(id);
+    input?.focus({preventScroll: true});
+    input?.scrollIntoView({block: 'center', inline: 'nearest'});
+  };
   const hiddenCells=rows.flatMap(row=>row.hours.map((_:number,index:number)=>({row,index})).filter(({index})=>!visibleIndices.includes(index)&&captureCellPresent(row,index,hourDrafts)));
 
   const updateHours = (rowId: string, dayIdx: number, val: string) => {
@@ -573,19 +591,36 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         </div>
       )}
 
-      {status === 'Rejected' && rejectionNote && (
-        <div className="mt-8 bg-rose-50 border border-rose-100 rounded-2xl p-6 animate-in slide-in-from-top-4 duration-300">
-          <div className="flex items-start gap-4">
-            <div className="w-10 h-10 rounded-xl bg-white border border-rose-100 flex items-center justify-center text-rose-500 shrink-0">
-              <XCircle size={20} />
-            </div>
-            <div className="flex-1">
-              <h4 className="text-sm font-bold text-rose-900">Timesheet Sent Back for Correction</h4>
-              <p className="text-xs text-rose-700 mt-1 font-medium italic">"{rejectionNote}"</p>
-              <p className="mt-2 text-sm font-medium text-rose-900">Revise the entries and resubmit for approval.</p>
+      {loaded && status === 'Rejected' && rejectionNote && (
+        <section aria-label="Returned for correction" className="overflow-hidden rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
+          <div className="flex items-start gap-3 bg-rose-50 p-4 sm:p-5">
+            <XCircle aria-hidden="true" size={20} className="shrink-0 text-rose-700" />
+            <div className="min-w-0">
+              <h2 className="font-semibold text-rose-900">Returned for correction</h2>
+              <p className="mt-1 whitespace-pre-wrap text-rose-900">"{rejectionNote}"</p>
+              <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
             </div>
           </div>
-        </div>
+          {correctionTargets.length > 0 && (
+            <div className="p-4 sm:p-5">
+              <h3 className="mb-2 font-semibold text-heading">Jump to hours in this view</h3>
+              <div className="grid max-h-64 gap-2 overflow-y-auto p-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
+                {correctionTargets.map(target => (
+                  <button key={target.id} type="button" disabled={saving} aria-controls={target.id}
+                    onClick={() => focusHours(target.id)}
+                    className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-border-light px-3 py-2 text-left hover:border-primary focus-visible:outline-2 focus-visible:outline-primary">
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-primary-strong">{target.day} · {target.date}</span>
+                      <span className="block text-sm text-heading">{target.label} · Entry {target.rowIndex + 1}</span>
+                    </span>
+                    <span className="min-w-0 font-semibold tabular-nums text-heading">{target.hours === null ? 'Check hours' : target.hours + 'h'}</span>
+                    <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-primary-strong" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
@@ -677,6 +712,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
                       <div className="flex min-w-0 items-center gap-1">
                         <input
                           type="text" inputMode="decimal"
+                          id={hoursId(rowIndex, i)}
                           aria-label={`${allDays[i]} hours for entry ${rowIndex + 1}`}
                           value={hourDrafts[`${row.id}:${i}`]??(row.exactHours?.[i]&&row.exactHours[i]!=='0'?row.exactHours[i]:hour === 0 ? '' : String(hour))}
                           aria-invalid={parseCaptureHourInput(hourDrafts[`${row.id}:${i}`]??row.exactHours?.[i]??String(hour))===null}
