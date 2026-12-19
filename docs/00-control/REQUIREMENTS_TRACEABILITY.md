@@ -36,6 +36,10 @@ WOS-ORG-010, WOS-IAM-005, WOS-OPS-002 and WOS-NFR-UX-001/003/005. [Both setup re
 
 WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 and WOS-NFR-UX-001/002/003/005. [Delivery history](../../src/components/ProtectedDeliveryHistory.tsx) separates the current retry schedule from attempt outcomes and simulation from provider acceptance. The [browser journey](../../tests/support/protected-delivery-history-journey.mjs) checks access, availability, refresh after recovery, keyboard navigation and responsive layouts. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history).
 
+## Non-administrator pilot access
+
+WOS-09, WOS-IAM-003/005, WOS-NFR-SEC-004/005 and WOS-NFR-RELSE-005. The [browser rehearsal](../../tests/support/production-pilot-access.mjs) runs within [production identity checks](../../tests/production-identity-smoke.mjs). Named buyer acceptance remains separate. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-pilot-invoice-read-access).
+
 ## Commercial and invoice read access
 
 WOS-IAM-003/004/005, WOS-INV-002, WOS-GOV-002 and WOS-NFR-SEC-004. [Production review checks](../../tests/support/production-review-access.mjs) verify role change audit records, the direct assignment requirement, foreign scope rejection, read-only UI and API behavior and grant revocation. [Operating procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access).

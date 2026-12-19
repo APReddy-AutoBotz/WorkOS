@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {verifyProductionReviewAccess} from './production-review-access.mjs';
+import {verifyPilotAccess} from './production-pilot-access.mjs';
 
 // Use the session actually selected in Chromium, never the original Admin
 // callback cookie, for every post-switch request.
@@ -117,6 +118,7 @@ async function verifyOperationalRoles({page, origin, pool, ownerId, releases, re
       assert.equal(await page.getByLabel('Release evidence').count(),0);
       current = role;
     }
+    await verifyPilotAccess({page, origin, pool, ownerId, request, releases});
     await selectRole(current,'Admin');
     await page.waitForURL(origin + '/');
     await page.goto(origin + '/admin/module-releases');

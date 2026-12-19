@@ -46,6 +46,10 @@ Administration and Organization Profile show the same twelve prerequisites. Miss
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
 
+## Non-administrator pilot access
+
+The production-mode browser rehearsal now checks contract and invoice permissions separately under the directly assigned Project Manager role, including denied preparation, denied cross-scope reads and revocation. [Verify pilot invoice read access](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-pilot-invoice-read-access).
+
 ## Active role selection
 
 The [account menu](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-role-selection) shows the selected role using configured labels. If a switch cannot be confirmed, it clears the selection and explains how to restore a verified session.

@@ -57,6 +57,8 @@ For the portfolio walkthrough, grant the executive reader the billing reconcilia
 
 For [commercial read access](RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access), compare the active role with the approved direct assignment and explicit grants. Verify denied writes, foreign scope rejection and revocation on the selected build. The synthetic Admin rehearsal leaves the named commercial, finance and auditor sign-offs open.
 
+Run the [non-administrator walkthrough](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-pilot-invoice-read-access) with the buyer's directly assigned, read-only reviewer. Record the approved access matrix, attempts before and after withdrawal, and the separate Finance and commercial owners. Do not reuse the synthetic grants in a buyer environment.
+
 ## 6. Security and privacy
 
 - [ ] Security architecture and threat model reviewed.
