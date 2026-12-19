@@ -168,6 +168,9 @@ jobs:
       - name: Verify database TLS trust and hostname enforcement
         run: npm run test:database-tls
 
+      - name: Verify personal Teams authority, previews and daily checks
+        run: npm run test:personal-teams-postgres
+
       - name: Verify own-worker period PostgreSQL API acceptance
         run: npm run test:own-work-planning-postgres
 

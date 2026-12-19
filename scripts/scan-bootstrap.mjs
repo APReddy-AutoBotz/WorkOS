@@ -141,6 +141,10 @@ const runtimeHosts = new Set([
   'example.test',
   'example.invalid',
 ]);
+const teamsHosts = new Set(['api.botframework.com','login.botframework.com','smba.trafficmanager.net']);
+const isTeamsAdapterHost = (relative,hostname) =>
+  ['server/modules/integrations/teams-connector.mjs','tests/support/personal-teams-fixture.mjs'].includes(relative)
+  && teamsHosts.has(hostname);
 const isAllowedHost = (hostname) =>
   runtimeHosts.has(hostname) || hostname.endsWith('.example.test') || hostname.endsWith('.example.invalid');
 const packageProvenanceHosts = new Set([
@@ -249,7 +253,7 @@ for (const file of [...new Set(files)].sort()) {
         continue;
       }
       if (!['http:', 'https:'].includes(parsed.protocol)) continue;
-      if (!isAllowedHost(parsed.hostname.toLowerCase()) && !isKnownNonRuntimeUrl(relative, parsed, {
+      if (!isAllowedHost(parsed.hostname.toLowerCase()) && !isTeamsAdapterHost(relative,parsed.hostname) && !isKnownNonRuntimeUrl(relative, parsed, {
         text: urlScanText,
         start: candidate.start,
         rawUrl,

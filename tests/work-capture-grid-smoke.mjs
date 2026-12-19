@@ -1,6 +1,12 @@
 // Run with the existing tsx loader after validation is authorized.
 import assert from 'node:assert/strict';
+import {reviewId,reviewPath} from '../src/services/teamsReturn.ts';
 import {suggestWork, weekQuestion} from '../src/services/weeklyAssistant.ts';
+
+const previewId = '745b72ef-265a-4333-a9f9-a091f46fb16d';
+assert.equal(reviewPath(reviewId('?teamsPreview='+previewId)),'/timesheets?teamsPreview='+previewId);
+assert.equal(reviewPath(reviewId('?teamsPreview=//example.invalid')),'/');
+assert.equal(reviewId('?teamsPreview='+previewId+'%2Fextra'),null);
 
 for (const [question,answer] of [
   ['What’s my utilization?', 'actual'], ['Show my last approved utilisation', 'actual'],

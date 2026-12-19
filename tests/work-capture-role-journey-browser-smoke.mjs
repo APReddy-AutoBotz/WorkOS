@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
+import {activity,authorization,settings,oid,tenant,key} from './support/personal-teams-fixture.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday,addUtcDays} from './support/commercial-amendments-test.mjs';
 import {workPermissions,grantWorkPermissions,workSnapshot} from './support/work-assignment-test.mjs';
@@ -22,7 +23,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
  await pool.query(`insert into projects(id,project_code,name,client_id,client,manager_id,manager_name,project_type,billable,start_date,end_date,status,country,organization_id,legal_entity_id)
   values($1,'SYNTHETIC-ROLE-ACCEPTANCE','Synthetic assigned role project',$2,'Synthetic commercial local client',$3,'Synthetic project manager','Synthetic neutral legacy',true,$4,$5,'Active','US',$6,$7)`,[projectId,f.clientId,f.ownerId,addUtcDays(monday,-7),addUtcDays(today,14),f.organizationId,f.legalEntityId]);
  const legacyBefore=(await pool.query('select to_jsonb(t) value from timesheet_entries t where id=$1',[f.workId])).rows;
- await withCommercialApi({databaseUrl,identities},async({baseUrl:apiUrl,request,tokenFor})=>{
+ await pool.query("insert into identity_provider_links(employee_id,provider,provider_subject) values($1,'entra',$2)",[f.ownerId,oid]);
+ await pool.query("insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id) values($1,$2,$3)",[f.ownerId,oid,tenant]);
+ await pool.query("insert into module_release_decisions(organization_id,environment,module,revision,enabled,evidence,owner_id) values($1,'test','teams',1,true,'Synthetic browser',$2)",[f.organizationId,identities.manager.id]);
+ await withCommercialApi({databaseUrl,identities,personalBot:{...settings,key}},async({baseUrl:apiUrl,request,tokenFor})=>{
   const allocation=await request('/api/allocations',{method:'POST',body:{employee_id:f.ownerId,project_id:projectId,percentage:20,start_date:monday,end_date:friday,billable:true,status:'Active',role_on_project:'Synthetic delivery role',comments:'Synthetic named-role acceptance'}});assert.equal(allocation.status,200,JSON.stringify(allocation.body));
   const modes=await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:null,enabledModes:['weekly','daily']}});assert.equal(modes.status,201);
   for(const path of ['/api/projects','/api/allocations','/api/timesheets','/api/settings'])assert.equal((await request(path,{identity:identities.reader})).status,200,path+' must be available under the existing authorized Employee work role');
@@ -37,6 +41,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const mutate=async(page,name,path='/api/timesheets',method='POST')=>{const pending=page.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()===method);await page.getByRole('button',{name,exact:true}).click();const response=await pending;assert.equal(response.status(),200,await response.text());return response.json();};
    const remarks=async(note,evidence,reference)=>{await worker.getByRole('button',{name:'Edit Monday remark',exact:true}).click();await worker.getByPlaceholder('Describe your work for this day in detail...',{exact:true}).fill(note);await worker.getByLabel('Evidence URL (optional)',{exact:true}).fill(evidence);await worker.getByLabel('Task / ticket / milestone reference (optional)',{exact:true}).fill(reference);await worker.getByRole('button',{name:'Save Daily Remark',exact:true}).click();};
    const raw=async id=>(await request('/api/timesheets',{identity:identities.reader})).body.find(row=>row.id===id);
+   const entry='log Mon 2h internal';
+   const message=await fetch(apiUrl+'/api/integrations/teams/messages',{
+     method:'POST',headers:{'content-type':'application/json',authorization:await authorization()},body:JSON.stringify(activity(entry))});
+   assert.equal(message.status,200);
+   const {rows:[preview]}=await pool.query('select receipt_id from personal_teams_previews');
+   await worker.goto(baseUrl+'/tests/fixtures/work-submission-history.html?teamsPreview='+preview.receipt_id);
+   await worker.getByText(/From Teams · Review the date/).waitFor();
+   assert.equal(await worker.getByLabel('Quick entry lines').inputValue(),entry);
+   assert.equal(workerWrites.length,0,'Teams handoff only populates the review editor');
    await worker.goto(`${baseUrl}/tests/fixtures/work-submission-history.html`);await ready(worker);await worker.getByRole('button',{name:'Previous week',exact:true}).click();await ready(worker);await worker.getByRole('heading',{name:'My Worklog',exact:true}).waitFor();assert.equal(await worker.getByRole('heading',{name:'Admin Self-Log Test',exact:true}).count(),0);
    const assertFits = async () => {
      assert(await worker.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Work entry fits the viewport');

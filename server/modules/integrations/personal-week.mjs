@@ -1,0 +1,109 @@
+import {weekQuestion} from '../../../shared/week-question.mjs';
+import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
+import {shiftCapacityDate} from '../../../shared/worker-capacity.mjs';
+import {actualPercent} from '../../../shared/actual-work.mjs';
+import {readLatestActual} from '../planning/actual-work-router.mjs';
+import {readDailyLoad} from '../planning/own-planned-load.mjs';
+
+export function personalCommand(text) {
+  const command = text.toLowerCase().replace(/\s+/g,' ');
+  if (/^(follow[ -]?ups|alerts) (on|off)$/.test(command) || command === 'stop')
+    return {intent:'settings',topic:command === 'stop' ? 'both' : command.startsWith('alerts') ? 'utilization' : 'follow_ups',
+      enabled:command.endsWith(' on')};
+  if (/^(?:log|add) [a-z]{3,9} \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
+    return {intent:'entry',entry:text};
+  return {intent:weekQuestion(text) ?? 'help'};
+}
+
+export function loadSignal(load,low) {
+  if (load.status !== 'available' || load.plannedHours == null || load.eligibleHours == null) return null;
+  const ratio = actualPercent(load.plannedHours,load.eligibleHours);
+  if (!ratio) return null;
+  const n = BigInt(ratio.numeratorExact), d = BigInt(ratio.denominatorExact);
+  if (n > 100n*d) return 'over_capacity';
+  return low && n < BigInt(low)*d ? 'spare_capacity' : null;
+}
+
+const planText = (day,load) => load.status === 'available'
+  ? day+' · '+load.plannedHours+'h planned / '+load.eligibleHours+'h eligible ('+load.displayPercent+'%)'
+  : day+(load.status === 'not_applicable' ? ' · No eligible capacity.' : ' · Planned load unavailable.');
+
+async function workSummary(c,req,today) {
+  const {organizationId,legalEntityId} = req.organizationScope;
+  const end = currentFridayWorkWeek(today);
+  const {rows:[summary]} = await c.query(`
+    select t.status,trim_scale(t.total_hours)::text hours,
+      (select count(*)::int from timesheets r where (r.employee_id,r.organization_id,r.legal_entity_id)=($1,$2,$3)
+        and r.status='Rejected' and r.week_ending <= $4::date and extract(dow from r.week_ending)=5) corrections
+    from (select 1) anchor left join timesheets t
+      on (t.employee_id,t.organization_id,t.legal_entity_id,t.week_ending)=($1,$2,$3,$4::date)`,
+    [req.user.employeeRecordId,organizationId,legalEntityId,end]);
+  return 'Week ending '+end+' · '+(summary.status ? summary.status+' · '+summary.hours+'h recorded' : 'No entry yet')+
+    '\nWeeks returned for correction · '+summary.corrections;
+}
+
+export async function personalAnswer(c,req,intent,options) {
+  const {today,user:{employeeRecordId:id}} = req;
+  const {origin,hour} = options.settings;
+  switch (intent) {
+    case 'plan':
+      return planText(today,await readDailyLoad(c,req,id,today,options))+'\n'+origin;
+    case 'actions':
+      return await workSummary(c,req,today)+'\n'+origin+'/timesheets';
+    case 'actual': {
+      const {period} = await readLatestActual(c,req,{id},options.buildEmployeeScopeWhere);
+      if (!period) return 'No approved week through '+today+'.';
+      const r = period.result;
+      return 'Approved utilization · '+r.startsOn+' to '+r.endsOn+'\n'+(r.percentage
+        ? r.percentage.displayPercent+'% · '+r.includedHoursExact+'h included / '+r.eligibleAvailableHoursExact+'h eligible'
+        : r.status === 'not_applicable' ? 'No eligible capacity.' : 'Unavailable for this period.')+'\n'+origin;
+    }
+    default:
+      return 'Try “my utilization”, “my plan today” or “what’s pending?”.\n'+
+        'To prepare a current-week entry, send “log Mon 4h on PROJECT” and review it in the app. No changes saved.'+
+        (hour === null ? '' : '\nFor one daily message when needed, send “follow ups on” or “alerts on”. Send “stop” to end both.');
+  }
+}
+
+// Optional employee digest. Never emit a second protected submission or approval event.
+export async function personalBrief(c,req,subscription,options) {
+  const {today,user:{employeeRecordId:id},organizationScope:{organizationId,legalEntityId}} = req;
+  const {low,origin} = options.settings;
+  const lines = [], signals = [];
+  const load = await readDailyLoad(c,req,id,today,options);
+  if (subscription.follow_ups && load.status === 'available') {
+    const {rows:[work]} = await c.query(`
+      select p.ends_on::text as ending, t.status
+      from reporting_periods p
+      left join timesheets t on (t.organization_id,t.legal_entity_id,t.employee_id,t.week_ending)
+        =(p.organization_id,p.legal_entity_id,$3,p.ends_on)
+      where (p.organization_id,p.legal_entity_id)=($1,$2) and p.frequency='Weekly' and p.status='Open'
+        and p.ends_on between $4::date-35 and $4::date and extract(dow from p.ends_on)=5
+        and (t.status in ('Draft','Rejected') or (t.id is null and exists (
+          select 1 from work_period_notice_events n
+          where (n.organization_id,n.legal_entity_id,n.employee_id,n.period_id)=($1,$2,$3,p.id)
+            and n.event_key in ('work_period.submission_due','work_period.submission_overdue'))))
+        and not exists (select 1 from work_period_notice_events n
+          where (n.organization_id,n.legal_entity_id,n.employee_id,n.period_id)=($1,$2,$3,p.id)
+            and n.created_at >= $4::date at time zone 'UTC')
+        and not exists (select 1 from approval_records a where a.entity_type='Timesheet'
+          and a.entity_id=t.id::text and a.status='Pending')
+      order by (t.status='Rejected') desc nulls last,p.ends_on limit 1`,[organizationId,legalEntityId,id,today]);
+    if (work) {
+      signals.push(work.status === 'Rejected' ? 'correction' : work.status ? 'draft' : 'missing');
+      lines.push((work.status === 'Rejected' ? 'Review returned work' : work.status ? 'Finish your draft' : 'Check missing work')+
+        ' for the week ending '+work.ending+'.\n'+origin+'/timesheets'+(work.status ? '?savedWeek='+work.ending : ''));
+    }
+  }
+  if (subscription.utilization && load.status === 'available') {
+    for (const date of [today,shiftCapacityDate(today,1)]) {
+      const day = date === today ? load : await readDailyLoad(c,req,id,date,options);
+      const signal = loadSignal(day,low);
+      if (!signal) continue;
+      signals.push(signal);
+      lines.push((signal === 'over_capacity' ? 'Over capacity' : 'Below '+low+'% planned')+' · '+planText(date,day));
+    }
+  }
+  if (!signals.length) return null;
+  return {signals,text:'Your daily check · '+today+' UTC\n'+lines.join('\n')+'\n'+origin+'\nSend “stop” to end personal checks.'};
+}
