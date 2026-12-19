@@ -176,6 +176,19 @@ const assertDispatch = operation => {
   assertRequest(calls.at(-1), operation);
 };
 
+const readChecks = operations.find(operation => operation.path === readinessPath);
+for (const invalid of [
+  {organizationId:'other-org'}, {legalEntityId:'other-entity'}, {authority:'preview'},
+  {ready:true}, {checks:{organization:true}}, {checks:null},
+  {checks:{...readiness.checks, calendars:'false'}},
+  {checks:{...readiness.checks, unrecognized:true}},
+]) {
+  reset();
+  payloadOverride = {...readiness,...invalid};
+  await assert.rejects(readChecks.run(), error => error instanceof ApiClientError && error.status === 502);
+  assertDispatch(readChecks);
+}
+
 // Every profile field, snake-case normalization, Sunday zero, server code and readiness authority survive.
 for (const operation of operations) {
   reset();

@@ -24,6 +24,10 @@ WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-GOV-005,
 
 WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-OPS-001/005/006, WOS-NFR-REL-008/009 and WOS-NFR-DPL-002. The [capacity check](../../server/database-capacity.mjs) uses the same [pool limits](../../server/database-connection.mjs) as the [running application](../../server/index.mjs). The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) exercises the [connection checks](../../tests/support/database-capacity.mjs) after a current restore and an older archive upgrade. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity).
 
+## Organization setup checks
+
+WOS-ORG-010, WOS-IAM-005, WOS-OPS-002 and WOS-NFR-UX-001/003/005. [Both setup readers](../../src/services/setupReadiness.ts) verify the scope, authority, twelve booleans and matching overall status. [Profile tests](../../tests/organization-profile-browser-smoke.mjs) and [administration checks](../../tests/settings-save-outcomes-browser-smoke.mjs) cover retry, filtering, partial data and retained edits. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-organization-setup-checks).
+
 ## Notification delivery evidence
 
 WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 and WOS-NFR-UX-001/002/003/005. [Delivery history](../../src/components/ProtectedDeliveryHistory.tsx) separates the current retry schedule from attempt outcomes and simulation from provider acceptance. The [browser journey](../../tests/support/protected-delivery-history-journey.mjs) checks access, availability, refresh after recovery, keyboard navigation and responsive layouts. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history).
@@ -57,6 +61,10 @@ WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-CORE-005
 ## Audit change values
 
 WOS-03 covers WOS-CORE-005 and WOS-GOV-001/002. The [shared writer](../../server/modules/audit/audit-record.mjs) preserves zero, false and explicit empty strings. The [unit cases](../../tests/audit-record-smoke.mjs) and [PostgreSQL and browser checks](../../tests/support/audit-scalar-journey.mjs) compare retained values with the [review panel](../../src/components/audit/AuditValueChange.tsx) and [CSV output](../../server/modules/audit/audit-csv.mjs). See [scope and evidence](../04-quality/WOS_03_ACCEPTANCE_REVIEW.md#audit-values-and-corrections).
+
+## Report discovery
+
+WOS-RPT-006, WOS-IAM-005 and WOS-NFR-UX-001/002/005. [Report downloads](../../src/components/reports/ReportDownloads.tsx) filter the authorized catalog only. The [browser test](../../tests/project-import-ui-browser-smoke.mjs) checks discovery, receipt visibility, access loss and scope changes. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery).
 
 ## Commercial source verification
 
