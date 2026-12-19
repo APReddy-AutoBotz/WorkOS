@@ -43,6 +43,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Controller review evidence | [Verify a native controller review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review) |
 | Database transport | [Verify the PostgreSQL connection](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) |
 | Invoice decisions | [Review or withdraw](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions) · [Cancel before export](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-cancellation) |
+| Integrated candidate verification | [Verify an integrated candidate](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-integrated-candidate) |
 | Release security | [Review the threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) · [Verify integrated security evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence) |
 | Credit reservations and whole-batch cancellation | [Verify and roll back](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-correction-batches) |
 | Role boundaries | [Rehearse production role changes](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) |

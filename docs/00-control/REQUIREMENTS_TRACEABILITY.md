@@ -16,6 +16,10 @@ WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/Exchange
 
 WOS-ORG-010, WOS-TIM-011 and WOS-NFR-UX-006. The [operational CSV parser](../../shared/import-csv.mjs) rejects ambiguous columns and mismatched record widths before preview. The [browser fixture](../../tests/project-import-ui-browser-smoke.mjs) checks request suppression and credential privacy. [Recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#resolve-csv-format-errors-before-preview).
 
+## Integrated candidate verification
+
+WOS-OPS-005/007/008/010 and WOS-NFR-RELSE-001/002/003. The [candidate verifier](../../scripts/verify-integrated-candidate.mjs) reconciles WOS-07, WOS-08 and WOS-09 engineering evidence. [Negative tests](../../tests/integrated-candidate-smoke.mjs) reject substituted jobs, stale status, wrong revisions and changed ZIPs. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-integrated-candidate).
+
 ## Handover inventory checks
 
 WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-GOV-005, WOS-OPS-008/010 and WOS-NFR-RELSE-002/003. The [handover verifier](../../scripts/verify-tested-image.mjs) compares packaged evidence with the loaded image. The [container regression](../../tests/tested-image-bundle-smoke.mjs) checks valid, altered, linked, extra and historical payloads. Retain the result with the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md). Signing, licence review and Gate D remain separate.
