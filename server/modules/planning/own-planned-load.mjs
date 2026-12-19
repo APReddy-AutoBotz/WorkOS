@@ -17,21 +17,7 @@ export const createOwnPlannedLoadHandler=({pool,buildEmployeeScopeWhere,buildPro
     await client.query('begin isolation level repeatable read read only');
     const {id:workerId}=await resolveActualOwnWorker(client,req,buildEmployeeScopeWhere);
     const {rows:[{date}]}=await client.query("select to_char((now() at time zone 'UTC')::date, 'YYYY-MM-DD') date");
-    const {rows,projects,sourceReason}=await loadScopedPlannedInputs(
-      client,req,workerId,date,date,buildProjectScopeWhere,{activeOnly:true});
-    let result={status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null};
-    if(!sourceReason){
-      const states=new Map(projects.loaded.map(source=>[source.project.id,source]));
-      const {periodLoad:{plannedHours,eligibleHours}}=await calculatePlannedLoad(rows,
-        {startsOn:date,endsOn:date,sourceReason:null,points:[]},states,
-        (from,to)=>calculateScopedCapacity(client,req,workerId,from,to,buildEmployeeScopeWhere));
-      if(plannedHours!==null && eligibleHours!==null){
-        const percentage=actualPercent(plannedHours,eligibleHours);
-        result={status:percentage?'available':'not_applicable',plannedHours,eligibleHours,
-          displayPercent:percentage?.displayPercent??null};
-      }
-    }
-
+    const result=await readDailyLoad(client,req,workerId,date,{buildEmployeeScopeWhere,buildProjectScopeWhere});
     await client.query('commit');
     const {organizationId,legalEntityId}=req.organizationScope;
     res.set('Cache-Control','no-store').json({organizationId,legalEntityId,workerId,date,...result});
@@ -44,3 +30,22 @@ export const createOwnPlannedLoadHandler=({pool,buildEmployeeScopeWhere,buildPro
     client?.release();
   }
 };
+
+export async function readDailyLoad(client,req,workerId,date,{buildEmployeeScopeWhere,buildProjectScopeWhere}) {
+  const {rows,projects,sourceReason}=await loadScopedPlannedInputs(
+    client,req,workerId,date,date,buildProjectScopeWhere,{activeOnly:true});
+  let result={status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null};
+  if(!sourceReason){
+    const states=new Map(projects.loaded.map(source=>[source.project.id,source]));
+    const {periodLoad:{plannedHours,eligibleHours}}=await calculatePlannedLoad(rows,
+      {startsOn:date,endsOn:date,sourceReason:null,points:[]},states,
+      (from,to)=>calculateScopedCapacity(client,req,workerId,from,to,buildEmployeeScopeWhere));
+    if(plannedHours!==null && eligibleHours!==null){
+      const percentage=actualPercent(plannedHours,eligibleHours);
+      result={status:percentage?'available':'not_applicable',plannedHours,eligibleHours,
+        displayPercent:percentage?.displayPercent??null};
+    }
+  }
+
+  return result;
+}

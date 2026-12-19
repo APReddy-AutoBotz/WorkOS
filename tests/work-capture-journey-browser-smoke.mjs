@@ -20,6 +20,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     ('capture-browser-current',$1,$2,'SYN-CAPTURE-CURRENT','Synthetic current',$5,$5::date+6,'Open','Weekly'),
     ('capture-browser-next',$1,$2,'SYN-CAPTURE-NEXT','Synthetic next',$5::date+7,$5::date+13,'Planned','Weekly'),
     ('capture-browser-third',$1,$2,'SYN-CAPTURE-THIRD','Synthetic third',$5::date+14,$5::date+20,'Planned','Weekly')`, [f.organizationId, f.legalEntityId, saturday, friday, today]);
+  await pool.query("update projects set status='Active', start_date=$1, end_date=$2 where id=$3",[saturday,friday,f.projectId]);
   const header = (await pool.query(`insert into timesheets(employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
     values($1,$2,'Draft',1,0,$3,$4) returning id`, [f.ownerId, friday, f.organizationId, f.legalEntityId])).rows[0].id;
   for (const [date, hours, category, remark] of [[monday, '0.25', 'Synthetic A', hostile], [monday, '0.5', 'Synthetic B', 'Synthetic distinct comment'],
@@ -28,6 +29,9 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       values($1,'Client Misc Task','Synthetic client',$2,$3,$4,$5,false)`, [header, category, date, hours, remark]);
   }
   await withCommercialApi({databaseUrl, identities}, async ({baseUrl: apiUrl, tokenFor, request}) => {
+    const assigned=await request('/api/allocations',{method:'POST',body:{employee_id:f.ownerId,project_id:f.projectId,
+      percentage:20,start_date:monday,end_date:friday,billable:false,status:'Active'}});
+    assert.equal(assigned.status,200,JSON.stringify(assigned.body));
     const modeEnablement=await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:null,enabledModes:['weekly']}});
     assert.equal(modeEnablement.status,201,JSON.stringify(modeEnablement.body));
     const fixtureServer = await startFixtureServer({root: rootDir, fixtures: ['work-capture-policy'], apiUrl});
@@ -76,6 +80,27 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.equal((await pool.query('select total_hours::text from timesheets where id=$1', [header])).rows[0].total_hours, '1.25');
       assert.equal(writes.filter(write => write.path === '/api/timesheets').length, 1);
       assert.equal(await page.evaluate(() => window.syntheticCaptureExecuted), undefined);
+      await page.getByText('Quick entry',{exact:true}).click();
+      const quick=page.getByLabel('Quick entry lines');
+      await quick.fill('Tue 2h internal\nSat 1h internal');
+      await page.getByText(/Only visible days can be filled/).waitFor();
+      assert.equal(await page.locator('tbody tr').count(),2);
+      await quick.fill('Tue 2h internal');
+      await page.getByText(/No eligible category/).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Add 2h to editor'}).count(),0);
+      await quick.fill('Tue 2h on Synthetic legacy delivery #SYN-7\nWed 0.75h on SYNTHETIC-COMMERCIAL-LEGACY');
+      await page.getByRole('button',{name:'Add 2.75h to editor'}).click();
+      assert.equal(await page.locator('tbody tr').count(),4);
+      await quick.fill('Tue 1h on Synthetic legacy delivery');
+      await page.getByText(/already has an entry/).waitFor();
+      await page.getByRole('button',{name:'Clear preview'}).click();
+      assert.equal(writes.filter(write=>write.path==='/api/timesheets').length,1,'preview never saves');
+      const quickSave=response('/api/timesheets');
+      await page.getByRole('button',{name:'Save Draft',exact:true}).click();
+      const quickResult=await quickSave;
+      assert.equal(quickResult.status(),200,await quickResult.text());
+      assert.equal((await pool.query('select total_hours::text from timesheets where id=$1',[header])).rows[0].total_hours,'4');
+      assert.equal(writes.filter(write=>write.path==='/api/timesheets').at(-1).body.entries.find(row=>row.work_reference==='SYN-7').hours,'2');
       await page.getByRole('button', {name: 'Configure capture policy', exact: true}).click();
       await page.getByText('No explicit capture policy. Existing neutral compatibility applies.', {exact: true}).waitFor();
       await page.getByLabel('Minimum increment (hours)').fill('0');
@@ -120,7 +145,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await page.getByRole('button', {name: 'Reload capture policy', exact: true}).click();
       await page.getByText(`Version 3, effective ${addUtcDays(today, 14)}:`, {exact: false}).waitFor();
       await page.getByRole('button', {name: 'Enter work', exact: true}).click(); await page.getByRole('button', {name: 'Previous week', exact: true}).click();
-      await page.getByRole('region', {name: 'Preserved off-grid entries'}).waitFor(); assert.equal(await page.locator('tbody tr').count(), 2);
+      await page.getByRole('region', {name: 'Preserved off-grid entries'}).waitFor(); assert.equal(await page.locator('tbody tr').count(), 4);
       assert.deepEqual(errors, []); assert.deepEqual(external, []); await context.close();
     } finally { await browser?.close(); await fixtureServer.close(); }
   });

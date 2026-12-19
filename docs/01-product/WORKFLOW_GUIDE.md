@@ -47,6 +47,10 @@ Planners can review assigned percentages at one-, two- and three-month checkpoin
 
 ### Record work and follow up
 
+Use [Ask about my week and Quick entry](../tasks/WOS-07-MY-WEEK.md) to check your latest approved utilization, see outstanding corrections or preview several work entries together. Review the added rows before saving.
+
+If private Teams chat is enabled, ask about pending work or send a log command to open a private review. See [Teams commands and optional daily checks](../tasks/WOS-07-PERSONAL-TEAMS.md).
+
 In the employee workspace, load a period to continue a saved draft or correct a rejected timesheet. Each action opens that worker’s saved week in work capture.
 
 **Total hours** includes the entire week, even on days hidden from the current view. Each row shows its own weekly hours. The daily totals below the grid cover the visible rows. On smaller screens the weekly breakdown stacks and each row’s total appears below its fields.

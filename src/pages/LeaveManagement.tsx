@@ -3,6 +3,7 @@ import {useRejectionReview} from '../components/RejectionReview';
 import {LeaveApprovalInbox} from '../components/GovernedLeaveApprovals';
 import {useCalendarLeaveRequest,CalendarLeaveSummary,CalendarLeaveHistory} from '../components/CalendarLeave';
 import {OwnWorkPlanning} from '../components/OwnWorkPlanning';
+import {MyWeekAnswers} from '../components/MyWeekAnswers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -389,7 +390,12 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
           </Link>
         )}
       />
-      {(activeSection==='overview'||activeSection==='work')&&<OwnWorkPlanning/>}
+      {(activeSection==='overview'||activeSection==='work') && <>
+        {!loading && !loadFailed && employee && <div key={employee.id}>
+          <MyWeekAnswers actual={actualUtilization} plan={plannedLoad} actions={workActions.state}/>
+        </div>}
+        <OwnWorkPlanning/>
+      </>}
       {loading ? <Card>Loading employee self-service data...</Card> : loadFailed ? (
         <Card>
           <p role="alert">Employee workspace data could not be loaded for the current scope.</p>

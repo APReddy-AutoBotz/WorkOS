@@ -218,12 +218,13 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
   sessionTtlHours = '0.25', sessionSecret = null, emailProvider = 'mock', onServerError = null, financeProviderFixture = false,
   financeProviderEndpoint = 'https://finance.example.invalid/fixture',
   teamsProviderFixture = false, opsAlertReceiver = false, runBackgroundWorkers = false, serveStatic = false, apiRoot = root,
-  unbatchedMaxAgeDays, workPeriodNoticesFrom}, test) => {
+  unbatchedMaxAgeDays, workPeriodNoticesFrom, personalBot}, test) => {
   const port = await availablePort();
   const secret = sessionSecret || randomBytes(48).toString('base64url');
   const baseUrl = `http://127.0.0.1:${port}`;
   const preload = [];
   if (financeProviderFixture) preload.push('--import','./tests/support/lost-finance-receipt.mjs');
+  if (personalBot) preload.push('--import',new URL('./personal-teams-fixture.mjs',import.meta.url).href);
   if (teamsProviderFixture) preload.push('--import',new URL('./graph-teams-fixture.mjs', import.meta.url).href);
   const child = spawn(process.execPath, [...preload,'server/index.mjs'], {cwd: apiRoot, stdio: ['ignore', 'pipe', 'pipe'], env: {
     ...(financeProviderFixture ? {FINANCE_EXPORT_ENDPOINT:financeProviderEndpoint, FINANCE_EXPORT_TOKEN:secret,WORKOS_FIXTURE_REJECT_INVOICE:String(financeProviderFixture==='reject')} : {}),
@@ -239,6 +240,9 @@ export const withCommercialApi = async ({databaseUrl, identities, enableLeave = 
     ...(teamsProviderFixture ? {TEAMS_PROVIDER:'graph',TEAMS_APP_ID:'fixture-app',GRAPH_TENANT_ID:'tenant-fixture',
       GRAPH_CLIENT_ID:'fixture-client',GRAPH_CLIENT_SECRET:secret, GRAPH_SENDER_UPN:'sender@example.invalid'} : {}),
     ...(teamsProviderFixture==='manual-action' ? {WORKOS_FIXTURE_MANUAL_TEAMS:'true'} : {}),
+    ...(personalBot ? {WORKOS_TEAMS_CHAT:'true',TEAMS_BOT_APP_ID:personalBot.app,TEAMS_TENANT_ID:personalBot.tenant,
+      TEAMS_BOT_SECRET:secret,APP_URL:personalBot.origin,WORKOS_TEAMS_BRIEF_UTC:'0',WORKOS_TEAMS_LOW_PERCENT:'50',
+      FIXTURE_BOT_JWK:JSON.stringify(personalBot.key)} : {}),
     ...(worklogProvider === undefined ? {} : {WORKLOG_IMPORT_PROVIDER: worklogProvider}),
   }});
   child.stdout.resume();

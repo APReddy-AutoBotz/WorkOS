@@ -1,3 +1,4 @@
+import {reviewPath,reviewId,rememberReview} from '../services/teamsReturn';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
@@ -85,7 +86,7 @@ const LocalLogin = () => {
     setLoginError('');
     const session = await authService.login(identifier, password, selectedRole);
     if (session) {
-      navigate('/');
+      navigate(reviewPath(reviewId(window.location.search)));
     } else {
       setLoginError('Login failed. Check your username, password, and assigned role.');
     }
@@ -103,6 +104,7 @@ const LocalLogin = () => {
   const startEntraLogin = () => {
     const params = new URLSearchParams();
     if (selectedRole) params.set('role', selectedRole);
+    rememberReview();
     params.set('returnTo', '/');
     window.location.href = `/api/auth/entra/start?${params.toString()}`;
   };

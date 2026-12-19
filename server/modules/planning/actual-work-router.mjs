@@ -22,20 +22,8 @@ export const createActualWorkRouter=({pool,requireDatabase,requireAuth,requirePe
  }, handle(false,async (c,req) => {
    const q = parse(z.object({expectedOwnerKey:hash.optional()}).strict(),req.query);
    const w = await worker(c,req,q.expectedOwnerKey);
-   const {organizationId,legalEntityId} = req.organizationScope;
-   const {rows:[latest]} = await c.query(`
-     with source as (select (now() at time zone 'UTC')::date as today)
-     select to_char(source.today,'YYYY-MM-DD') as "asOfDate",
-       to_char((select t.week_ending from timesheets t
-         where t.employee_id=$1 and t.organization_id=$2 and t.legal_entity_id=$3
-           and t.status='Approved' and t.week_ending <= source.today
-         order by t.week_ending desc limit 1),'YYYY-MM-DD') as "weekEnding"
-     from source`, [w.id,organizationId,legalEntityId]);
-   const response = {...envelope(req,w),asOfDate:latest.asOfDate};
-   if (!latest.weekEnding) return {...response,period:null};
-   const end = latest.weekEnding;
-   const computed = await calculateScopedActualWork(c,req,w.id,shiftCapacityDate(end,-6),end,buildEmployeeScopeWhere);
-   return {...response,period:{worker:workerView(computed.worker),result:computed.result}};
+   const {asOfDate,period} = await readLatestActual(c,req,w,buildEmployeeScopeWhere);
+   return {...envelope(req,w),asOfDate,period:period && {...period,worker:workerView(period.worker)}};
  }));
  if(!own)router.get('/workers',handle(false,async(c,req)=>{const q=parse(z.object({after:z.string().min(1).max(200).optional()}).strict(),req.query),p=[],where=buildEmployeeScopeWhere(req,p,'e');p.push(q.after??null);const rows=(await c.query(`select e.id,e.employee_id code,e.name,e.status from employees e where ${where} and($${p.length}::text is null or e.id collate "C">$${p.length} collate "C") order by e.id collate "C" limit 201`,p)).rows;return{...envelope(req,{ownerKey:null}),workers:rows.slice(0,200),nextAfter:rows.length>200?rows[199].id:null};}));
  router.get(prefix+'/period',handle(false,async(c,req)=>{const q=parse(range,req.query),w=await worker(c,req,q.expectedOwnerKey),computed=await calculateScopedActualWork(c,req,w.id,q.startsOn,q.endsOn,buildEmployeeScopeWhere);if(q.expectedCapacityToken&&q.expectedCapacityToken!==computed.result.capacity.sourceToken)capacityFailure('ACTUAL_CAPACITY_CHANGED','Capacity changed. Reload your selected period before combining results.',409);return{...envelope(req,w),worker:workerView(computed.worker),result:computed.result};}));
@@ -59,3 +47,20 @@ export const createActualWorkRouter=({pool,requireDatabase,requireAuth,requirePe
  router.get(prefix+'/evidence/:evidenceId/artifact',requirePermission('reports.export'),handle(false,async(c,req)=>{const q=parse(z.object(rangeFields).strict().refine(v=>validCapacityRange(v.startsOn,v.endsOn)),req.query),id=parse(uuid,req.params.evidenceId),w=await worker(c,req,q.expectedOwnerKey),row=(await c.query('select * from actual_work_evidence where id=$1 and organization_id=$2 and legal_entity_id=$3 and employee_id=$4 and starts_on=$5 and ends_on=$6',[id,req.organizationScope.organizationId,req.organizationScope.legalEntityId,w.id,q.startsOn,q.endsOn])).rows[0];if(!row)capacityFailure('ACTUAL_EVIDENCE_NOT_FOUND','Retained actual-work evidence is unavailable in this scope.',404);await audit(c,req,{module:'Reports',action:'Retrieve Actual Work Artifact',entityType:'ActualWorkEvidence',entityId:id,newValue:{id,employeeId:w.id,sourceToken:row.source_token,artifactSha256:row.artifact_sha256,artifactBytes:row.artifact_bytes},details:'Retrieved the existing immutable scoped artifact; no new calculation/acceptance or financial delivery.'});return{...envelope(req,w),employeeId:w.id,evidence:evidenceView(row),csv:row.artifact_csv,replayed:true};}));
  return router;
 };
+
+export async function readLatestActual(c,req,w,buildEmployeeScopeWhere) {
+   const {organizationId,legalEntityId} = req.organizationScope;
+   const {rows:[latest]} = await c.query(`
+     with source as (select (now() at time zone 'UTC')::date as today)
+     select to_char(source.today,'YYYY-MM-DD') as "asOfDate",
+       to_char((select t.week_ending from timesheets t
+         where t.employee_id=$1 and t.organization_id=$2 and t.legal_entity_id=$3
+           and t.status='Approved' and t.week_ending <= source.today
+         order by t.week_ending desc limit 1),'YYYY-MM-DD') as "weekEnding"
+     from source`, [w.id,organizationId,legalEntityId]);
+   const response = {asOfDate:latest.asOfDate};
+   if (!latest.weekEnding) return {...response,period:null};
+   const end = latest.weekEnding;
+   const computed = await calculateScopedActualWork(c,req,w.id,shiftCapacityDate(end,-6),end,buildEmployeeScopeWhere);
+   return {...response,period:{worker:computed.worker,result:computed.result}};
+}
