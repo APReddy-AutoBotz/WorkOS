@@ -1,3 +1,4 @@
+import {clientDeployment} from '../server/modules/reports/client-deployment.mjs';
 import {actualPercent} from '../shared/actual-work.mjs';
 import {quoteCsvCell} from '../shared/csv-cell.mjs';
 import {actualWorklogSelection} from '../shared/actual-worklog-report.mjs';
@@ -112,6 +113,40 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    assert.equal(response.body.status,'available',JSON.stringify(response.body));
    return response.body;
  };
+ // Use a transaction so the portfolio-scale case cannot affect later leave or fixed-hour checks.
+ const cohort=await pool.connect();
+ try {
+   await cohort.query('begin');
+   await cohort.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
+     select 'load-'||n,'LOAD-'||n,'Synthetic '||n,'load-'||n||'@example.invalid',designation,department,country,primary_country_director_id,'Active',organization_id,legal_entity_id
+     from employees cross join generate_series(1,100) n where id=$1`,[f.ownerId]);
+   await cohort.query(`insert into project_allocations(employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
+     select id,$1,50,$2,$2,true,'Active',organization_id,legal_entity_id from employees where id like 'load-%'`,[f.projectId,next]);
+   const scope={organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}};
+   const workers=()=>"e.id like 'load-%'",projects=()=>'p.organization_id=$1 and p.legal_entity_id=$2';
+   let queries=0;
+   const counted={query:(...args)=>{queries++;return cohort.query(...args);}};
+   const load=()=>clientDeployment(counted,scope,next,null,workers,projects);
+   assert.deepEqual(await load(),{status:'unavailable',date:next});
+   await cohort.query(`insert into worker_capacity_versions(id,organization_id,legal_entity_id,employee_id,sequence,effective_from,contract_version,definition,weekly_hours,worker_group_id,calendar_override_id,actor_id,active_role,source,reason)
+     select gen_random_uuid(),organization_id,legal_entity_id,'load-'||n,1,effective_from,contract_version,definition,weekly_hours,worker_group_id,calendar_override_id,actor_id,active_role,source,'Synthetic portfolio load'
+     from worker_capacity_versions cross join generate_series(1,100) n where employee_id=$1 and sequence=1`,[f.ownerId]);
+   queries=0;
+   const report=await load();
+   assert.equal(report.status,'available');
+   assert.equal(report.hours,'400');
+   assert.equal(report.clients.length,1);
+   assert.equal(report.clients[0].people,100);
+   assert.ok(queries<=16,`Expected bounded portfolio reads, got ${queries}`);
+   const narrowed=await clientDeployment(cohort,scope,next,null,()=>"e.id='load-2'",projects);
+   assert.equal(narrowed.hours,'4');
+   assert.equal(narrowed.clients[0].people,1);
+   assert.deepEqual(await clientDeployment(cohort,scope,next,null,workers,()=>'false'),
+     {date:next,status:'available',hours:'0',clients:[],topThreeShare:null});
+ } finally {
+   await cohort.query('rollback');
+   cohort.release();
+ }
  const beforeClient=await clientReport(next);
  const outsideDirector=await request('/api/reports/dashboard/client-deployment?date='+next+'&directorId=outside-director');
  assert.deepEqual(outsideDirector.body,{date:next,status:'available',hours:'0',clients:[],topThreeShare:null});

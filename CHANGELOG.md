@@ -1,5 +1,9 @@
 # Changelog
 
+## Client deployment report
+
+The dashboard now reads capacity for up to 100 people together when their assignments use percentages. Fixed hours still use the full assignment window. See [report verification](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-client-deployment).
+
 ## Hosted API privacy
 
 Production API responses now tell browsers and proxies not to store sign-in redirects, session data or protected responses. See [verification and recovery](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-api-cache-policy).
