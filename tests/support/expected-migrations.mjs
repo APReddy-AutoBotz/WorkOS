@@ -269,6 +269,7 @@ const expected = [
   '240_wos06_amended_milestone_billing',
   '241_wos06_managed_service_base_margin',
   '242_wos06_fixed_fee_base_project_costs',
+  '243_wos07_personal_teams',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {

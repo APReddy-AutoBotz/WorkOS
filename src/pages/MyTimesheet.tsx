@@ -93,6 +93,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
 }) => {
   const navigate = useNavigate();
   const user = authService.getCurrentUser();
+  const [params] = useSearchParams();
+  const teamsPreview = params.get("teamsPreview");
   const currentWeekKey = toIsoDate(currentWeek);
   const currentUserId = user?.id;
   const [serverDate,setServerDate]=useState(new Date().toISOString().slice(0,10));
@@ -651,7 +653,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         {loaded&&!mode&&<p role="status">No capture modes enabled. Ask an authorized administrator to configure modes explicitly.</p>}
       </section>
       {editable() && !isFutureWeek && !hasInvalidHours &&
-        <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex}><WeeklyQuickEntry
+        <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}><WeeklyQuickEntry
+          teamsPreview={teamsPreview} workerId={currentUserId}
           weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects} categoryDays={categoryDays}
           dayHours={day => sumHours(rows.map(row => captureCellHours(row,day,hourDrafts)))}
           occupied={(day,id) => rows.some(row => (id === null ? row.workType === 'Non-client Work' : row.projectId === id)

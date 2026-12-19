@@ -1,4 +1,7 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
+import {api} from '../services/apiClient';
+import {captureWorkCaptureContext,assertWorkCaptureContext} from '../services/workCaptureModes';
+import {shiftCapacityDate} from '../../shared/worker-capacity.mjs';
 import {ListPlus} from 'lucide-react';
 import {suggestWork, type EntrySuggestion} from '../services/weeklyAssistant';
 import type {CategoryDay} from '../services/workCategories';
@@ -7,12 +10,32 @@ import type {WorkCategoryDefinition} from '../types';
 export type ReviewedEntry = EntrySuggestion & {category?: WorkCategoryDefinition};
 
 type Props = Parameters<typeof suggestWork>[1] & {
+  teamsPreview?: string | null;
+  workerId?: string;
   categoryDays: CategoryDay[];
   onApply: (items: ReviewedEntry[]) => void;
 };
 
-export function WeeklyQuickEntry({onApply, categoryDays, ...options}: Props) {
+export function WeeklyQuickEntry({teamsPreview, workerId, onApply, categoryDays, ...options}: Props) {
   const [text, setText] = useState('');
+  const [handoff,setHandoff] = useState(teamsPreview ? 'loading' : '');
+  useEffect(() => {
+    if (!teamsPreview) return;
+    let live = true;
+    const load = async () => {
+      if (!/^[a-f0-9-]{36}$/.test(teamsPreview)) throw Error();
+      const context = assertWorkCaptureContext(captureWorkCaptureContext(() => live));
+      const item = await api.requestWithContext<{employeeId:string;weekEnding:string;entry:string}>(
+        'GET','/api/v1/my-teams-preview/'+teamsPreview,undefined,context);
+      assertWorkCaptureContext(context);
+      if (!workerId || workerId !== item.employeeId || item.weekEnding !== shiftCapacityDate(options.weekStart,6)
+        || typeof item.entry !== 'string' || item.entry.length > 280) throw Error();
+      setText(item.entry);
+      setHandoff('ready');
+    };
+    void load().catch(() => {if (live) setHandoff('failed');});
+    return () => {live = false;};
+  },[teamsPreview,workerId,options.weekStart]);
   const [codesByLine, setCodesByLine] = useState<Record<number,string>>({});
   const [added, setAdded] = useState(false);
   const preview = text.trim() ? suggestWork(text, options) : null;
@@ -28,6 +51,7 @@ export function WeeklyQuickEntry({onApply, categoryDays, ...options}: Props) {
   }) : [];
   const ready = lines.every(line => !line.unavailable && (!line.required || line.category));
   const changeText = (value: string) => {
+    setHandoff('');
     setText(value);
     setCodesByLine({});
     setAdded(false);
@@ -35,15 +59,20 @@ export function WeeklyQuickEntry({onApply, categoryDays, ...options}: Props) {
   const exampleDay = ['Sat','Sun','Mon','Tue','Wed','Thu','Fri'][options.visibleDays[0]];
   const codes = [...new Set(options.projects.map(p => p.code).filter(Boolean))];
   return (
-    <details className="rounded-2xl border border-border-light bg-white px-4 py-3">
+    <details open={teamsPreview ? true : undefined} className="rounded-2xl border border-border-light bg-white px-4 py-3">
       <summary className="cursor-pointer font-semibold text-primary">
         <ListPlus className="mr-2 inline" size={17} aria-hidden="true"/>Quick entry
       </summary>
       <div className="mt-3 space-y-3">
+        {handoff && <p role="status" className="text-sm font-medium text-heading">
+          {handoff === 'loading' ? 'Checking your Teams entry…' : handoff === 'ready'
+            ? 'From Teams · Review the date and hours before adding this entry.'
+            : 'Teams entry unavailable for this week or account. Enter work manually or send a new request.'}
+        </p>}
         <label className="block">
           <span className="font-medium text-heading">Add hours to visible days</span>
           <span className="block text-xs leading-5">One line per entry. Use an assignment name or code after “on”, or use “internal”. A #reference is optional.</span>
-          <textarea aria-label="Quick entry lines" autoComplete="off" spellCheck={false} rows={3}
+          <textarea disabled={handoff === "loading"} aria-label="Quick entry lines" autoComplete="off" spellCheck={false} rows={3}
             className="mt-2 block w-full rounded-lg border border-border-light p-3 text-sm"
             placeholder={exampleDay + ' 4h on ' + (codes[0] || 'Atlas') + ' #AT-42\n' + exampleDay + ' 2h internal'}
             value={text} onChange={event => changeText(event.target.value)} />

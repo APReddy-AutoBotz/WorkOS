@@ -1,3 +1,4 @@
+import {rememberReview} from '../services/teamsReturn';
 import {useEffect, useState} from 'react';
 import {useLocation} from 'react-router-dom';
 import {ArrowRight, LockKeyhole, RefreshCw, ShieldCheck} from 'lucide-react';
@@ -118,7 +119,7 @@ export function ProductionLogin() {
             <p className="mt-2 text-sm leading-6">The service is taking longer to respond. We’ll check again automatically.</p>
             <p className="mt-2 text-sm font-semibold text-primary">Retry {state} of {retryDelays.length}</p>
           </div>}
-          {state==='ready' && <a href={start+'?returnTo=%2F'} className={action}>
+          {state==='ready' && <a onClick={rememberReview} href={start+'?returnTo=%2F'} className={action}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
           {state==='unavailable' && <>

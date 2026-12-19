@@ -1,3 +1,4 @@
+import {reviewId} from './services/teamsReturn';
 import React, { Suspense } from 'react';
 import {lazyPage} from './config/lazyPage';
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
@@ -59,7 +60,8 @@ const Login = lazyPage('Login', () => import('./pages/Login').then(module => ({ 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
   if (!authService.isAuthenticated()) {
-    return <Navigate to="/login" replace />;
+    const preview = location.pathname === '/timesheets' && reviewId(location.search);
+    return <Navigate to={preview ? '/login?teamsPreview='+preview : '/login'} replace />;
   }
   const user = authService.getCurrentUser();
   const canUseScopeFreeAudit = canOpenAuditWithoutOrganizationScope(user);

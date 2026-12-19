@@ -1,0 +1,76 @@
+# Private Teams assistant
+
+This optional WOS-07 integration is for one buyer, one Microsoft public-cloud tenant and one single-tenant bot. It runs inside the API and uses PostgreSQL. It adds no model calls, Graph read permissions, separate worker service or message broker. Existing hosting, Microsoft services, administration, database and network costs still apply. The existing Graph activity-feed adapter and mandatory notices operate independently.
+
+## Employee guide
+
+Install the approved app in personal scope. Open a private chat and send one message at a time.
+
+| Send | Result |
+| --- | --- |
+| `my utilization` | The latest completed approved week, dates, included hours and eligible capacity. Zero capacity, unavailable data and no approved week are separate outcomes. |
+| `my plan today` | Today's planned hours and eligible hours in UTC. |
+| `what’s pending?` | Current Friday-ending week status, saved hours and number of returned weeks. |
+| `log Mon 4h on AT1 #AT-42` or `log Tue 2h internal` | A link to review one line for the current week. Open within 15 minutes. Check the day, choose required categories and complete evidence. Add to the editor, then save or submit explicitly. |
+| `follow ups on` or `follow ups off` | Change the optional reminder for unfinished work. |
+| `alerts on` or `alerts off` | Change the optional planned utilization warnings. |
+| `stop` | Turn off both optional checks and clear the saved delivery address. Mandatory notifications continue. |
+
+Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
+
+## Buyer setup
+
+1. Apply migration `243_wos07_personal_teams` using normal deployment tooling. Keep `WORKOS_TEAMS_CHAT=false` until the buyer approves activation. The API returns 404 to chat when disabled.
+2. Register a dedicated single-tenant Azure Bot with the Teams channel in the buyer tenant. Set its HTTPS messaging endpoint to the public application origin followed by `/api/integrations/teams/messages`. Preserve the Authorization header and activity body. Do not log credentials or bodies at the ingress. Apply ingress rate and request-size limits. Use Microsoft's [Bot Connector authentication](https://learn.microsoft.com/en-us/azure/bot-service/rest-api/bot-framework-rest-connector-authentication?view=azure-bot-service-4.0) and [personal proactive messaging](https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/conversations/send-proactive-messages) guidance.
+3. Set the server environment below. Keep secrets in the buyer's secret manager. Restart the API after changes. The server checks configuration at startup when enabled. Keep outbound TLS restricted to Microsoft login, Bot Framework discovery and the public Teams connector. The authenticated service address must be on `smba.trafficmanager.net`. Sovereign clouds and other endpoints are excluded.
+4. In the deployment's module releases, enable Teams for the approved organization. Enable Notifications for optional daily checks. Link each pilot employee to exactly one active account, assigned Employee role, current organization and legal entity. The Entra subject and Teams user ID must both be the employee's Entra object ID. The Teams mapping also needs an explicit tenant ID. Do not use an email or the Teams conversation ID. Group-only role grants do not qualify. Verify `employee_workspace.view`, `employees.view`, `projects.view`, `timesheets.submit` and, for subscriptions, `notifications.view`.
+5. Build the package below with the buyer's icons, app metadata and legal URLs. Publish through the buyer's approved Teams app process and install for the pilot user. No broad chat history access is requested. Confirm identity with two distinct pilot accounts before wider distribution.
+
+| Server setting | Value |
+| --- | --- |
+| `APP_URL` | Existing HTTPS application origin |
+| `WORKOS_TEAMS_CHAT` | Explicitly set to `true` to enable |
+| `TEAMS_TENANT_ID` | Tenant GUID matching the buyer's Entra configuration |
+| `TEAMS_BOT_APP_ID` | Bot Microsoft app ID, separate from the Graph activity feed app setting |
+| `TEAMS_BOT_SECRET` | Bot credential injected only at runtime |
+| `WORKOS_TEAMS_BRIEF_UTC` | Empty for replies only. A value from 0 through 23 is the earliest daily check hour in UTC. Only subscribers are evaluated. |
+| `WORKOS_TEAMS_LOW_PERCENT` | Empty disables spare capacity alerts. An integer from 1 through 100 enables a strict below-threshold comparison. Above 100% always qualifies for subscribers. |
+
+### Package for Teams
+
+Use PowerShell 7.2 or newer, a stable Teams package GUID, the bot GUID and buyer-provided PNGs. The outline must be white on transparency. The script uses [manifest v1.20](https://developer.microsoft.com/json-schemas/teams/v1.20/MicrosoftTeams.schema.json), includes personal scope only and refuses to overwrite an existing ZIP. Keep buyer assets and packages outside source control.
+
+```powershell
+$package = @{
+  PackageId = $packageId
+  BotAppId = $botAppId
+  Name = $displayName
+  Publisher = $publisher
+  Website = $publicOrigin
+  Privacy = $privacyUrl
+  Terms = $termsUrl
+  ColorIcon = $color192Path
+  OutlineIcon = $outline32Path
+  OutputFile = $newZipPath
+}
+./scripts/New-PersonalTeamsPackage.ps1 @package
+```
+
+## Daily operation and limits
+
+Every minute while enabled the API purges expired previews. With a configured hour, it selects at most 30 due subscriptions per pass. Row locks coordinate replicas. Each worker is checked at most once per UTC day. New subscriptions and changes after a completed check take effect at the next check. Choose an early enough hour to handle the enrolled population. A missed day is skipped. There is no historical catch-up flood.
+
+Checks are quiet without known positive eligible capacity today, including on full leave. For utilization, today's and tomorrow's planned hours come from the same scoped calculation as the employee workspace. Thresholds use exact quantities before rounding. A date with missing, out-of-scope or zero capacity cannot trigger a percentage alert. An alert is a planning signal. It cannot adjust actual utilization, billability or financial evidence.
+
+The digest selects one unfinished week in the last 35 days, including today. It prioritizes returned work, then the oldest qualifying draft or missing week. Only open Friday-ending weekly periods qualify. Missing work requires existing notice evidence. A pending approval, a submitted or approved week, or today's canonical submission notice suppresses a personal follow-up for that week. Enable the existing [submission scheduler](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md) with a governed worker policy and `WORKOS_WORK_PERIOD_NOTICE_AUTOMATION_FROM` for missing-work detection. Existing approval reminders, overdue routing and escalations retain their own policies. No parallel approval decision or control event is created.
+
+## Diagnostics, privacy and rollback
+
+- Integration health shows configuration and scoped delivery issues over the last 24 hours. Inspect receipt state by operation ID and scope. Accepted means the connector accepted the message. It does not establish that the employee read it. Rejected means an explicit client error. Unconfirmed includes ambiguous provider responses. A reservation older than two minutes may indicate an interrupted process. Check credentials, linkage, app installation and outbound connectivity. Never replay an uncertain send automatically. Resolve the issue and ask for a fresh command or allow the next daily evaluation.
+- The ledger stores scoped account, employee, binding fingerprint, operation, intent, signal types, delivery state and timestamps. It excludes chat text, provider tokens and reply content. A recognized work line alone is kept separately for up to 15 minutes of access. Physical cleanup resumes when the optional worker runs. Microsoft chat and backups follow buyer retention. Only subscribed users have a saved connector address. Preference changes record before and after flags. Apply buyer retention and access controls to these tables and backups.
+- For a pilot, verify a rejected group message, revoked mapping, sign-in, preview, explicit save, duplicate delivery, no alert on full leave, and a single combined message for an eligible worker. Confirm `stop` takes effect before the next check. Rotate the bot secret and verify again. Do not count a mock delivery as tenant acceptance.
+- Disable the deployment flag and restart, or revoke the Teams module release for the organization. For a full rollback redeploy the prior build under the normal schema compatibility procedure. Keep the three additive tables and receipts. No saved work requires conversion. Remove the package and revoke the dedicated credential when decommissioning. Clear obsolete preview text and conversation references under the buyer's retention procedure.
+
+## Verification
+
+Run `test:personal-teams`, `test:personal-teams-postgres`, `test:work-capture-role-journey`, `test:work-capture-grid`, `test:work-period-notices-postgres`, `test:work-period-notices-journey`, `test:audit-governance` and `test:migrations` through npm alongside standard build, identity and hygiene checks. The channel tests generate ephemeral signing keys and use a synthetic connector. No live Microsoft messages are sent.

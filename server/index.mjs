@@ -40,6 +40,7 @@ import {deliverToLinkedTeamsUser} from './modules/notifications/linked-teams-del
 import {createNotificationProviders, graphTransportFailureCode} from './modules/notifications/notification-providers.mjs';
 import {recordLegacyNotification, renderNotificationText} from './modules/notifications/legacy-channel-delivery.mjs';
 import {startNotificationChannelWorkers} from './modules/notifications/protected-approval-channel-worker.mjs';
+import {mountPersonalTeams} from './modules/integrations/personal-teams.mjs';
 import {startWorkPeriodNoticeWorker} from './modules/notifications/work-period-notice-worker.mjs';
 import {startAssignmentEffectiveNoticeWorker} from './modules/notifications/assignment-effective-service.mjs';
 import {assertSessionLifetime} from './modules/identity-access/session-policy.mjs';
@@ -3764,6 +3765,9 @@ app.post('/api/integrations/entra-role-mappings', requireDatabase, requireAuth, 
   }
 });
 
+const personalTeams = mountPersonalTeams(app,{pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,
+  buildProjectScopeWhere,getEffectivePermissionsForUser});
+
 app.get('/api/integrations/teams-user-links', requireDatabase, requireAuth, requirePermission('integrations.teams'), requireModuleRelease('teams'), (req, res) => {
   run(res, `
     select tul.id, tul.employee_id, tul.teams_user_id, tul.teams_upn, tul.teams_tenant_id,
@@ -4163,7 +4167,7 @@ app.get('/api/integrations/health', requireDatabase, requireAuth, requirePermiss
       emailCredentialReady,
       teamsCredentialReady,
       teamsActivityType,
-      credentialChecks: credentialChecks(),
+      credentialChecks: [...credentialChecks(),...await personalTeams.checks(req.organizationScope)],
       events: redactIntegrationHistoryRows(events.rows),
     });
   } catch (error) {
@@ -6647,6 +6651,7 @@ const workers = process.env.NODE_ENV === 'test' ? [] : [
   startNotificationChannelWorkers(pool,server,notificationProviders,workApprovalOptions),
   startAssignmentEffectiveNoticeWorker(pool,server,notificationProviders,workApprovalOptions),
   startWorkPeriodNoticeWorker(pool,server,workApprovalOptions),
+  personalTeams.start(server),
 ];
 const stopRuntime = () => {
   shutdown.stop(server, workers).catch(() => {

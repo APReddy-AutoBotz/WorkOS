@@ -1157,6 +1157,10 @@ For invoice export failures, deploy the release migrations through 218 and confi
 
 The receiver accepts `workos-invoice-export-alert/1` with the event key, policy class, scope, observation time, operation ID and correlation ID. It must durably deduplicate by `Idempotency-Key` and acknowledge the same operation ID using the operational alert receipt format below. The worker retries uncertain responses with bounded backoff and reports acceptance through the original export's notification status. The worker checks the legal-entity profile effective today in UTC. An inactive profile holds the existing alert as `route_unavailable` until a scheduled retry has active scope and the original route is valid. Replacing the receiver or deactivating the route prevents automatic rerouting of existing alerts. Retain the original routes, outbox entries and attempt evidence during application rollback.
 
+### Private Teams assistance
+
+Use the [buyer setup and rollback guide](../tasks/WOS-07-PERSONAL-TEAMS.md) for migration 243, the single-tenant bot, private work previews and daily checks. The integration defaults to disabled. Existing canonical notice policies remain in effect.
+
 ### Scheduled work-period notices
 
 Apply migration 229 to enable system-attributed weekly submission notices. Leave `WORKOS_WORK_PERIOD_NOTICE_AUTOMATION_FROM` empty to use operator evaluation. After all application replicas run the compatible release, set an explicit UTC date in `YYYY-MM-DD` format and restart to evaluate open Weekly reporting periods starting on or after that date. Each period uses its already adopted notice policy, selected workers and applicable capture deadline. The worker records due and overdue notices once in the existing inbox and queues channels according to their existing legal-entity settings.

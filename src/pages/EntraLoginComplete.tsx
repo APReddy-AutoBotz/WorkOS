@@ -1,3 +1,4 @@
+import {takeReview} from '../services/teamsReturn';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
@@ -13,7 +14,7 @@ export const EntraLoginComplete = () => {
     authService.completeEntraLogin().then(session => {
       if (!active) return;
       if (session) {
-        navigate('/', { replace: true });
+        navigate(takeReview(), { replace: true });
       } else {
         setFailed(true);
       }
