@@ -48,6 +48,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const readiness=await request('/api/organization-setup/readiness');
    assert.equal(readiness.status,200);
    const path='**/api/organization-setup/readiness';
+   const modesPath='**/api/v1/work-capture-modes/settings';
+   const entry=setup.getByRole('region',{name:'Worklog entry'});
+   let modeReads=0;
+   await page.route(modesPath,route=>{
+     assert.equal(route.request().method(),'GET');
+     if (++modeReads===1) return route.fulfill({status:503,json:{error:'Synthetic unavailable'}});
+     return route.continue();
+   });
    const good=readiness.body;
    const incomplete={...good.checks};
    delete incomplete.reporting_period;
@@ -147,6 +155,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await retry.waitFor();
      if(index===0) await captureSetup('unavailable');
      assert.equal(reads,index+1);
+     assert.equal(modeReads,0,'wait for verified setup access before reading entry modes');
      assert.equal(await setup.getByRole('progressbar').count(),0);
      assert.equal(await setup.getByText(/other-entity|^Ready$|Action required/).count(),0);
      assert.equal(await high.inputValue(),'116');
@@ -158,6 +167,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.unroute(path);
    await setup.getByRole('progressbar').waitFor();
    assert.equal(reads,faulty.length+1);
+   const retryModes=entry.getByRole('button',{name:'Retry entry modes'});
+   await retryModes.waitFor();
+   assert.equal(await entry.getByRole('link').count(),0);
+   await retryModes.press('Enter');
+   const configure=entry.getByRole('link',{name:'Set up worklog entry'});
+   await configure.waitFor();
+   assert.equal(await configure.getAttribute('href'),'/admin/work-capture-modes');
+   assert.equal(modeReads,2);
+   assert.equal(reads,faulty.length+1);
+   assert.ok(await entry.evaluate(node=>node.scrollWidth<=node.clientWidth));
+   await configure.press('Enter');
+   await page.getByRole('dialog',{name:'Leave business rules?'}).getByRole('button',{name:'Keep editing'}).click();
    assert.equal(await high.inputValue(),'116');
    assert.equal(saveCount,0);
    const checks=Object.values(readiness.body.checks);
@@ -176,6 +197,49 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await requiredOnly.uncheck();
    assert.equal(await setup.getByRole('listitem').count(),checks.length);
    assert.equal(saveCount,0);
+   const verification=await context.newPage();
+   try {
+     const detail=verification.getByRole('region',{name:'Worklog entry'});
+     const address=origin+'/tests/fixtures/settings-outcomes.html';
+     await verification.route(modesPath,route=>route.fulfill({status:403,json:{error:'Synthetic denied'}}));
+     await verification.goto(address);
+     await detail.getByText(/could not be verified/).waitFor();
+     assert.equal(await detail.getByRole('link').count(),0);
+     assert.equal(await detail.getByRole('button').count(),0);
+     await verification.unroute(modesPath);
+     const enabled=await request('/api/v1/work-capture-modes/settings',{
+       method:'POST',body:{expectedLatestId:null,enabledModes:['daily','weekly']},
+     });
+     assert.equal(enabled.status,201);
+     const savedModes=await request('/api/v1/work-capture-modes/settings');
+     assert.equal(savedModes.status,200);
+     await verification.route(modesPath,route=>route.fulfill({json:{...savedModes.body,legalEntityId:'other-entity'}}));
+     await verification.reload();
+     await detail.getByText(/could not be verified/).waitFor();
+     assert.equal(await detail.getByRole('link').count(),0);
+     await verification.unroute(modesPath);
+     await verification.reload();
+     await detail.getByText('Daily and weekly entry enabled.').waitFor();
+     assert.equal(await detail.getByRole('link',{name:'Review entry modes'}).count(),1);
+     const pending=verification.waitForRequest(r=>new URL(r.url()).pathname==='/api/v1/work-capture-modes/settings');
+     let resumeModes;
+     const holdModes=new Promise(resolve=>{resumeModes=resolve;});
+     await verification.route(modesPath,async route=>{
+       await holdModes;
+       await route.fulfill({json:savedModes.body});
+     });
+     await verification.reload({waitUntil:'domcontentloaded'});
+     await pending;
+     await detail.getByText('Checking entry modes…').waitFor();
+     await verification.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+     await verification.getByText(/Setup checks paused/).waitFor();
+     const lateModes=verification.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/work-capture-modes/settings');
+     resumeModes();
+     await lateModes;
+     assert.equal(await detail.count(),0);
+   } finally {
+     await verification.close();
+   }
    assert.equal(await page.getByRole('link',{name:'Edit organization profile'}).count(),1);
    assert.equal(await page.getByText(/99\.98%|Reset Demo Dataset|Shared Visibility|Push Notifications/).count(),0);
    const nav=page.getByRole('navigation',{name:'Administration sections'});

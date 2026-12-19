@@ -7,7 +7,10 @@ import {ApiClientError,resetBackendCheck} from '../services/apiClient';
 
 type State={generation:number;context:OrganizationProfileContext|null;status:'loading'|'ready'|'saving'|'blocked'|'error'|'uncertain';
   workspace?:CaptureModesSettings;draft?:CaptureModesDraft;message?:string};
-const button='rounded-xl border border-slate-300 px-4 py-2 font-semibold disabled:opacity-50 focus-visible:outline focus-visible:outline-2';
+const options = [
+  {mode: 'weekly', label: 'Enable weekly grid', help: 'Review several days and enter hours side by side.'},
+  {mode: 'daily', label: 'Enable daily entry', help: 'Focus on one date at a time, including on a phone.'},
+] as const;
 export const WorkCaptureModesEditor=()=>{
   const mounted=useRef(false),generation=useRef(0);
   const initial:State={generation:0,context:null,status:'loading'};
@@ -18,7 +21,9 @@ export const WorkCaptureModesEditor=()=>{
   const reload=()=>{
     if(!mounted.current||live.current.status==='saving')return;
     const request=++generation.current,context=captureOrganizationProfileContext(()=>mounted.current&&request===generation.current);
-    const owner:State={generation:request,context,status:context?'loading':'blocked'};publish(owner);if(!context)return;
+    if (!context) return block();
+    const owner: State = {generation: request, context, status: 'loading'};
+    publish(owner);
     resetBackendCheck();void workCaptureModesSettingsService.get(context).then(workspace=>{
       if(!current(owner)){if(mounted.current&&request===generation.current)block();return;}
       publish({...owner,status:'ready',workspace,draft:{expectedLatestId:workspace.latestId,enabledModes:[...(workspace.versions[0]?.enabledModes||[])]}});
@@ -42,7 +47,7 @@ export const WorkCaptureModesEditor=()=>{
     try{
       await workCaptureModesSettingsService.append(owner.draft,owner.context);
       if(!current(owner)){if(mounted.current&&owner.generation===generation.current)block();return;}
-      publish({...owner,status:'uncertain',message:'Capture modes appended. Reload to review the retained version before another change.'});
+      publish({...owner,status:'uncertain',message:'Entry modes saved. Reload to review the new version before making another change.'});
     }catch(error){
       if(!current(owner)){if(mounted.current&&owner.generation===generation.current)block();return;}
       const status=error instanceof ApiClientError?error.status:0;
@@ -50,23 +55,44 @@ export const WorkCaptureModesEditor=()=>{
         ?'Capture modes changed. Reload before trying again.':'Save could not be confirmed. Reload before trying again. Do not resubmit an uncertain save.'});
     }
   };
-  return <div className="mx-auto max-w-5xl space-y-6 p-6">
-    <PageHeader title="Work capture modes" subtitle="Explicit daily/weekly presentation enablement for the selected legal entity." breadcrumb={['Admin','Work capture modes']}/>
-    <Link to="/admin" className="underline">Back to governance settings</Link>
-    <p>No capture modes are enabled by default. Both views retain the same weekly header, whole-header submission, approvals and reporting-period controls. This does not configure a daily approval model or change organization calendars.</p>
-    <p>New mode-aware saves pin this version and the complete work revision. Existing legacy API/import contracts remain supported; importing does not adopt a presentation mode.</p>
-    <div role="status" aria-live="polite">{state.message||(state.status==='loading'?'Loading capture modes…':state.status==='saving'?'Appending capture modes…':'')}</div>
-    <button className={button} disabled={state.status==='saving'||state.status==='loading'} onClick={reload}>Reload capture modes</button>
-    {state.workspace&&<section aria-label="Capture mode history"><h2 className="font-bold">Retained versions</h2>
-      {!state.workspace.versions.length&&<p>No explicit capture modes. No default has been adopted.</p>}
+  const draft = state.draft;
+  return <div className="mx-auto max-w-5xl space-y-5 p-4 sm:p-6 [overflow-wrap:anywhere]">
+    <PageHeader title="Work capture modes" subtitle="Choose how employees enter hours for the selected legal entity."
+      breadcrumb={['Admin','Work capture modes']} />
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Link to="/admin" className="inline-flex min-h-11 items-center font-semibold text-primary-strong underline underline-offset-4">Back to governance settings</Link>
+      <button type="button" className="btn-secondary min-h-11 disabled:opacity-50"
+        disabled={state.status==='saving'||state.status==='loading'} onClick={reload}>Reload capture modes</button>
+    </div>
+    <div role="status" aria-live="polite" className="empty:hidden rounded-xl bg-primary-soft p-4 font-medium text-primary-strong">
+      {state.message || (state.status==='loading' ? 'Loading capture modes…' : state.status==='saving' ? 'Saving entry modes…' : '')}
+    </div>
+    {draft && <form onSubmit={save} className="rounded-2xl border border-border-light bg-white p-4 sm:p-6">
+      <fieldset disabled={state.status !== 'ready'} className="min-w-0 space-y-4">
+        <legend className="text-lg font-semibold text-heading">Worklog entry</legend>
+        <p className="text-body">Select one or both views. Employees submit the whole week in either view. Approval rules and period locks stay the same.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {options.map(({mode, label, help}) => <label key={mode}
+            className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-border-light p-4 has-checked:border-primary has-checked:bg-primary-soft">
+            <input type="checkbox" aria-label={label} aria-describedby={'help-'+mode} className="mt-1 size-5 shrink-0 accent-primary"
+              checked={draft.enabledModes.includes(mode)} onChange={event=>toggle(mode,event.target.checked)} />
+            <span>
+              <span className="block font-semibold text-heading">{label}</span>
+              <span id={'help-'+mode} className="mt-1 block text-sm text-body">{help}</span>
+            </span>
+          </label>)}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="flex-1 basis-56 text-sm text-body">Each save creates a new version and keeps earlier choices in history.</p>
+          <button className="btn-primary min-h-11 disabled:opacity-50" type="submit" disabled={!draft.enabledModes.length}>Save entry modes</button>
+        </div>
+      </fieldset>
+    </form>}
+    {state.workspace && state.status !== 'uncertain' && <section aria-label="Capture mode history" className="space-y-3 rounded-2xl border border-border-light bg-white p-4 sm:p-6">
+      <h2 className="text-lg font-semibold text-heading">Version history</h2>
+      {!state.workspace.versions.length && <p>No saved entry modes. Employees cannot enter hours in the worklog yet.</p>}
       {state.workspace.versions.map(version=><p key={version.id}>Version {version.sequence}: {version.enabledModes.join(', ')}.</p>)}
-      {state.workspace.truncated&&<p>Only the latest 50 versions are shown.</p>}
+      {state.workspace.truncated && <p>Only the latest 50 versions are shown.</p>}
     </section>}
-    {state.draft&&<form onSubmit={save}><fieldset disabled={state.status!=='ready'} className="space-y-4">
-      <legend className="font-bold">Append explicit capture modes</legend>
-      <label className="flex gap-2"><input type="checkbox" checked={state.draft.enabledModes.includes('weekly')} onChange={event=>toggle('weekly',event.target.checked)}/>Enable weekly grid</label>
-      <label className="flex gap-2"><input type="checkbox" checked={state.draft.enabledModes.includes('daily')} onChange={event=>toggle('daily',event.target.checked)}/>Enable daily entry</label>
-      <button className={button} type="submit" disabled={!state.draft.enabledModes.length}>Append capture modes</button>
-    </fieldset></form>}
   </div>;
 };

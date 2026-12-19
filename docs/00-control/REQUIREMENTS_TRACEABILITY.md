@@ -8,6 +8,10 @@ WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting ret
 
 WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [report](../../src/pages/DataQuality.tsx) bounds the wait for a verified page. The [review scenarios](../../tests/support/data-quality-review.mjs) exercise keyboard cancellation, the deadline, late responses, filter preservation, workspace changes and withholding export.
 
+## Worklog setup
+
+WOS-ORG-010, WOS-TIM-001, WOS-IAM-005 and WOS-NFR-UX-001/002. [Administration](../../src/components/admin/SetupReadiness.tsx) links verified scope to the [entry mode editor](../../src/pages/WorkCaptureModesEditor.tsx). [Settings scenarios](../../tests/settings-save-outcomes-browser-smoke.mjs) cover missing configuration, retry, denied and stale reads, wrong entity and unsaved edits. [Capture scenarios](../../tests/work-capture-modes-journey-browser-smoke.mjs) verify explicit selection, narrow layouts, one version per save and reload.
+
 ## Sign-in recovery
 
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [production sign-in screen](../../src/pages/ProductionLogin.tsx) rechecks both readiness and the identity configuration after a transient gateway failure. The [compiled browser scenarios](../../tests/production-frontend-browser.mjs) cover retry exhaustion, keyboard recovery, narrow screens, late responses, invalid callbacks and absence of automatic authentication.

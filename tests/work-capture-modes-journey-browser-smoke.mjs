@@ -44,12 +44,21 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await page.getByText('No capture modes enabled. Ask an authorized administrator to configure modes explicitly.',{exact:true}).waitFor();
       assert.equal(await page.getByRole('button',{name:'Save Draft',exact:true}).isDisabled(),true);
       await page.getByRole('button',{name:'Configure capture modes',exact:true}).click();
-      await page.getByText('No explicit capture modes. No default has been adopted.',{exact:true}).waitFor();
+      await page.getByText('No saved entry modes. Employees cannot enter hours in the worklog yet.',{exact:true}).waitFor();
       assert.equal(await page.getByLabel('Enable weekly grid',{exact:true}).isChecked(),false);assert.equal(await page.getByLabel('Enable daily entry',{exact:true}).isChecked(),false);
-      assert.equal(await page.getByRole('button',{name:'Append capture modes',exact:true}).isDisabled(),true);
+      const saveModes=page.getByRole('button',{name:'Save entry modes',exact:true});
+      assert.equal(await saveModes.isDisabled(),true);
+      for (const width of [320,768,1440]) {
+        await page.setViewportSize({width,height:900});
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Capture setup overflow at '+width);
+        assert.ok(await saveModes.evaluate(el=>el.getBoundingClientRect().height>=44 && el.getBoundingClientRect().right<=innerWidth));
+      }
       await page.getByLabel('Enable weekly grid',{exact:true}).check();await page.getByLabel('Enable daily entry',{exact:true}).check();
-      const append=response(page,'/api/v1/work-capture-modes/settings');await page.getByRole('button',{name:'Append capture modes',exact:true}).dblclick();assert.equal((await append).status(),201);
-      await page.getByText('Capture modes appended. Reload to review the retained version before another change.',{exact:true}).waitFor();
+      const append=response(page,'/api/v1/work-capture-modes/settings');await saveModes.dblclick();assert.equal((await append).status(),201);
+      await page.getByText('Entry modes saved. Reload to review the new version before making another change.',{exact:true}).waitFor();
+      assert.ok(await saveModes.isDisabled());
+      assert.equal(await page.getByRole('region',{name:'Capture mode history'}).count(),0);
+      await page.setViewportSize({width:1700,height:1200});
       assert.equal((await pool.query('select count(*)::int n from work_capture_mode_versions')).rows[0].n,1);
       await page.getByRole('button',{name:'Reload capture modes',exact:true}).click();await page.getByText('Version 1: weekly, daily.',{exact:true}).waitFor();
       await page.getByRole('button',{name:'Enter work',exact:true}).click();await ready(page);await page.getByLabel('Capture mode',{exact:true}).selectOption('daily');
