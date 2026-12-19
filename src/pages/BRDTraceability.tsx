@@ -235,7 +235,7 @@ export const BRDTraceability = () => (
             <p className="text-[10px] font-black uppercase tracking-widest text-body/50">RC Scope</p>
             <p className="mt-3 text-4xl font-black text-heading">{rcRows.length}</p>
           </div>
-          <div className="rounded-2xl bg-orange-50 p-3 text-primary">
+          <div className="rounded-2xl bg-primary-soft p-3 text-primary-strong">
             <ClipboardCheck size={22} />
           </div>
         </div>

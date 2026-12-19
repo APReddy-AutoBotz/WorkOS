@@ -223,6 +223,26 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     await page.getByRole('button', {name: 'Try again'}).click();
     const weeklyTile = page.getByText('Weekly actual', {exact: true}).locator('..');
     await weeklyTile.getByText('10%', {exact: true}).waitFor();
+    const totals = page.getByRole('region', {name: 'Portfolio totals', exact: true});
+    const originalViewport = page.viewportSize();
+    for (const width of [320, 768, 1440]) {
+      await page.setViewportSize({width, height: 850});
+      assert(await totals.evaluate(el => {
+        const labels = [...el.querySelectorAll('dt')];
+        const accent = getComputedStyle(el.querySelector('dt')).color;
+        const heading = getComputedStyle(document.querySelector('main h1')).color;
+        return labels.length === 4 && accent !== heading && labels.every(label =>
+          getComputedStyle(label).color === accent && label.scrollWidth <= label.clientWidth &&
+          getComputedStyle(label.nextElementSibling).color === heading &&
+          getComputedStyle(label.querySelector('svg')).color === accent);
+      }), 'portfolio labels, icons and values at ' + width);
+    }
+    await page.setViewportSize(originalViewport);
+    const brandOverride = await page.addStyleTag({content: ':root { --color-primary: #643281 !important; }'});
+    assert(await totals.locator('dt').evaluateAll(labels => labels.length === 4 && labels.every(label =>
+      getComputedStyle(label).color === 'rgb(100, 50, 129)' &&
+      getComputedStyle(label.nextElementSibling).color !== 'rgb(100, 50, 129)')));
+    await brandOverride.evaluate(el => el.remove());
     await page.getByText(`1 of ${weekly.overall.eligible} measured`, {exact: true}).first().waitFor();
     await page.getByText('Weeks ending by ' + weekly.sourceDate + ' UTC', {exact: true}).waitFor();
     const reviewWeekly = page.getByRole('link', {name: 'Review weekly actuals'});

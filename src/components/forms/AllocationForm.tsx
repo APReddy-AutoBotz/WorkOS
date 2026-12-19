@@ -403,7 +403,7 @@ export const AllocationForm = ({ onClose, allocation,onPolicyWarning }: Allocati
           <button
             type="submit"
             disabled={loading}
-            className="px-8 py-2.5 rounded-xl text-xs font-bold bg-heading text-white hover:bg-slate-800 transition-all shadow-lg shadow-slate-200 flex items-center gap-2"
+            className="btn-primary min-h-11 px-8 text-sm shadow-sm flex items-center gap-2"
           >
             {loading ? 'Processing...' : (
               <>

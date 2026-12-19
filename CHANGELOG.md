@@ -1,5 +1,9 @@
 # Changelog
 
+## Workspace accents
+
+Dashboard labels, summary cards and selected controls follow the organization's primary accent. Figures remain in the heading color. Project view buttons now announce their names and selected state. See [visual verification](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-accents).
+
 ## Client deployment report
 
 The dashboard now reads capacity for up to 100 people together when their assignments use percentages. Fixed hours still use the full assignment window. See [report verification](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-client-deployment).

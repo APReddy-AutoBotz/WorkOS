@@ -1,3 +1,4 @@
+import {MetricCard} from '../components/ui/MetricCard';
 import { useContext, useEffect, useState } from 'react';
 import { TerminologyRevision } from '../config/RuntimeTerminology';
 import { Link, Navigate } from 'react-router-dom';
@@ -166,18 +167,7 @@ function ManagerOverview({user, data}: {user: UserSession; data: Workspace}) {
           { label: 'Pending Approvals', value: pendingTimesheets.length, sub: `Submitted ${termPlural('worklog')}`, icon: Clock },
           { label: 'Staffing Risks', value: staffingGaps.length + overloadedTeam.length, sub: `${staffingGaps.length} gaps, ${overloadedTeam.length} overloads`, icon: AlertCircle },
         ].map(item => (
-          <div key={item.label} className="bg-white border border-border-light rounded-2xl p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{item.label}</p>
-                <p className="text-2xl font-black text-heading mt-2 tabular-nums">{item.value}</p>
-                <p className="text-[10px] font-bold text-slate-400 mt-1">{item.sub}</p>
-              </div>
-              <div className="w-9 h-9 rounded-xl bg-orange-50 text-primary flex items-center justify-center">
-                <item.icon size={16} />
-              </div>
-            </div>
-          </div>
+          <MetricCard key={item.label} label={item.label} value={item.value} sub={item.sub} icon={item.icon} />
         ))}
       </div>
 
@@ -192,7 +182,7 @@ function ManagerOverview({user, data}: {user: UserSession; data: Workspace}) {
                   <Link
                     key={project.id}
                     to={`/projects/${project.id}`}
-                    className="block rounded-2xl border border-slate-100 bg-slate-50 p-4 hover:border-primary/30 hover:bg-orange-50/60 transition-all"
+                    className="block rounded-2xl border border-slate-100 bg-slate-50 p-4 hover:border-primary/30 hover:bg-primary-soft/60 transition-all"
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
@@ -240,7 +230,7 @@ function ManagerOverview({user, data}: {user: UserSession; data: Workspace}) {
                   <Link
                     key={employee.id}
                     to={`/employees/${employee.id}`}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 hover:border-primary/30 hover:bg-orange-50/60 transition-all"
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 hover:border-primary/30 hover:bg-primary-soft/60 transition-all"
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-heading truncate">{employee.name}</p>
@@ -279,7 +269,7 @@ function ManagerOverview({user, data}: {user: UserSession; data: Workspace}) {
                 <Link
                   key={`${timesheet.employeeId}:${timesheet.weekEnding}`}
                   to="/timesheets/approval"
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 hover:border-primary/30 hover:bg-orange-50/60 transition-all"
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 hover:border-primary/30 hover:bg-primary-soft/60 transition-all"
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-heading truncate">{timesheet.employeeName}</p>

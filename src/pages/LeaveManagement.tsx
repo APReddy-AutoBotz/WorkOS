@@ -1,3 +1,4 @@
+import {MetricCard as SummaryTile} from '../components/ui/MetricCard';
 import {useRejectionReview} from '../components/RejectionReview';
 import {LeaveApprovalInbox} from '../components/GovernedLeaveApprovals';
 import {useCalendarLeaveRequest,CalendarLeaveSummary,CalendarLeaveHistory} from '../components/CalendarLeave';
@@ -284,21 +285,6 @@ const statusVariant = (status: LeaveRequest['status']) => {
   return 'neutral';
 };
 
-const SummaryTile = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof CalendarDays }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
-
 export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssSection } = {}) => {
   const { state, loading, loadFailed, notice, setNotice, refresh } = useLeaveViewState(true);
   const [activeSection, setActiveSection] = useState<EssSection>(initialSection);
@@ -442,7 +428,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
                 onClick={() => setActiveSection(section.id)}
                 className={cn(
                   'rounded-xl px-4 py-2 text-xs font-black uppercase tracking-widest transition-colors',
-                  activeSection === section.id ? 'bg-primary text-white shadow-lg shadow-orange-100' : 'text-slate-500 hover:bg-slate-50 hover:text-heading'
+                  activeSection === section.id ? 'bg-primary text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-heading'
                 )}
               >
                 {section.label}
@@ -611,7 +597,7 @@ const EssOverview = ({
               <Link
                 key={allocation.id}
                 to={`/projects/${allocation.projectId}`}
-                className="flex items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 transition-all hover:border-primary/30 hover:bg-orange-50/60"
+                className="flex items-center justify-between gap-4 rounded-2xl border border-slate-100 bg-slate-50 px-4 py-3 transition-all hover:border-primary/30 hover:bg-primary-soft/60"
               >
                 <div className="min-w-0">
                   <p className="truncate text-sm font-black text-heading">{allocation.projectName}</p>

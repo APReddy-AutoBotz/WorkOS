@@ -17,8 +17,8 @@ export const KPITile = ({ title, value, change, changeType, icon, subtitle }: KP
   return (
     <div className="bg-white border border-border-light rounded-xl p-6 shadow-sm hover:shadow-md transition-all duration-300 flex flex-col h-full group">
       <div className="flex items-center justify-between mb-4">
-        <div className="p-2 bg-bg-secondary rounded-lg text-primary group-hover:bg-primary group-hover:text-white transition-colors">
-          <IconComponent size={18} />
+        <div className="metric-symbol">
+          <IconComponent aria-hidden="true" size={18} />
         </div>
         {change !== undefined && (
           <div className={cn(
@@ -32,12 +32,12 @@ export const KPITile = ({ title, value, change, changeType, icon, subtitle }: KP
       </div>
 
       <div className="mt-auto">
-        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{title}</p>
+        <p className="metric-label text-sm mb-1">{title}</p>
         <h3 className="text-2xl font-bold text-heading leading-none mb-2">{value}</h3>
         {subtitle ? (
-          <p className="text-[10px] text-body opacity-60 font-medium">{subtitle}</p>
+          <p className="text-xs text-body font-medium">{subtitle}</p>
         ) : change !== undefined ? (
-          <p className="text-[10px] text-body opacity-60 font-medium tracking-wide">
+          <p className="text-xs text-body font-medium tracking-wide">
             {changeType === 'increase' ? 'Higher than' : 'Lower than'} last period
           </p>
         ) : null}

@@ -64,15 +64,15 @@ export const ActionCenterHub = () => {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {cards.map(card => (
           <Link key={card.path} to={card.path} className="block h-full">
-            <Card className="h-full p-6 transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg">
+            <Card className="h-full p-6 transition-colors hover:border-primary">
               <div className="flex items-start justify-between gap-4">
-                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-orange-50 text-primary">
+                <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary-soft text-primary-strong">
                   <card.icon size={22} />
                 </div>
                 <Badge variant="neutral">{card.badge}</Badge>
               </div>
               <h2 className="mt-5 text-lg font-black text-heading">{card.title}</h2>
-              <p className="mt-2 text-sm font-medium leading-relaxed text-body/70">{card.description}</p>
+              <p className="mt-2 text-sm font-medium leading-relaxed text-body">{card.description}</p>
             </Card>
           </Link>
         ))}

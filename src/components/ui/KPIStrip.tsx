@@ -58,8 +58,8 @@ export const KPIStrip = ({ kpis }: KPIStripProps) => {
               'flex min-w-0 justify-between gap-3 bg-white p-4 [overflow-wrap:anywhere]',
               kpis.length <= 3 ? 'items-center py-3 @[34rem]:flex-col @[34rem]:items-start @[34rem]:py-4' : 'flex-col'
             )}>
-              <dt className="flex items-start gap-2 text-sm font-medium leading-5 text-body">
-                <Icon aria-hidden="true" size={16} className="mt-0.5 hidden shrink-0 text-primary-strong @[34rem]:block" />
+              <dt className="metric-label flex items-start gap-2 text-sm leading-5">
+                <Icon aria-hidden="true" size={16} className="mt-0.5 hidden shrink-0 @[34rem]:block" />
                 {kpi.title}
               </dt>
               <dd className="flex flex-wrap items-center gap-2 font-semibold tabular-nums text-heading">

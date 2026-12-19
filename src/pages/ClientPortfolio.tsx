@@ -1,3 +1,4 @@
+import {MetricCard} from '../components/ui/MetricCard';
 import { useCallback, useMemo, useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -315,7 +316,7 @@ export const ClientPortfolio = () => {
       />
 
       {clientNotice && (
-        <div className="mb-6 rounded-2xl border border-primary/20 bg-orange-50 px-5 py-4 flex items-start justify-between gap-4">
+        <div className="mb-6 rounded-2xl border border-primary/20 bg-primary-soft px-5 py-4 flex items-start justify-between gap-4">
           <p className="text-xs font-bold text-heading">{clientNotice}</p>
           <button onClick={() => setClientNotice('')} className="text-slate-400 hover:text-heading">
             <X size={16} />
@@ -324,7 +325,7 @@ export const ClientPortfolio = () => {
       )}
 
       {selectedDirector && (
-        <div className="mb-6 rounded-2xl border border-primary/20 bg-orange-50 px-5 py-4">
+        <div className="mb-6 rounded-2xl border border-primary/20 bg-primary-soft px-5 py-4">
           <p className="text-[10px] font-bold uppercase tracking-widest text-primary">{`${productConfig.terminology.regionalOwner} Scope`}</p>
           <p className="text-sm font-black text-heading mt-1">{selectedDirector.name} | {selectedDirector.region}</p>
           <p className="text-[10px] font-medium text-slate-500 mt-1">
@@ -346,15 +347,7 @@ export const ClientPortfolio = () => {
           { label: 'Allocated FTE', value: totals.allocatedFte.toFixed(1), icon: WalletCards },
           { label: 'Billable FTE', value: totals.billableFte.toFixed(1), icon: WalletCards },
         ].map(metric => (
-          <div key={metric.label} className="bg-white border border-border-light rounded-2xl p-4 flex items-center gap-4 shadow-sm">
-            <div className="p-2.5 rounded-xl bg-bg-secondary text-primary">
-              <metric.icon size={18} />
-            </div>
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest leading-none mb-1">{metric.label}</p>
-              <p className="text-xl font-black text-heading leading-none tabular-nums">{metric.value}</p>
-            </div>
-          </div>
+          <MetricCard key={metric.label} label={metric.label} value={metric.value} icon={metric.icon} />
         ))}
       </div>
 
@@ -416,7 +409,7 @@ export const ClientPortfolio = () => {
                   )}
                   <Link
                     to={`/projects?client=${encodeURIComponent(row.client)}${effectiveDirectorId ? `&countryDirectorId=${effectiveDirectorId}` : ''}`}
-                    className="inline-flex items-center gap-1 rounded-xl bg-orange-50 px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-primary hover:bg-primary hover:text-white transition-all"
+                    className="inline-flex items-center gap-1 rounded-xl bg-primary-soft px-3 py-2 text-[10px] font-bold uppercase tracking-widest text-primary-strong hover:bg-primary hover:text-white transition-all"
                   >
                     Projects <ArrowUpRight size={12} />
                   </Link>
@@ -432,7 +425,7 @@ export const ClientPortfolio = () => {
                     { label: 'Billable', value: `${billableShare}%` },
                   ].map(metric => (
                     <div key={metric.label} className="rounded-2xl bg-slate-50 border border-slate-100 p-3">
-                      <p className="text-[8px] font-bold uppercase tracking-widest text-slate-400">{metric.label}</p>
+                      <p className="text-xs font-semibold text-primary-strong [overflow-wrap:anywhere]">{metric.label}</p>
                       <p className="text-base font-black text-heading mt-1 tabular-nums">{metric.value}</p>
                     </div>
                   ))}
@@ -449,7 +442,7 @@ export const ClientPortfolio = () => {
                         <Link
                           key={project.id}
                           to={`/projects/${project.id}`}
-                          className="block rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5 hover:border-primary/30 hover:bg-orange-50/50 transition-all"
+                          className="block rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5 hover:border-primary/30 hover:bg-primary-soft/50 transition-all"
                         >
                           <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">
@@ -473,7 +466,7 @@ export const ClientPortfolio = () => {
                         <Link
                           key={employee.id}
                           to={`/employees/${employee.id}`}
-                          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5 hover:border-primary/30 hover:bg-orange-50/50 transition-all"
+                          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-slate-50 px-3 py-2.5 hover:border-primary/30 hover:bg-primary-soft/50 transition-all"
                         >
                           <div className="min-w-0">
                             <p className="text-xs font-bold text-heading truncate">{employee.name}</p>
@@ -557,7 +550,7 @@ export const ClientPortfolio = () => {
                         key={director.id}
                         className={cn(
                           "rounded-xl border p-3 cursor-pointer transition-all",
-                          checked ? "border-primary bg-orange-50 text-primary" : "border-border-light bg-slate-50 text-heading hover:border-primary/30"
+                          checked ? "border-primary bg-primary-soft text-primary-strong" : "border-border-light bg-slate-50 text-heading hover:border-primary/30"
                         )}
                       >
                         <input

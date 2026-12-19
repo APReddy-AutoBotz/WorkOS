@@ -87,7 +87,7 @@ export const CapacityCard: React.FC<CapacityCardProps> = ({ employee, allocation
               ? 'bg-red-50 text-danger'
               : planned === 0
               ? 'bg-gray-50 text-gray-400'
-              : 'bg-orange-50 text-primary group-hover:bg-primary group-hover:text-white'
+              : 'bg-primary-soft text-primary-strong group-hover:bg-primary group-hover:text-white'
           )}>
             {employee.name.split(' ').map(n => n[0]).join('').slice(0, 2)}
           </div>
@@ -163,7 +163,7 @@ export const CapacityCard: React.FC<CapacityCardProps> = ({ employee, allocation
         ) : (
           <>
             {activeAllocs.slice(0, 3).map((a, i) => (
-              <Link key={i} to={`/projects/${a.projectId}`} className="px-2 py-0.5 bg-orange-50 border border-primary/10 rounded text-[9px] font-bold text-primary truncate max-w-[120px] hover:bg-primary hover:text-white transition-colors" title={`${a.projectName} · ${a.percentage}%`}>
+              <Link key={i} to={`/projects/${a.projectId}`} className="px-2 py-0.5 bg-primary-soft border border-primary/10 rounded text-[9px] font-bold text-primary-strong truncate max-w-[120px] hover:bg-primary hover:text-white transition-colors" title={`${a.projectName} · ${a.percentage}%`}>
                 {a.projectName}
               </Link>
             ))}
@@ -180,14 +180,14 @@ export const CapacityCard: React.FC<CapacityCardProps> = ({ employee, allocation
       <div className="flex items-center gap-2 pt-1 border-t border-gray-50">
         <Link
           to={`/employees/${employee.id}`}
-          className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold text-heading bg-bg-secondary hover:bg-orange-50 hover:text-primary transition-colors"
+          className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold text-heading bg-bg-secondary hover:bg-primary-soft hover:text-primary-strong transition-colors"
         >
           <ArrowUpRight size={12} /> View Profile
         </Link>
         {canEdit && (
           <button
             onClick={() => onEdit(employee)}
-            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold text-heading bg-bg-secondary hover:bg-orange-50 hover:text-primary transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10px] font-bold text-heading bg-bg-secondary hover:bg-primary-soft hover:text-primary-strong transition-colors"
           >
             <Edit2 size={12} /> Edit
           </button>

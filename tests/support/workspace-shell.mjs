@@ -62,6 +62,11 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
       const close = drawer.getByRole('button', {name: 'Close navigation'});
       assert(await close.evaluate(el => document.activeElement === el));
       assert.equal(await work.getAttribute('aria-current'), 'page');
+      assert(await work.evaluate(el => {
+        const rail = getComputedStyle(el, '::before');
+        return rail.content !== 'none' && parseFloat(rail.width) >= 3 &&
+          rail.backgroundColor !== 'rgba(0, 0, 0, 0)' && el.scrollWidth <= el.clientWidth;
+      }), 'active navigation marker and translated label fit together');
       assert.equal(await nav.getByRole('link', {name: 'Activity Record Approval', exact: true}).count(), admin ? 1 : 0);
       assert.equal(await nav.getByRole('link', {name: 'Approvals Inbox', exact: true}).count(), admin ? 1 : 0);
       await page.keyboard.press('Escape');

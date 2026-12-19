@@ -45,8 +45,8 @@ export function CommercialSectionIndex({prefix, workspace, editing}: {
         {records.map(([key,label]) => (
           <button key={key} type="button" {...jump(key)} aria-label={'Go to '+label.toLowerCase()}
             aria-describedby={prefix+'-count-'+key}
-            className="group flex min-w-0 cursor-pointer flex-col gap-1 rounded-xl border border-border-light p-3 text-left hover:border-heading hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-heading">
-            <span className="flex w-full items-start justify-between gap-1 text-sm font-semibold text-heading">
+            className="group flex min-w-0 cursor-pointer flex-col gap-1 rounded-xl border border-border-light p-3 text-left hover:border-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-heading">
+            <span className="flex w-full items-start justify-between gap-1 text-sm font-semibold text-primary-strong">
               <span className="[overflow-wrap:anywhere]">{label}</span>
               <span aria-hidden="true" className="text-slate-500 group-hover:text-heading">↓</span>
             </span>

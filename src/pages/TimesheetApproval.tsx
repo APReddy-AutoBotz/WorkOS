@@ -660,11 +660,11 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
               <div className="min-h-0 space-y-4 approval-evidence">
                 <dl className="grid grid-cols-2 gap-3">
                   <div className="rounded-xl border border-border-light bg-bg-secondary p-3">
-                    <dt className="text-xs">Logged hours</dt>
+                    <dt className="text-xs font-semibold text-primary-strong">Logged hours</dt>
                     <dd className="mt-1 text-xl font-semibold tabular-nums text-heading">{formatHours(selectedTimesheet.totalHours)}</dd>
                   </div>
                   <div className="rounded-xl border border-border-light bg-bg-secondary p-3">
-                    <dt className="text-xs">Billable hours</dt>
+                    <dt className="text-xs font-semibold text-primary-strong">Billable hours</dt>
                     <dd className="mt-1 text-xl font-semibold tabular-nums text-heading">{formatHours(selectedTimesheet.billableHours)}</dd>
                   </div>
                 </dl>

@@ -1,3 +1,4 @@
+import {MetricCard} from '../components/ui/MetricCard';
 import {
   allocationRegisterScope,matchesAllocationRegister,operationalRegisterCsv,operationalRegisterData,
 } from '../../shared/operational-registers.mjs';
@@ -271,19 +272,21 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
   const viewToggle = (
     <div className="flex bg-white border border-border-light rounded-lg p-1 shadow-sm">
       <button
+        aria-pressed={view === 'employee'}
         onClick={() => setView('employee')}
         className={cn(
           "flex items-center gap-2 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all",
-          view === 'employee' ? "bg-primary text-white shadow-md shadow-primary/20" : "text-gray-400 hover:text-heading"
+          view === 'employee' ? "bg-primary text-white shadow-sm" : "text-body hover:text-heading"
         )}
       >
         <User size={12} /> By Resource
       </button>
       <button
+        aria-pressed={view === 'project'}
         onClick={() => setView('project')}
         className={cn(
           "flex items-center gap-2 px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider rounded-md transition-all",
-          view === 'project' ? "bg-primary text-white shadow-md shadow-primary/20" : "text-gray-400 hover:text-heading"
+          view === 'project' ? "bg-primary text-white shadow-sm" : "text-body hover:text-heading"
         )}
       >
         <Briefcase size={12} /> By Project
@@ -324,24 +327,13 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
       {versionAssignmentId&&<AssignmentVersions key={versionAssignmentId} assignmentId={versionAssignmentId} onClose={()=>setVersionAssignmentId(null)} onChanged={()=>refreshData()}/>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         {allocationSummary.map(item => (
-          <div key={item.label} className="bg-white border border-border-light rounded-2xl p-4 shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">{item.label}</p>
-                <p className="text-2xl font-black text-heading mt-2 tabular-nums">{item.value}</p>
-                <p className="text-[10px] font-bold text-slate-400 mt-1">{item.sub}</p>
-              </div>
-              <div className="w-9 h-9 rounded-xl bg-orange-50 text-primary flex items-center justify-center">
-                <item.icon size={16} />
-              </div>
-            </div>
-          </div>
+          <MetricCard key={item.label} label={item.label} value={item.value} sub={item.sub} icon={item.icon} />
         ))}
       </div>
 
       <div className="flex flex-col gap-4 mb-8">
         {focus && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-primary/20 bg-orange-50 px-4 py-3 text-sm font-bold text-heading sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 rounded-2xl border border-primary/20 bg-primary-soft px-4 py-3 text-sm font-bold text-heading sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-[10px] font-black uppercase tracking-widest text-primary">Focused by Planning Signal</p>
               <p className="mt-1">{focus.label}</p>
@@ -404,7 +396,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
         {showFilters && (
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-5 bg-white border border-border-light rounded-2xl animate-in slide-in-from-top-2 duration-200 shadow-sm">
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Practice Unit</label>
+              <label className="text-xs font-semibold text-body">Practice Unit</label>
               <select
                 value={deptFilter}
                 onChange={(e) => setDeptFilter(e.target.value)}
@@ -417,7 +409,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">{`${productConfig.terminology.regionalOwner}`}</label>
+              <label className="text-xs font-semibold text-body">{`${productConfig.terminology.regionalOwner}`}</label>
               <select
                 value={cdFilter}
                 onChange={(e) => setCdFilter(e.target.value)}
@@ -428,7 +420,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
               </select>
             </div>
             <div className="space-y-1.5 font-bold">
-              <label className="text-[10px] text-gray-400 uppercase tracking-widest">Util Load Band</label>
+              <label className="text-xs font-semibold text-body">Util Load Band</label>
               <select
                 value={utilFilter}
                 onChange={(e) => setUtilFilter(e.target.value as UtilFilter)}
@@ -493,7 +485,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
                       {header.name.split(' ').map((n: string) => n[0]).join('')}
                     </div>
                   ) : (
-                    <div className="w-10 h-10 rounded-xl bg-orange-50 border border-primary/20 flex items-center justify-center text-primary shadow-sm">
+                    <div className="w-10 h-10 rounded-xl bg-primary-soft border border-primary/20 flex items-center justify-center text-primary-strong shadow-sm">
                       <Briefcase size={18} />
                     </div>
                   )}
@@ -533,7 +525,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
                   <div className="w-px h-8 bg-gray-200 hidden sm:block"></div>
                   <Link
                     to={isEmployeeView ? `/employees/${header.id}` : `/projects/${header.id}`}
-                    className="p-2 text-gray-400 hover:text-primary hover:bg-orange-50 rounded-lg transition-all active:scale-95"
+                    className="p-2 text-gray-400 hover:text-primary-strong hover:bg-primary-soft rounded-lg transition-all active:scale-95"
                     title={isEmployeeView ? 'Open employee profile' : 'Open project profile'}
                   >
                     <ArrowUpRight size={18} />
@@ -582,7 +574,7 @@ export const AllocationControlPanel = ({ embedded = false, focus, onClearFocus }
                           </td>
                           <td className="py-4 pr-6">
                             <div className={cn("flex items-center gap-4", isPast ? "grayscale" : "")}>
-                              <span className="bg-orange-50 border border-primary/10 px-2.5 py-1 rounded-md text-primary font-bold min-w-[50px] text-center shadow-sm">
+                              <span className="bg-primary-soft border border-primary/10 px-2.5 py-1 rounded-md text-primary-strong font-bold min-w-[50px] text-center shadow-sm">
                                 {alc.percentage}%
                               </span>
                               <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden hidden sm:block">

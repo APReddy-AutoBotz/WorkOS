@@ -35,6 +35,7 @@ The following procedures cover the integrated changes and subsequent review work
 
 | Area | Verification procedures |
 | --- | --- |
+| Workspace accents | [Verify workspace accents](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-accents) |
 | Client capacity | [Verify client deployment](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-client-deployment) |
 | Organization profile focus | [Check exchange-rate edits and exit protection](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates) |
 | Container handover | [Compare runtime inventories and notices](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) |

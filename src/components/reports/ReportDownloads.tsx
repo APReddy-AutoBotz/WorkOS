@@ -118,7 +118,7 @@ export function ReportDownloads({onStart, onSettled}: {
               <label className="relative" key={name}>
                 <input className="peer sr-only" type="radio" name={group} aria-label={name}
                   checked={selected === name} onChange={() => setCategory(name)} />
-                <span className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-border-light bg-bg-secondary px-3 font-semibold text-heading hover:border-heading peer-checked:border-heading peer-checked:bg-heading peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-heading peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed">{name}</span>
+                <span className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-border-light bg-bg-secondary px-3 font-semibold text-heading hover:border-heading peer-checked:border-primary peer-checked:bg-primary peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-heading peer-focus-visible:ring-offset-2 peer-disabled:cursor-not-allowed">{name}</span>
               </label>
             ))}
           </fieldset>}

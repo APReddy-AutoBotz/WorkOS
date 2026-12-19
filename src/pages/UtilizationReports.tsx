@@ -228,11 +228,11 @@ export const UtilizationReports = () => {
               onClick={() => setSelectedLens(report.id)}
               className={cn(
                 'min-w-0 rounded-xl border bg-white p-4 text-left shadow-sm transition-colors hover:border-heading focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-heading xl:p-5',
-                isSelected ? 'border-heading ring-1 ring-heading' : 'border-border-light'
+                isSelected ? 'border-primary ring-1 ring-primary' : 'border-border-light'
               )}
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span className={cn('grid size-8 place-items-center rounded-lg', isSelected ? 'bg-slate-dark text-white' : 'bg-bg-secondary text-heading')}>
+                <span className={cn('grid size-8 place-items-center rounded-lg', isSelected ? 'bg-primary text-white' : 'bg-bg-secondary text-heading')}>
                   <Icon size={17} aria-hidden="true" />
                 </span>
                 <h2 className="text-base font-semibold">{report.title}</h2>
@@ -240,7 +240,7 @@ export const UtilizationReports = () => {
               </div>
               <div className="mt-4 flex flex-wrap items-end justify-between gap-2">
                 <div>
-                  <p className="text-xs font-medium text-slate-600">{report.metricLabel}</p>
+                  <p className="metric-label text-xs">{report.metricLabel}</p>
                   <p className="mt-1 text-xl font-bold text-heading xl:text-2xl">{getPrimaryMetric(report.id, data)}</p>
                 </div>
                 <div className="text-right">
@@ -271,7 +271,7 @@ export const UtilizationReports = () => {
                 { label: 'Planned bench', value: selectedReport.summary.bench },
               ].map(item => (
                 <div key={item.label}>
-                  <dt className="text-xs font-medium text-slate-600">{item.label}</dt>
+                  <dt className="text-xs font-semibold text-primary-strong">{item.label}</dt>
                   <dd className="mt-1 text-base font-bold text-heading">{item.value}</dd>
                 </div>
               ))}

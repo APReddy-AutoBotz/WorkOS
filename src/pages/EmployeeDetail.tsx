@@ -211,7 +211,7 @@ export const EmployeeDetail = () => {
           <div className="w-full max-w-md overflow-hidden rounded-3xl border border-border-light bg-white shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-6">
               <div className="flex items-start gap-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-primary">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary-soft text-primary-strong">
                   <KeyRound size={20} />
                 </div>
                 <div>
@@ -376,7 +376,7 @@ export const EmployeeDetail = () => {
                     transform={`rotate(-90 ${size/2} ${size/2})`}
                     style={{ transition: 'stroke-dasharray 0.5s ease' }}
                   />
-                  <text x={size/2} y={size/2+4} textAnchor="middle" fontSize={11} fontWeight={700} fill="#003761">{utilizationEligible ? `${plannedUtil}%` : 'N/A'}</text>
+                  <text x={size/2} y={size/2+4} textAnchor="middle" fontSize={11} fontWeight={700} fill="var(--color-heading)">{utilizationEligible ? `${plannedUtil}%` : 'N/A'}</text>
                 </svg>
                 <span className={cn('px-2 py-0.5 rounded-full text-[9px] font-bold border', statusBg)}>{statusLabel}</span>
                 <p className="text-[9px] text-gray-400 text-center">Planned Util.</p>
@@ -560,7 +560,7 @@ export const EmployeeDetail = () => {
           <Card title="Quick Resources">
              <div className="space-y-2">
                 {canUseAllocationControl && (
-                <Link to={`/allocations?employeeId=${employee.id}&returnTo=${encodeURIComponent(`/employees/${employee.id}`)}`} className="w-full flex items-center justify-between p-3 rounded-xl border border-border-light hover:bg-orange-50 hover:border-primary/20 transition-all group text-left">
+                <Link to={`/allocations?employeeId=${employee.id}&returnTo=${encodeURIComponent(`/employees/${employee.id}`)}`} className="w-full flex items-center justify-between p-3 rounded-xl border border-border-light hover:bg-primary-soft hover:border-primary/20 transition-all group text-left">
                    <div className="flex items-center gap-3">
                       <div className="p-2 bg-bg-secondary group-hover:bg-white rounded-lg text-slate-dark group-hover:text-primary transition-colors">
                         <Calendar size={16} />
@@ -571,7 +571,7 @@ export const EmployeeDetail = () => {
                 </Link>
                 )}
                 {canUseTimesheetApproval && (
-                <Link to="/timesheets/approval" className="w-full flex items-center justify-between p-3 rounded-xl border border-border-light hover:bg-orange-50 hover:border-primary/20 transition-all group text-left">
+                <Link to="/timesheets/approval" className="w-full flex items-center justify-between p-3 rounded-xl border border-border-light hover:bg-primary-soft hover:border-primary/20 transition-all group text-left">
                    <div className="flex items-center gap-3">
                       <div className="p-2 bg-bg-secondary group-hover:bg-white rounded-lg text-slate-dark group-hover:text-primary transition-colors">
                         <Clock size={16} />

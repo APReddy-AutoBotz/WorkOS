@@ -1,3 +1,4 @@
+import {MetricCard as Metric} from '../components/ui/MetricCard';
 import {CanonicalApprovalInbox} from '../components/GovernedWorkApprovals';
 import {ProtectedDeliveryHistory} from '../components/ProtectedDeliveryHistory';
 import {LEGACY_RECEIPT_EVENTS, OPERATIONAL_ALERT_EVENTS, operationalAlertPreferenceMessage, requiresInAppReceipt} from '../../shared/notification-preferences.mjs';
@@ -186,21 +187,6 @@ const RetainedChannelSettings = ({canConfigure, deliveryEvent}: {
     </Card>
   );
 };
-
-const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof MailCheck }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
 
 const readProblem = (error: unknown, subject: string) => {
   if (error instanceof ApiClientError && [401, 403].includes(error.status)) return `Access to ${subject} could not be confirmed.`;
@@ -555,7 +541,7 @@ const ScopedNotificationCenter = () => {
                         type="button"
                         onClick={() => toggleTestChannel(channel)}
                         aria-pressed={testChannels.includes(channel)}
-                        className={`rounded-lg border px-3 py-2 text-xs font-black uppercase tracking-widest ${testChannels.includes(channel) ? 'border-orange-300 bg-orange-50 text-primary' : 'border-slate-200 bg-white text-slate-500'}`}
+                        className={`rounded-lg border px-3 py-2 text-xs font-black uppercase tracking-widest ${testChannels.includes(channel) ? 'border-primary bg-primary-soft text-primary-strong' : 'border-slate-200 bg-white text-slate-500'}`}
                       >
                         {channel}
                       </button>

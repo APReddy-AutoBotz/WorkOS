@@ -1,3 +1,4 @@
+import {MetricCard as Metric} from '../components/ui/MetricCard';
 import {useRejectionReview} from '../components/RejectionReview';
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
 import {CanonicalDelegations} from '../components/CanonicalDelegations';
@@ -31,21 +32,6 @@ const formatDateTime = (value?: string) => value ? new Date(value).toLocaleStrin
   hour: '2-digit',
   minute: '2-digit',
 }) : '-';
-
-const Metric = ({ label, value, sub, icon: Icon }: { label: string; value: string | number; sub: string; icon: typeof Clock }) => (
-  <Card className="p-0">
-    <div className="flex items-center justify-between gap-4">
-      <div>
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-2 text-2xl font-black text-heading">{value}</p>
-        <p className="mt-1 text-xs font-bold text-body/60">{sub}</p>
-      </div>
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 text-primary">
-        <Icon size={21} />
-      </div>
-    </div>
-  </Card>
-);
 
 const ApprovalTable = ({
   title,
