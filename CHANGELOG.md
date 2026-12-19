@@ -10,6 +10,10 @@ Import / Export stops before preview when column names repeat or are missing, a 
 
 Operators can [check the reviewed steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) for every notification event and leakage signal. Missing rows now fail verification even when two checks share the same test.
 
+## Pilot source reconciliation
+
+The source scan rejects the three retired employee example rows even under another filename. An offline operator check accounts for the original import results and seven additional files without reintroducing any sample data. [Verify historical import results](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-historical-import-results).
+
 ## Employee import examples
 
 The [onboarding examples](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples) now align the employee fields with all 22 columns. Both examples use reserved addresses and the basic Employee role.
@@ -25,6 +29,10 @@ Operators can compare a reviewed candidate record and local ZIP with the merged 
 ## Handover image verification
 
 The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verifying-the-tested-container) reconciles the dependency inventory, npm notices and stylesheet notices with the saved image. Historical verification remains available for older archives.
+
+## Pilot routing reconciliation
+
+The commercial preflight can compare the complete approved source list with the selected entity and check effective routing in a single read-only snapshot. Discrepancies are reported by count without exposing source or recipient identifiers. [Verify the approved commercial source list](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list).
 
 ## Commercial access checks
 
@@ -61,6 +69,10 @@ The [account menu](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-ro
 ## Commercial notice coverage
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.
+
+## Recovered delivery signals
+
+Delivery monitoring rejects incomplete row visibility across all ten input tables. The restore rehearsal now checks both integration and notification failures, the observation window and queue state. [Verify restored delivery monitoring](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring).
 
 ## Database transport check
 

@@ -1,6 +1,6 @@
 import {z} from 'zod';
 
-const id = z.string().min(1).max(256).refine(value => value.trim() === value && !/[\u0000-\u001f]/.test(value));
+const id = z.string().min(1).max(256).refine(value => value.isWellFormed() && value.trim() === value && !/[\u0000-\u001f]/.test(value));
 const scope = z.object({
   organizationId: id,
   legalEntityId: id,
@@ -11,6 +11,13 @@ const inventory = scope.extend({
     sourceId: id,
   }).strict()).min(1).max(100),
 }).strict();
+
+const roster = inventory.extend({sources: inventory.shape.sources.element.array().min(1).max(10000)});
+
+function uniqueSources({sources}) {
+  const keys = new Set(sources.map(s => JSON.stringify([s.kind, s.sourceId])));
+  if (keys.size !== sources.length) throw new Error('Duplicate source');
+}
 
 // Only the identifiers below enter the SQL text. Bind the operator's scope and
 // source as data. Use the same effective policy and recipient functions as dispatch.
@@ -50,13 +57,13 @@ function resolveDuties(kind, sourceId) {
   from policy p`;
 }
 
-export async function readRoutingInventory(input) {
+export async function readRoutingInventory(input, {reconcile = false} = {}) {
   if (input.isTTY) throw new Error('Supply the inventory on stdin');
   const bytes = [];
   let size = 0;
   for await (const chunk of input) {
     size += chunk.length;
-    if (size > 65536) throw new Error('Inventory too large');
+    if (size > (reconcile ? 1048576 : 65536)) throw new Error('Inventory too large');
     bytes.push(chunk);
   }
   return JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(bytes)));
@@ -66,8 +73,7 @@ export async function readRoutingInventory(input) {
 // recipient IDs, user-provided text, or financial values cross this boundary.
 export async function checkCommercialRouting(client, input) {
   const {organizationId, legalEntityId, sources} = inventory.parse(input);
-  const keys = new Set(sources.map(s => JSON.stringify([s.kind, s.sourceId])));
-  if (keys.size !== sources.length) throw new Error('Duplicate source');
+  uniqueSources({sources});
   const {rows:[{sampledAt}]} = await client.query('select now() as "sampledAt"');
   const checks = [];
   for (const {kind, sourceId} of sources) {
@@ -83,27 +89,44 @@ export async function checkCommercialRouting(client, input) {
 // The source table drives this query. Starting from policies would lose
 // exactly the unconfigured records the operator needs to count.
 export async function checkCommercialCoverage(client, input) {
-  const {organizationId, legalEntityId} = scope.parse(input);
+  return coverage(client, scope.parse(input));
+}
+
+// Reconcile a complete, independently approved list. Neither list length nor
+// policy coverage alone can identify an equal-count substitution.
+export async function reconcileCommercialSources(client, input) {
+  const approved = roster.parse(input);
+  uniqueSources(approved);
+  return coverage(client, approved);
+}
+
+async function coverage(client, {organizationId, legalEntityId, sources}) {
   // Fail if row-level security would silently filter the operator's snapshot.
   await client.query('set local row_security = off');
   const {rows:[{sampledAt}]} = await client.query('select now() as "sampledAt"');
   const counts = {};
   for (const [kind, [table, condition]] of Object.entries(sourceTables)) {
-    const {rows:[summary]} = await client.query(`
+    const approved = sources?.filter(row => row.kind === kind).map(row => row.sourceId);
+    const {rows:[{matched,...summary}]} = await client.query(`
       with outcomes as materialized (
-        select policy.resolved
+        select source.id, policy.resolved
         from public.${table} source
         left join lateral (${resolveDuties(kind, 'source.id')}) policy on true
         where source.organization_id=$1 and source.legal_entity_id=$2 and ${condition}
       )
       select count(*)::int as total,
+        count(*) filter (where id collate "C" = any($3::text[]))::int as matched,
         count(*) filter (where resolved is true)::int as resolved,
         count(*) filter (where resolved is null)::int as "missingPolicy",
         count(*) filter (where resolved is false)::int as "unavailableRecipients"
-      from outcomes`, [organizationId, legalEntityId]);
-    counts[kind] = summary;
+      from outcomes`, [organizationId, legalEntityId, approved ?? null]);
+    counts[kind] = approved ? {
+      ...summary, approved:approved.length, matched,
+      missingFromScope:approved.length - matched, missingFromRoster:summary.total - matched,
+    } : summary;
   }
   const rows = Object.values(counts);
-  const complete = rows.some(row => row.total > 0) && rows.every(row => row.total === row.resolved);
+  const complete = rows.some(row => row.total > 0) && rows.every(row =>
+    row.total === row.resolved && (!sources || (row.missingFromScope === 0 && row.missingFromRoster === 0)));
   return {sampledAt, counts, complete};
 }

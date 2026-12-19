@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {readDeliveryHealth, readCommercialRiskHealth} from '../server/delivery-health.mjs';
-import {coverageSummary, routingCommand} from './support/check-risk-routing.mjs';
-import {checkCommercialCoverage, checkCommercialRouting} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
+import {checkRoster, coverageSummary, routingCommand} from './support/check-risk-routing.mjs';
+import {checkCommercialCoverage, checkCommercialRouting, reconcileCommercialSources} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
 import {withCommercialDatabase, migrateCommercialDatabase} from './support/commercial-drafting-test.mjs';
 
 function cli(databaseUrl, ...args) {
@@ -28,6 +28,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   const scope = {organizationId:inventory.organizationId,legalEntityId:inventory.legalEntityId};
   refused(JSON.stringify(scope), '--commercial-coverage');
   refused(JSON.stringify(inventory));
+  refused(JSON.stringify(inventory), '--commercial-reconcile');
   const missingSchema = cli(databaseUrl);
   assert.equal(missingSchema.status, 1);
   assert.equal(missingSchema.stdout, '');
@@ -43,6 +44,16 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   for (const invalid of [inventory, {...scope,organizationId:' '}, {...scope,asOf:'2020-01-01'}, {}]) {
     refused(JSON.stringify(invalid), '--commercial-coverage');
   }
+  for (const sources of [[],[inventory.sources[0],inventory.sources[0]],
+    [{kind:'fixedFee',sourceId:'\ud800'}], [{kind:'fixedFee',sourceId:'x',resolved:true}],
+    Array.from({length:10001}, (_,i) => ({kind:'retainer',sourceId:String(i)}))]) {
+    refused(JSON.stringify({...scope,sources}), '--commercial-reconcile');
+  }
+  refused(' '.repeat(1048576)+JSON.stringify(inventory),'--commercial-reconcile');
+  const unlisted = checkRoster(databaseUrl,scope,inventory.sources,false);
+  assert.ok(Object.values(unlisted).every(row => row.missingFromScope === 1 && row.total === 0));
+  const batch = Array.from({length:101}, (_,i) => ({kind:'fixedFee',sourceId:String(i)}));
+  assert.equal(checkRoster(databaseUrl,scope,batch,false).fixedFee.missingFromScope,101);
   const absent = routingCommand(databaseUrl, JSON.stringify(inventory));
   assert.equal(absent.status, 2, absent.stderr);
   const {sampledAt:routingTime, ...report} = JSON.parse(absent.stdout);
@@ -114,6 +125,27 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await client.query('rollback to savepoint check_monitor_permissions');
     await client.query('reset role');
 
+    // A column grant can succeed even when the table policy hides every
+    // failure. An incomplete snapshot must not look like an empty queue.
+    for (const [table, read] of [
+      ...['integration_event_logs','notification_delivery_attempts','invoice_export_alert_outbox',
+        'invoice_export_operational_alert_attempts','invoice_export_notice_producer_failures',
+        'invoice_export_notice_failures'].map(table => [table,readDeliveryHealth]),
+      ...['fixed_fee_risk_dispatch','po_risk_dispatch','retainer_risk_dispatch',
+        'service_margin_risk_dispatch'].map(table => [table,readCommercialRiskHealth]),
+    ]) {
+      await client.query('savepoint filtered');
+      await client.query('alter table public.'+table+' enable row level security');
+      await client.query('set local role '+role);
+      assert.equal((await client.query('select row_security_active($1::text) active',['public.'+table])).rows[0].active,true);
+      await assert.rejects(read(client), {message:'Incomplete delivery monitoring snapshot'});
+      await client.query('rollback to savepoint filtered');
+    }
+    await client.query('set local role '+role);
+    assert.equal((await readDeliveryHealth(client)).notificationFailures15m,2);
+    assert.deepEqual((await readCommercialRiskHealth(client)).queues,queues);
+    await client.query('reset role');
+
     // Keep the queue reader restricted. A separate synthetic operator can read
     // the inputs, but a filtered inventory must never produce a success.
     const operator = 'coverage_reader_' + randomBytes(8).toString('hex');
@@ -122,6 +154,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await client.query('alter table public.commercial_engagements enable row level security');
     await client.query('set local role ' + operator);
     assert.equal((await client.query("select row_security_active('public.commercial_engagements') active")).rows[0].active,true);
+    await client.query('savepoint roster');
+    await assert.rejects(reconcileCommercialSources(client,inventory), error =>
+      error.code === '42501' && error.message.includes('row-level security'));
+    await client.query('rollback to savepoint roster');
     await assert.rejects(checkCommercialCoverage(client,scope), error =>
       error.code === '42501' && error.message.includes('row-level security'));
   } finally {
