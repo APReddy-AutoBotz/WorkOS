@@ -58,6 +58,10 @@ The [account menu](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-ro
 
 Operators can [check the full stored inventory](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) for missing policies and unavailable recipients. The command returns counts without disclosing identities or commercial values. Existing selected checks remain available.
 
+## Recovered delivery signals
+
+Delivery monitoring rejects incomplete row visibility across all ten input tables. The restore rehearsal now checks both integration and notification failures, the observation window and queue state. [Verify restored delivery monitoring](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring).
+
 ## Database transport check
 
 Operators can [verify PostgreSQL transport](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) with the connection plan. The handover check requires a verified client connection and an encrypted session at PostgreSQL.

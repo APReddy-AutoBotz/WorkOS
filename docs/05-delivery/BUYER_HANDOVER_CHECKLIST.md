@@ -72,6 +72,7 @@ For [commercial read access](RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commerci
 - [ ] Verified recipient loss, restoration, retry and provider receipts in the approved environment. Record the support and recovery owners, alert escalation route and the last successful exercise.
 - [ ] Backup schedule, retention, encryption, restore owner and RPO/RTO approved.
 - [ ] Restore rehearsal completed against the accepted release. Retain the [connection plan and database settings](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) for the target topology and rolling replacement.
+- [ ] Compare [delivery and queue monitoring after restore](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring) with known failures, the sample window and the intended monitoring account. Confirm a filtered read produces an unavailable alert.
 - [ ] Migration, rollback/roll-forward and incident procedures rehearsed.
 - [ ] Provider/integration health, retries and failure ownership verified.
 

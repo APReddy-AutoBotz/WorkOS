@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {seedDeliverySignals, verifyRecoveredSignals} from './support/recovered-delivery-signals.mjs';
 import {verifyRestoredArchive} from './support/postgres-archive-recovery.mjs';
 import {verifyConnectionBudget} from './support/database-capacity.mjs';
 import {commercialFixture, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences,
@@ -41,6 +42,7 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
     contractId = saved.body.id;
   });
   const sourceEvidence = await readContractCreationEvidence(source.pool,contractId);
+  const sampled = await seedDeliverySignals(source.pool);
   const profile = {skills:[{skill:'Synthetic recovery skill',proficiency:'Experienced'}],certifications:[],availabilityNote:null};
   if (historical082p) {
     await source.pool.query(`insert into workforce_capability_versions(id,organization_id,legal_entity_id,employee_id,sequence,contract_version,
@@ -49,6 +51,7 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
   }
   await verifyRestoredArchive(source,historical082p ? '082p archive recovery' : 'Commercial contract recovery',async target => {
     await verifyConnectionBudget(target);
+    await verifyRecoveredSignals(target.pool, sampled);
     assert.deepEqual(await readContractCreationEvidence(target.pool,contractId),sourceEvidence);
     await target.pool.query(`insert into user_permission_grants(user_id,permission_key)
       select $1,unnest($2::text[]) on conflict do nothing`,[identities.reader.id,['audit.view','reports.export']]);

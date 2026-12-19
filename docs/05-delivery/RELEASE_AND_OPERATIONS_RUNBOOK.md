@@ -947,6 +947,14 @@ In Permission Settings, select the legal entity, the account and an active role 
 
 If the permission change response is interrupted, use the refreshed role matrix and account preview to review the current state. If Permission Settings cannot load current access, use **Reload Permission Settings** before making changes.
 
+## Verify restored delivery monitoring
+
+Run `npm run test:delivery-health` and `npm run test:restore` against disposable synthetic infrastructure. The rehearsal preserves a recent failure, an expired failure and a success for both integrations and notifications through current and historical archive recovery. Check results against the database sample time. Failures older than 15 minutes leave the live counters but remain in history.
+
+After an authorized isolated restore, keep outbound workers disabled. Run `node server/delivery-health.mjs` and `node server/delivery-health.mjs --commercial-risk` with the intended monitoring account. Reconcile failure counts with the retained events and all four queues with the verified recovery point. Never infer successful delivery from empty queues.
+
+Active row filtering on any input to a sample makes the command return exit 1 and withhold the report. Alert on that outcome and missing samples. Confirm the approved monitoring connection and column grants with the database owner. Do not disable policies or grant broad privileges to clear an alert. If rolling back, keep operations on hold until an independent reconciliation confirms visibility. Preserve attempt history and separately record the buyer's recovery objectives.
+
 ## Delivery monitoring
 
 Use **Test Send** in Notification Center to check the chosen recipient. Read the result for each attempted channel, including channels enabled by the recipient's preferences. A Graph acceptance confirms the provider accepted the request. Mock delivery is simulated. If the request is refused, check the current scope and module releases. If the reply is lost, inspect delivery history and provider evidence before sending again. The application submits each test once.
