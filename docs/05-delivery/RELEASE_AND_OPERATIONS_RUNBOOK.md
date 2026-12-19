@@ -1334,6 +1334,14 @@ Reproduce with locked `npm ci`; `npm run typecheck`; `npm run lint`; `npm run bu
 
 Rollback is a code-only revert of the viewer/service/navigation/two GET projections/tests/docs. No migration, data conversion, audit or mutation behavior changes. Catalog mutation, calendar edit/retire/import/export/assignment, historical/future exploration, readiness updates, blocked role-removal security repair, grants, credentials and formal review/release acceptance remain outside this increment. Keep the dependent PR Draft and unmerged; successful engineering verification is not Ready/merge/deployment authority.
 
+## Check the onboarding CSV examples
+
+Run `npm run test:import-templates` before handing over the [five sample files](../../templates/import). It checks the column order and width of every example. The employee sheet uses reserved addresses, the basic Employee role and empty credential and identity fields. Discard older copies with shifted columns. A project manager job title grants no access.
+
+Use the examples to prepare a separate file. Replace sample identifiers with references in the selected organization and legal entity. Confirm the manager and director records first. New accounts require an initial password through the controlled onboarding process. Keep live files out of Git and the release bundle. Review the server dry run before applying any rows.
+
+If verification fails, withhold the examples and regenerate the package from a corrected revision. Replacing a sample has no effect on saved batches. Reconcile any earlier apply against its original audit trail.
+
 ## Synthetic integrated import-to-audit acceptance
 
 For job role definition changes, an authorized deployment auditor can inspect the creation, edit or deactivation under `RoleDefinition` in deployment audit history. Application rollback preserves recorded events.
