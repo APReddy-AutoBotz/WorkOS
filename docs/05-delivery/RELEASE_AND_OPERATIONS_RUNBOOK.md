@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Invoice draft read recovery
+
+Use **Load drafts and available items** after a failed register read. An empty draft list describes what the current account can see. It says nothing about the number of unbilled items. If inspection loses the draft, reload before choosing again. If access changes, verify the active role, legal entity, permissions and worker scope before reloading. Avoid expanding the reviewer’s role to make a draft visible.
+
+After a lost write response, keep the request ID and use **Read original invoice draft receipt**. If that read fails, check the same receipt again. Do not submit another creation, reservation or cancellation while the first result is uncertain.
+
+Run `node tests/invoice-draft-journey-browser-smoke.mjs` with a disposable test database and the locked Chromium build. Verify a failed register read offers reload, an unavailable inspection removes the old selection, and failed receipt lookup retains recovery without a second write. To roll back the guidance, revert the UI change through review and rebuild. Preserve all batches and receipts.
+
 ## Late organization labels
 
 Run `npm run test:standard-profile-browser` with a disposable PostgreSQL database and the locked browser. Hold the organization terminology response while selecting daily entry without saving or filtering Data Quality. Release the labels and verify the navigation text changes while the choice and focus remain. Expect one settings read and only the initial and filtered report requests. Confirm a real scope switch still clears prior state in the capture and report journeys.

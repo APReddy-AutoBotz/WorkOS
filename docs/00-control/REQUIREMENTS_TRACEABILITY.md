@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Invoice draft read recovery
+
+WOS-INV-001/002, WOS-IAM-005, WOS-NFR-REL-005 and WOS-NFR-UX-001/005. [Invoice draft review](../../src/components/InvoiceDraftWorkspace.tsx) distinguishes an empty scope, failed reads, unavailable drafts and uncertain writes. The [browser journey](../../tests/invoice-draft-journey-browser-smoke.mjs) exercises register and receipt outages, lost access, a missing draft, manual reload and exactly one retained creation. See the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#invoice-draft-read-recovery).
+
 ## Late organization labels
 
 WOS-TIM-001, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-PERF-003/004. [Application layout](../../src/components/Layout/AppLayout.tsx) preserves the entry mode editor and Data Quality during same-session terminology updates. [Standard browser tests](../../tests/standard-profile-browser-performance.mjs) delay labels and verify the selected values, focus, request counts and usability times. See the [operations check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#late-organization-labels).

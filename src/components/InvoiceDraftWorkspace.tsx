@@ -83,10 +83,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     setItemId(next);
     setItemReason('');
   };
-  const clear = (message: string) => {
-    ++generation.current;
-    context.current = null;
-    inFlight.current = false;
+  const clearReview = () => {
     setBatches([]);
     setBatchNext(null);
     setRegister([]);
@@ -99,6 +96,13 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     setSelected('');
     setDetail(null);
     resetItem();
+    setConfirmedChoice(null);
+  };
+  const clear = (message: string) => {
+    ++generation.current;
+    context.current = null;
+    inFlight.current = false;
+    clearReview();
     resetDraft();
     setPending(null);
     setBusy(false);
@@ -123,7 +127,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
       window.removeEventListener('storage', check);
     };
   }, []);
-  const run = async (fn: (c: RateContext) => Promise<void>) => {
+  const run = async (operation: 'load' | 'inspect' | 'more' | 'write' | 'receipt', fn: (c: RateContext) => Promise<void>) => {
     if (inFlight.current) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
@@ -138,14 +142,38 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     context.current = c;
     inFlight.current = true;
     setBusy(true);
-    setNotice('');
+    setNotice(operation === 'load' ? 'Loading drafts and available items…'
+      : operation === 'inspect' ? 'Checking the selected draft…'
+      : operation === 'more' ? 'Loading more records…' : '');
     try {
       await fn(c);
-    } catch {
-      if (mounted.current && generation.current === n)
-        setNotice(
-          'The operation could not be confirmed. Read the original receipt if offered; otherwise reload.',
-        );
+      if (mounted.current && generation.current === n && operation !== 'write' && operation !== 'receipt')
+        setNotice('');
+    } catch (error) {
+      if (!mounted.current || generation.current !== n) return;
+      const status = error instanceof ApiClientError ? error.status : 0;
+      if (!isRateContextCurrent(c)) {
+        clear('Account, role or scope changed. Unsent invoice draft inputs were cleared.');
+      } else if (operation === 'write') {
+        setNotice('The change could not be confirmed. Check the original receipt before continuing.');
+      } else if (operation === 'receipt') {
+        if (status === 401 || status === 403) {
+          clearReview();
+          resetDraft();
+          setNotice('Receipt access could not be confirmed. Check your role and scope before checking the original receipt again.');
+        } else {
+          setNotice('The original receipt is unavailable. Check the receipt again before making another change.');
+        }
+      } else if (status === 401 || status === 403) {
+        clear('Invoice access could not be confirmed. Check your role and scope, then reload.');
+      } else if (operation === 'inspect' && status === 404) {
+        clearReview();
+        setNotice('This invoice draft is no longer available. Reload the list to choose another draft.');
+      } else {
+        setNotice(operation === 'inspect' ? 'The draft could not be inspected. Try inspecting it again.'
+          : operation === 'more' ? 'More records could not be loaded. Try again.'
+          : 'Invoice drafts or available items could not be loaded. Try loading them again.');
+      }
     } finally {
       if (mounted.current && generation.current === n) {
         inFlight.current = false;
@@ -154,7 +182,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     }
   };
   const load = () =>
-    void run(async (c) => {
+    void run('load', async (c) => {
       setLoaded(false);
       setConfirmedChoice(null);
       setDetail(null);
@@ -178,7 +206,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     });
   const moreBatches = () => {
     if (!batchNext) return;
-    void run(async (c) => {
+    void run('more', async (c) => {
       const x = await invoiceDrafts.list(c, batchNext);
       setBatches((old) => [...old, ...x.batches]);
       setBatchNext(x.nextAfter);
@@ -186,7 +214,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
   };
   const moreItems = () => {
     if (!registerNext) return;
-    void run(async (c) => {
+    void run('more', async (c) => {
       const x = await tmBillingEligibility.register(c, registerNext);
       setRegister((old) => [...old, ...x.items]);
       setRegisterNext(x.nextAfter);
@@ -194,7 +222,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
   };
   const moreMilestones = () => {
     if (!milestoneNext) return;
-    void run(async (c) => {
+    void run('more', async (c) => {
       const x = await milestoneBilling.register(null, c, milestoneNext);
       if (!x.batchSupport) throw Error('Milestone batch support changed');
       setMilestones((old) => [...old, ...x.items]);
@@ -205,7 +233,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     if (!selected) return;
     resetItem();
     setDetail(null);
-    void run(async (c) => {
+    void run('inspect', async (c) => {
       const x = await invoiceDrafts.inspect(selected, c, canCancel);
       const charges=isContractCharge(x.batch.sourceType) && x.batch.state==='Draft' && canPrepare
         ? await availableCharges(x.batch,c) : null;
@@ -215,7 +243,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
   };
   const perform = (op: InvoiceDraftOperation) => {
     if (pending) return;
-    void run(async (c) => {
+    void run('write', async (c) => {
       setPending(op);
       try {
         await invoiceDrafts.run(op, c);
@@ -250,7 +278,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
   };
   const reconcile = () => {
     if (!pending) return;
-    void run(async (c) => {
+    void run('receipt', async (c) => {
       await invoiceDrafts.run(pending, c, true);
       if (pending.type === 'batch') resetDraft();
       resetItem();
@@ -400,7 +428,10 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
           <button type="button" disabled={busy || !!pending} onClick={load}>
             Load drafts and available items
           </button>
-          {notice && <p role="status">{notice}</p>}
+          <div role="status" aria-atomic="true">
+            {notice && <p className="rounded-lg bg-bg-secondary px-3 py-2 text-sm text-heading">{notice}</p>}
+            {!notice && loaded && !batches.length && <p>No invoice drafts are visible in the current scope.</p>}
+          </div>
           {pending && (
             <div>
               <p>
@@ -516,7 +547,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                 Retained draft
                 <select
                   aria-label="Invoice draft"
-                  disabled={busy || !!pending}
+                  disabled={busy || !!pending || !batches.length}
                   value={selected}
                   onChange={(e) => {
                     setSelected(e.target.value);
@@ -630,7 +661,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                         </select>
                       </label>
                       {isContractCharge(detail.batch.sourceType)
-                        ? chargeNext && <button type="button" onClick={()=>void run(async c=>{
+                        ? chargeNext && <button type="button" onClick={()=>void run('more', async c=>{
                           const page=await availableCharges(detail.batch,c,chargeNext);
                           setChargeItems(old=>[...old,...page.items]);setChargeNext(page.nextAfter);
                         })}>{detail.batch.sourceType==='MANAGED_SERVICE_PERIOD'?'More available fixed-period charges':detail.batch.sourceType==='MANAGED_SERVICE_UNIT'?'More available service charges':detail.batch.sourceType==='RETAINER_PERIOD'?'More available retainer charges':'More available installments'}</button>
