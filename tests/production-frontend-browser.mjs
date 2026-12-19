@@ -153,6 +153,11 @@ async function verifyStartupRecovery(browser,origin,provider) {
   const retry = page.getByRole('button',{name:'Try again'});
   const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
   let gateway = 504, config = provider, reads = 0, configs = 0, release;
+  let brands = 0;
+  await page.route('**/api/organization-setup/login-brand',route=>{
+    brands++;
+    return brands===1 ? route.fulfill({status:504}) : route.fulfill({json:{productName:'Recovered Portal'}});
+  });
   const starts = [];
   page.on('request',request=>{
     if (request.url().includes('/api/auth/entra/start') || request.method()!=='GET') starts.push(request.method());
@@ -193,6 +198,7 @@ async function verifyStartupRecovery(browser,origin,provider) {
   await retry.waitFor({timeout:5000});
   await clock.fastForward(60000);
   assert.deepEqual([reads,configs],[5,5]);
+  assert.equal(brands,1);
   assert.equal(await enter.count(),0);
 
   config=provider;
@@ -206,9 +212,40 @@ async function verifyStartupRecovery(browser,origin,provider) {
   await clock.fastForward(3000);
   await enter.waitFor({timeout:5000});
   release();
+  await page.getByText('Recovered Portal',{exact:true}).waitFor({timeout:5000});
+  assert.equal(await page.title(),'Recovered Portal');
   await clock.fastForward(60000);
   assert.deepEqual([reads,configs],[7,7]);
+  assert.equal(brands,2);
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
+
+  // Even when the brand response arrives last, never block entry or retry indefinitely.
+  await page.unroute('**/api/organization-setup/login-brand');
+  await page.context().addCookies([{name:'display_preference',value:'compact',url:origin}]);
+  for (const [status,expected] of [[502,2],[403,1],[200,1]]) {
+    const responses=[];
+    let releaseBrand;
+    const hold=new Promise(resolve=>{releaseBrand=resolve;});
+    await page.route('**/api/organization-setup/login-brand',async route=>{
+      const req=route.request();
+      responses.push([req.method(),await req.headerValue('cookie'),await req.headerValue('authorization')]);
+      await hold;
+      return route.fulfill({status,json:{}});
+    });
+    await page.reload();
+    await enter.waitFor({timeout:5000});
+    await enter.focus();
+    assert.equal(await page.title(),brand);
+    const finished=page.waitForResponse(r=>r.url().endsWith('/login-brand') && responses.length===expected,{timeout:5000});
+    releaseBrand();
+    await finished;
+    await clock.fastForward(60000);
+    assert.deepEqual(responses,Array(expected).fill(['GET',null,null]));
+    assert.equal(await page.title(),brand);
+    assert.ok(await enter.evaluate(el=>el===document.activeElement));
+    await page.unroute('**/api/organization-setup/login-brand');
+  }
+  assert.deepEqual([reads,configs],[10,10]);
   assert.deepEqual(starts,[]);
   await page.close();
 }

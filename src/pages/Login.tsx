@@ -23,18 +23,30 @@ const roles: { role: UserRole; icon: any; color: string; desc: string }[] = [
 
 export const Login = () => {
   const [,refreshBrand] = useState(0);
+  const [ready,setReady] = useState(false);
+  const [brandGatewayError,setBrandGatewayError] = useState(false);
+  const onReady = React.useCallback(() => setReady(true),[]);
+  // Either response can arrive first. Only a verified sign-in path unlocks one retry.
+  const retryBrand = ready && brandGatewayError;
   React.useLayoutEffect(() => {
-    let active = true;
-    applyRuntimeBrand();
-    refreshBrand(v => v+1);
-    void fetch('/api/organization-setup/login-brand',{credentials:'omit'})
-      .then(response => response.ok ? response.json() : null)
+    const controller = new AbortController();
+    const {signal} = controller;
+    if (!retryBrand) {
+      applyRuntimeBrand();
+      refreshBrand(v => v+1);
+    }
+    void fetch('/api/organization-setup/login-brand',{signal,credentials:'omit',redirect:'error',cache:'no-store'})
+      .then(response => {
+        if (!signal.aborted && !retryBrand && (response.status === 502 || response.status === 504))
+          setBrandGatewayError(true);
+        return response.ok ? response.json() : null;
+      })
       .then(brand => {
-        if (active && brand) { applyRuntimeBrand(brand); refreshBrand(v => v+1); }
+        if (!signal.aborted && brand) { applyRuntimeBrand(brand); refreshBrand(v => v+1); }
       }).catch(() => {});
-    return () => { active = false; };
-  },[]);
-  return frontendEnv.VITE_APP_MODE === 'production' ? <ProductionLogin /> : <LocalLogin />;
+    return () => controller.abort();
+  },[retryBrand]);
+  return frontendEnv.VITE_APP_MODE === 'production' ? <ProductionLogin onReady={onReady} /> : <LocalLogin />;
 };
 
 const LocalLogin = () => {
