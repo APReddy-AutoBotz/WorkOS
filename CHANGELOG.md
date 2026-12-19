@@ -10,6 +10,10 @@ Import / Export stops before preview when column names repeat or are missing, a 
 
 Operators can [check the reviewed steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) for every notification event and leakage signal. Missing rows now fail verification even when two checks share the same test.
 
+## Pilot source reconciliation
+
+The source scan rejects the three retired employee example rows even under another filename. An offline operator check accounts for the original import results and seven additional files without reintroducing any sample data. [Verify historical import results](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-historical-import-results).
+
 ## Employee import examples
 
 The [onboarding examples](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples) now align the employee fields with all 22 columns. Both examples use reserved addresses and the basic Employee role.

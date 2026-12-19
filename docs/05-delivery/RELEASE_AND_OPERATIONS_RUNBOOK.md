@@ -60,6 +60,16 @@ node scripts/verify-acceptance-jobs.mjs "$EVIDENCE_DIRECTORY/reporting-jobs.json
 
 Require 13 successful jobs, the reviewed step digest, 26 distinct successful steps, all 13 event and policy pairs, five reporting and integration groups and ten leakage signals. Check that each linked test ran under the cited parent step. The verifier checks the reviewed pairings and step results. It cannot infer which assertions ran inside a step. Repeat the review if any source, step or scope changes. If a citation is incorrect, withdraw the affected evidence and correct the record through review. Retain the original receipt. No database rollback is required.
 
+## Verify historical import results
+
+Use a restricted WorkOS clone containing the retained objects for [the original import](https://github.com/APReddy-AutoBotz/WorkOS/commit/590bc6a6d28ac185e4c4a0dd486649f3a8c9cc60). From the current checkout run `node scripts/verify-source-import.mjs`. The command reads local commercial Git objects only. Missing objects or a mismatch stop verification. Do not check out historical examples into a pilot. The original PR branch is outside the squash ancestry.
+
+Confirm 125 additions, including 118 matching manifest results and seven named files beyond the manifest targets. Of the 118, 62 result hashes differ from their recorded source hashes. None of the additions match the 82 distinct excluded payloads. The three withdrawn employee rows must match the blocked fingerprints. Changed manifest, missing file, substitute result and extra path checks run in memory.
+
+Run `npm run test:bootstrap-scan -- --self-test` and `node tests/import-template-smoke.mjs` on the proposed build. Withhold the package on a match or scan failure. Replace stale handover copies with the validated templates and repeat the checks. The retired-row check covers intact lines, including line-ending changes and surrounding whitespace, within the scanner roots. Edited or re-encoded records still require review.
+
+Keep the historical content decision and reference write history open in [#3](https://github.com/APReddy-AutoBotz/WorkOS/issues/3). Neither matching bytes nor a read-only checkout proves both claims. A rollback must retain the distribution hold until equivalent manual checks pass. No data conversion is involved.
+
 ## Verify source scan coverage
 
 From a complete, stable checkout, run `node scripts/scan-bootstrap.mjs --self-test` before `npm run build`. Retain the revision, exit status, file count, exclusion counts and frontend build result. The source check needs no reference repository or credentials. It reads the six declared trees plus named configuration, build and specification files. Each required tree must contain a regular file. Missing, unreadable, linked or unsupported inputs fail the check.
