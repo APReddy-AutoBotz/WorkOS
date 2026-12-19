@@ -1,3 +1,4 @@
+import {SetupChecklist} from '../components/admin/SetupChecklist';
 import {ExchangeRatesPanel, type RateDeparture} from './ExchangeRatesPanel';
 import {contrastAgainstWhite, isAccessibleAccent, minimumAccentContrast} from '../../shared/brand-colors.mjs';
 import {ProfileDepartureReview} from '../components/admin/ProfileDepartureReview';
@@ -20,7 +21,7 @@ type EditorState = {
   draft?: OrganizationProfile;
   message?: string;
 };
-type ReadinessState = {status: 'loading' | 'ready' | 'error'; value?: OrganizationSetupReadiness};
+type ReadinessState = {status: 'loading' | 'ready' | 'error' | 'denied'; value?: OrganizationSetupReadiness};
 const buttonClass = 'rounded-xl border border-slate-300 px-4 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
 const inputClass = 'mt-1 block w-full min-w-0 rounded-lg border border-slate-300 bg-white p-3 text-heading focus-visible:outline focus-visible:outline-2 disabled:bg-slate-100';
 const safeError = (error: unknown, saving: boolean) => {
@@ -90,12 +91,11 @@ export const OrganizationProfileEditor = () => {
     setReadiness({status: 'loading'});
     void adminService.getOrganizationSetupReadinessForProfile(owner.context).then(value => {
       if (discardStale(owner) || request !== readinessRequest.current) return;
-      if (value.organizationId !== owner.context!.scope.organizationId
-        || value.legalEntityId !== owner.context!.scope.legalEntityId
-        || value.authority !== 'persisted-server-state') throw new Error('Readiness scope did not match');
       setReadiness({status: 'ready', value});
-    }).catch(() => {
-      if (!discardStale(owner) && request === readinessRequest.current) setReadiness({status: 'error'});
+    }).catch(error => {
+      if (discardStale(owner) || request !== readinessRequest.current) return;
+      const denied = error instanceof ApiClientError && [401, 403].includes(error.status);
+      setReadiness({status: denied ? 'denied' : 'error'});
     });
   };
 
@@ -342,16 +342,17 @@ export const OrganizationProfileEditor = () => {
     </form>}
     {owned && state.context && <div key={state.generation}><ExchangeRatesPanel context={state.context} generation={state.generation}
       onReview={setRateReview} current={() => current(state)} /></div>}
-    {owned && <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6" aria-labelledby="profile-readiness-title">
+    {owned && <section className="admin-readiness mt-6" aria-labelledby="profile-readiness-title">
       <h2 id="profile-readiness-title" className="text-lg font-bold">Organization setup readiness</h2>
       <p className="mt-1 text-sm text-slate-600">Separate server-derived checks for the selected organization and legal entity. Saving a profile does not mark other sections complete.</p>
       {readiness.status === 'loading' && <p role="status" className="mt-3">Loading setup readiness…</p>}
-      {readiness.status === 'error' && <p role="status" className="mt-3">Setup readiness could not be loaded. Profile editing is independent.</p>}
-      {readiness.status === 'ready' && readiness.value && <dl className="mt-4 grid gap-3 sm:grid-cols-2">
-        {Object.entries(readiness.value.checks).map(([key, complete]) => <div className="rounded-lg border border-slate-200 p-3" key={key}>
-          <dt className="capitalize">{key.replaceAll('_', ' ')}</dt><dd className="font-semibold">{complete ? 'Configured' : 'Required'}</dd>
-        </div>)}
-      </dl>}
+      {readiness.status === 'denied' && <p role="status" className="mt-3">Setup access could not be confirmed. Check your settings access.</p>}
+      {readiness.status === 'error' && <div className="mt-3 space-y-3">
+        <p role="status">Setup readiness could not be loaded. Profile editing is independent.</p>
+        <button type="button" className="btn-secondary min-h-11 px-4" disabled={state.status !== 'ready'}
+          onClick={() => {resetBackendCheck(); refreshReadiness(state);}}>Retry setup checks</button>
+      </div>}
+      {readiness.status === 'ready' && readiness.value && <SetupChecklist report={readiness.value} />}
     </section>}
   </div>;
 };

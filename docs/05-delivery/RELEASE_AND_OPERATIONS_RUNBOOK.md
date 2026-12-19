@@ -68,6 +68,12 @@ The scanner verifies the [import manifest](../00-control/SOURCE_IMPORT_MANIFEST.
 
 On failure, restore missing inputs from the reviewed source, remove unexpected links from the proposed change or resolve the flagged content through review. Investigate any manifest change against [provenance](../../PROVENANCE.md) before changing a pin. A previous scanner can miss files. If a tooling rollback is necessary, hold release until coverage is verified. No database or runtime rollback is required.
 
+## Verify scoped report discovery
+
+Open Reports Center or Import / Export → Data Exports. Check the displayed organization and legal entity before downloading. Search and category choices narrow the list of authorized reports. They do not filter rows inside the CSV. Use the arrow keys to change category or Reset filters to return focus to search.
+
+Run `npm run test:project-import-ui-browser` with the browser fixture server. Verify the category list omits inaccessible reports, the controls pause during a download, and an export receipt remains visible after filtering. Changing scope clears the filters and receipt. On an uncertain outcome check the original scope's export history before retrying. Reverting the catalog UI leaves export authorization, audit records and schema unchanged.
+
 ## Verify a native controller review
 
 1. Run `node .github/scripts/test-workos-continuous-controller.cjs` from the reviewed checkout. Require a clean read-only controller validation run for changes to the controller, its policy or workflows.
@@ -145,6 +151,14 @@ In the approval workspace, load delegation configuration. Choose the account and
 To revoke a grant, supply the reason on its history row, choose Review revocation and verify the original ID. Confirm revocation ends future use. Previous decisions stay in history. If the response is interrupted, read the exact operation before retrying. An account or scope change requires a fresh load.
 
 Use `npm run test:named-delegation-journey` with disposable PostgreSQL and Chromium. Also verify budget, commercial and invoice approval journeys. Roll back the frontend bundle to restore the previous submission flow. Preserve recorded grants, revocations and receipts.
+
+## Verify organization setup checks
+
+Under Administration or Organization Profile, confirm the organization and legal entity. Use Show required only to focus on missing prerequisites. The progress bar always counts all twelve checks. Each recommendation describes what to inspect. Confirm the actual cause before changing permissions, periods or configuration. Passing these checks alone does not authorize deployment.
+
+If a report is incomplete, inconsistent or from a different scope, the checklist stays hidden. Use Retry setup checks to read it again without saving an edit. For denied access, confirm the active role and settings permission first. After a scope change, reopen the intended entity.
+
+Run `npm run test:organization-profile`, the profile browser fixture and the PostgreSQL settings journey. Confirm malformed results stay hidden, a retry preserves the draft and filtering does not save. No migration. If the presentation needs rollback, retain both service checks and withhold setup confirmation until validation passes.
 
 ## Verify rejection review
 
@@ -2609,6 +2623,12 @@ When rolling back to an application that predates threshold routing, use the com
 Save the exact server preview as a proposal, then submit it. Saving prompts the proposer and the assigned source owner or project manager. Submission alerts the first assigned reviewer. The proposer and owner receive any rejection with its protected decision reference. The notice receipt retains the event identity, transition sequence and message template version. Recipients of the same event share its identity. The proposer separately adopts the approved amendment from the same workspace. Scope, current ownership, policy version and source checks run before decisions and adoption. A revised source or policy requires a new preview and proposal.
 
 For rollback, retain migration `151_wos06_budget_amendment_approvals.sql`, its policy, draft, decision and notification evidence, and the amendment approval links. Before returning to an earlier application, use a compatible version to record an authorized disabling policy for each affected source. Include the exact migration file in the older build, verify readiness and rehearse direct amendment behavior for opted-out sources. Keep a compatible reader available for protected approval evidence during the rollback window.
+
+## Verify the contract directory
+
+Use a synthetic contract with an effective version and append a future version with a new name and amount. In Commercial drafting compare both values and start dates against the scoped workspace response for the displayed date. An absent current version must stay empty. Never substitute the latest amount. The directory shows contract values, not an invoice or earned amount.
+
+Find the contract by its earlier name, inspect it by keyboard and return to the selected row. With a filter hiding that row, return should reach the search box. Clear the search to see all loaded records. Confirm search adds no requests or changes to draft fields. Run `test:commercial-drafting-browser` in browser CI and `test:commercial-drafting-journey` against disposable PostgreSQL. If values differ, suspend review, preserve the scoped evidence and restore the previously verified UI. No database rollback is needed.
 
 ## Contract term publication reviews
 

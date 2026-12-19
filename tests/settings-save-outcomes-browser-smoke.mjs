@@ -165,6 +165,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await progress.getAttribute('value'),String(checks.filter(Boolean).length));
    assert.equal(await progress.getAttribute('max'),String(checks.length));
    assert.equal(await setup.getByRole('listitem').count(),checks.length);
+   const missing = checks.filter(value=>!value).length;
+   assert.ok(missing>0 && missing<checks.length);
+   await setup.getByRole('listitem').first().getByText('Required',{exact:true}).waitFor();
+   const requiredOnly = setup.getByRole('checkbox',{name:'Show required only'});
+   await requiredOnly.check();
+   assert.equal(await setup.getByRole('listitem').count(),missing);
+   assert.equal(await progress.getAttribute('max'),String(checks.length));
+   assert.equal(await high.inputValue(),'116');
+   await requiredOnly.uncheck();
+   assert.equal(await setup.getByRole('listitem').count(),checks.length);
+   assert.equal(saveCount,0);
    assert.equal(await page.getByRole('link',{name:'Edit organization profile'}).count(),1);
    assert.equal(await page.getByText(/99\.98%|Reset Demo Dataset|Shared Visibility|Push Notifications/).count(),0);
    const nav=page.getByRole('navigation',{name:'Administration sections'});

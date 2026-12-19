@@ -815,6 +815,7 @@ try {
   await page.getByRole('button', {name: 'Data Exports'}).click();
   const reportList = page.getByRole('region', {name:'Available reports'});
   const reportButton = reportList.getByRole('button',{name:'Download Employee Master Export CSV',exact:true});
+  const reportSearch = reportList.getByRole('searchbox',{name:'Find reports'});
   const verifyCatalog = async () => {
     await reportButton.waitFor();
     assert.equal(await reportList.getByRole('combobox').count(),0,'no unimplemented format choices');
@@ -830,6 +831,26 @@ try {
           && (el.tagName !== 'BUTTON' || rect.height >= 44);
       })), true, 'report list fits at ' + width);
     }
+    await page.setViewportSize({width:320,height:760});
+    await reportSearch.fill('  CAPACITY ');
+    assert.equal(await reportList.getByRole('listitem').count(),1);
+    await reportButton.waitFor();
+    await reportList.getByText('Planning',{exact:true}).first().click();
+    await reportList.getByText('No matching reports',{exact:true}).waitFor();
+    await reportList.getByRole('button',{name:'Reset filters'}).click();
+    assert.equal(await reportSearch.evaluate(el => el === document.activeElement),true);
+    const allReports = reportList.getByRole('radio',{name:'All',exact:true});
+    await allReports.focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await reportList.getByRole('listitem').count(),1);
+    assert.equal(await reportList.getByRole('radio',{name:'Governance'}).count(),0);
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await allReports.isChecked(),true);
+    await reportSearch.fill('client master');
+    await reportList.getByText('No matching reports',{exact:true}).waitFor();
+    await reportSearch.press('Escape');
+    await reportButton.waitFor();
+    assert.equal(await reportList.getByRole('listitem').count(),4);
     await page.setViewportSize({width:1100,height:900});
   };
   await verifyCatalog();
@@ -847,6 +868,7 @@ try {
   await page.getByRole('button',{name:'Bulk Imports'}).click();
   await page.getByRole('button',{name:'Data Exports'}).click();
   assert.equal(await reportButton.getAttribute('aria-busy'), 'true');
+  assert.equal(await reportSearch.isDisabled(),true);
   assert.equal(await reportList.getByRole('button',{disabled:true}).count(),4);
   await reportList.getByRole('button').nth(1).evaluate(el => el.click());
   assert.deepEqual(exportPaths,['/api/reports/employee-directory/export']);
@@ -892,6 +914,9 @@ try {
   assert.equal(await reportList.getByRole('alert').count(),0);
   assert.equal(catalogueDownloads.length, 1, 'only the new-scope export reaches the browser');
   assert.equal(exportPaths.length,4);
+  await reportSearch.fill('worklog audit');
+  await reportList.getByRole('status').filter({hasText:'Download started for employees.csv'}).waitFor();
+  assert.equal(await reportButton.count(),0);
   await page.evaluate(() => {
     const user = JSON.parse(sessionStorage.getItem('workos_session'));
     sessionStorage.setItem('workos_session',JSON.stringify({...user,permissions:['reports.export']}));
