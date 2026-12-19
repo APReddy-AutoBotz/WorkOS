@@ -14,6 +14,14 @@ Run `node tests/data-quality-export-browser-smoke.mjs` with a disposable test da
 
 Stopping the browser read does not guarantee that a running database query has ended. Investigate repeated delays using service readiness and request timings. Never retry an audited export automatically. Revert the report change through review and rebuild the frontend if needed. No database rollback is required.
 
+## Worklog setup
+
+1. As a settings manager, select the intended legal entity and open Administration. Under Organization setup readiness, check Worklog entry separately from the checklist count. If verification fails, retry the read or check access and scope. Do not infer that modes are missing.
+2. In a disposable entity with no version, follow **Set up worklog entry**. Choose the approved views, save once and reload to verify the new version. Following the link alone must never create a version. Daily and weekly entry share a weekly submission.
+3. Reopen Administration and confirm the saved views. Test a separate employee submission and reviewer decision before acceptance. After an uncertain save, inspect the retained version and audit before any further action.
+
+To roll back the UI, revert and rebuild the frontend. No schema or permission changes are involved. To restore previously enabled views, an authorized operator can append the prior selection. Preserve the history. An installation with no prior version cannot return to that state through the editor.
+
 ## Sign-in recovery
 
 Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. A production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger three additional checks after 3, 8 and 16 seconds. Leaving the page cancels outstanding checks. The browser does not keep the host awake between visits.

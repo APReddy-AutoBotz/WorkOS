@@ -8,6 +8,10 @@ Employees can jump from reviewer feedback to a visible hours field by day, assig
 
 Slow reads now show a stop option. Reviewers can reload the same selection after cancellation or a timeout. The report withholds results and CSV export until a fresh response is verified.
 
+## Worklog setup
+
+Administration shows whether employees can enter hours, with a link to enable daily or weekly entry. The editor explains how both views share one weekly approval and preserves previous versions.
+
 ## Sign-in recovery
 
 When a gateway times out during startup, the production sign-in screen explains the delay and retries the readiness checks up to three times. Microsoft sign-in remains a user action.

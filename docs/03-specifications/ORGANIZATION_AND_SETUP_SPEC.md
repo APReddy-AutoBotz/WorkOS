@@ -42,6 +42,8 @@ Application navigation, including Back, requires a decision for unsaved profile 
 
 ## Guided setup
 
+After verifying organization setup access, Administration reads the saved worklog entry modes for the same legal entity. Show an explicit setup action if no version exists. A failed or denied read must never be treated as an empty configuration. Keep entry modes separate from the server checklist count. Only an explicit save in the mode editor may change the configuration.
+
 Readiness is server-derived from completed records and validated provider/configuration state, not client checkboxes. Sections include organization, legal entity, calendars/periods, roles/initial users, identity, imports, commercial defaults, notifications and production controls.
 
 ## Authorization and audit

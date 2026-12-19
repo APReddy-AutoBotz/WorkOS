@@ -8,6 +8,8 @@ Phase 2 adds [bounded sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RU
 
 Portfolio review keeps the global plan in the totals row. Regional selection adds the corresponding plan beside weekly actuals. The [portfolio review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-review) cover staffing exceptions and role navigation. Release and buyer acceptance remain separate decisions.
 
+Administration checks [worklog setup](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#worklog-setup) for the selected entity. The saved entry modes and the organization checklist are separate server reads. An employee submission and a reviewer decision still require independent verification.
+
 ## Launch acceptance checkpoint
 
 **Formal acceptance covers 72% of the [programme weight](PROGRAM_CHARTER.md#10-weighted-programme-plan).** Four workstreams remain open. Buyer acceptance and the Gate D release decision are outstanding.
