@@ -1,5 +1,40 @@
 # WorkOS Release and Operations Runbook
 
+## Verify a pilot deployment
+
+Use this sequence for a dedicated Compose project and database before admitting pilot users. Keep traffic and outbound delivery suspended. The commands below use Bash, the two release Compose files and a protected environment file. Use the same project name and environment throughout. Keep credentials, scope identifiers, responses and logs in restricted storage.
+
+1. Complete the [pre-deployment checklist](#pre-deployment-checklist). Confirm the approved origin, target database, restore point, named database operator, ingress policy and maintenance window. Stop if the target is ambiguous. Use production runtime settings with local login disabled. Set `WORKOS_RELEASE_ENVIRONMENT` to the agreed `pilot`, `uat` or `staging` namespace. Changing this value on an existing deployment changes the module release scope.
+2. Verify [source lineage](#verify-historical-import-results), [current source coverage](#verify-source-scan-coverage), the [integrated revision](#verify-an-integrated-candidate) and the [installed image](#verifying-the-tested-container). Set `WORKOS_RELEASE_IMAGE` to the verified local Docker image ID. Independently set `REVISION` to the full tested Git SHA, `SCOPE` to the expected namespace and `ORIGIN` to the exact HTTPS origin without a trailing slash. The command compares these values with the container configuration. It cannot establish image provenance by itself.
+3. Start the database and run the controlled migration. Check the migration container's image ID and exit code before continuing.
+
+```bash
+set -eu
+release() { docker compose --project-name "${PROJECT:?}" --env-file .env.production -f compose.yaml -f compose.release.yaml "$@"; }
+release config --quiet
+release up -d --wait db
+release up --no-build --no-deps --exit-code-from migrate migrate
+test "$(docker inspect --format '{{.Image}} {{.State.ExitCode}}' "$(release ps --all --quiet migrate)")" = "${WORKOS_RELEASE_IMAGE:?} 0"
+```
+
+4. A fresh database has **no session lifetime** after migration. The named operator must [register the agreed duration](#configuring-session-lifetime) once and verify the audit entry. On upgrade, compare the existing value. Never replace it automatically. Run the app image once without starting the listener. The read-only check requires the exact migration set, file checksums and configured session policy. Unknown, missing, changed or historically unverified checksums require investigation. Never manufacture checksums. Keep older deployments with unverified rows on hold for independent review.
+
+```bash
+release run --rm --no-deps -T app node server/pilot-check.mjs --before-start "${REVISION:?}" "${SCOPE:?}" "${ORIGIN:?}"
+release up --no-build --no-deps --wait --wait-timeout 120 app
+test "$(docker inspect --format '{{.Image}}' "$(release ps --quiet app)")" = "$WORKOS_RELEASE_IMAGE"
+```
+
+5. For each entity obtain the [protected approved inventory](#verify-the-approved-commercial-source-list) and its independently approved lowercase SHA-256 digest. Supply the exact bytes on stdin, including original line endings. Use a separate file and digest per scope. The replica must be able to reach its HTTPS origin through the managed proxy with normal certificate verification. Repeat for every replica if running more than one. Keep a separate external vantage point for client access and identity testing.
+
+```bash
+release exec -T app node server/pilot-check.mjs --running "$REVISION" "$SCOPE" "$ORIGIN" "${APPROVED_SHA256:?}" < "${INVENTORY_FILE:?}"
+```
+
+Exit 1 means unavailable evidence. The reported stage identifies where to investigate. Exit 2 means routing discrepancies and a hold. Exit 0 in running mode records a sample. It does not approve delivery or release. Verify the receipt's commit, scope, digest, counts and times against the change record. The routing, delivery and queue reads share a read-only repeatable snapshot. The listener and HTTPS origin must return uncached liveness, readiness and matching build and schema details, available identity discovery and HTTP 401 for anonymous employee access. No login or message is sent.
+
+Compare the [monitoring sample](#delivery-monitoring) with agreed failure and queue thresholds and obtain delivery, named-user and [role evidence](#verify-pilot-invoice-read-access). Discovery alone cannot validate credentials. Retain the operator, UTC time, image IDs and decision separately. On any failed check keep sign-in and dispatch suspended, preserve evidence and follow [rollback guidance](#rollback-and-roll-forward). Removing this check requires equivalent manual evidence. There is no schema change.
+
 ## Verify an integrated candidate
 
 Use this check for a squash on main while the GitHub evidence is available. Keep the [Gate C record](../00-control/engineering-candidate.json) unchanged. The release engineer prepares a separate JSON file in restricted storage with the same fields, `integration` set to `squash`, the numeric CI `attempt` and the reviewed `jobDigest`. Record the main push as `testedMerge`. Pin the downloaded ZIP, its artifact ID, length, SHA-256, expected image configuration digest and the record checksum in the independent handover log. Check that checksum before use.
@@ -1315,11 +1350,13 @@ Verify and load the selected CI release archive as described in [Verifying the t
 docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml config --quiet
 ```
 
-For a first install or schema upgrade, take and verify the buyer-owned database backup first. The `migrate` service waits for PostgreSQL, takes the advisory migration lock, applies ordered migrations and records checksums for newly applied files. The app starts only after that service succeeds, then performs an idempotent migration check before accepting requests.
+For a first install or schema upgrade, take and verify the buyer-owned backup. Start the database and migration service separately and check the migration exit code and image. Before starting the app, [register or confirm the audited session lifetime](#configuring-session-lifetime). For staging, UAT and pilot deployments follow the [full pilot sequence](#verify-a-pilot-deployment). In production retain the production namespace and verify the migration ledger, lifetime and identity configuration with the authorized operator before starting the app. The pilot command intentionally rejects the production namespace.
+
+For the production namespace use the release Compose files with the appropriate project name. Run the first block in the [deployment sequence](#verify-a-pilot-deployment) to start the database and migration service. The migration command waits on the advisory lock and records checksums. After successful migration, policy verification and the deployment owner's approval, use the same shell function to start the app. Startup repeats its idempotent migration check.
 
 ```sh
-docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml up --no-build -d app
-docker compose --env-file .env.production -f compose.yaml -f compose.release.yaml ps --all
+release up --no-build --no-deps --wait --wait-timeout 120 app
+release ps --all
 ```
 
 Record the app and migration container image IDs alongside the verifier receipt. Inspect each service container with `docker container inspect --format '{{.Image}}' <container-id>` and compare its result with `WORKOS_RELEASE_IMAGE`. Confirm the migration service exited successfully, then check app readiness and the tested revision.

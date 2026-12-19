@@ -13,7 +13,7 @@
     "preview": "node scripts/preview-frontend.mjs",
     "clean": "rm -rf dist",
     "lint": "node scripts/lint.mjs",
-    "test:release-baseline": "node --test tests/release-baseline-smoke.mjs && node --test tests/integrated-candidate-smoke.mjs && node --test tests/workflow-documentation-smoke.mjs",
+    "test:release-baseline": "node --test tests/release-baseline-smoke.mjs && node --test tests/integrated-candidate-smoke.mjs && node --test tests/pilot-check-smoke.mjs && node --test tests/workflow-documentation-smoke.mjs",
     "test:requirements": "node --import tsx tests/requirements-smoke.mjs",
     "test:access": "node --import tsx tests/access-control-smoke.mjs",
     "test:ess": "node --import tsx tests/ess-hub-smoke.mjs",

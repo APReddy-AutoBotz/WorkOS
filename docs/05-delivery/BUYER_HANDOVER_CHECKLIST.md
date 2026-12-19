@@ -17,6 +17,7 @@ A handover is complete only when product evidence and buyer-owned environment de
 - [ ] Database, session/OIDC, email/collaboration and integration credentials configured without sharing in source.
 - [ ] Rotation, revocation and break-glass procedures agreed.
 - [ ] Production demo data, shortcuts, fallback and shared accounts disabled.
+- [ ] Record the [pilot deployment checks](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment) against the verified local image, migration and app container IDs. Confirm the named operator recorded the session policy before startup. Retain each approved inventory digest, replica and proxy observation, routing and monitoring decision, and any hold in restricted storage.
 
 ## 3. Organization, identity and access
 

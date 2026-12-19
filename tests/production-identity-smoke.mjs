@@ -461,9 +461,11 @@ try {
   if (process.env.WORKOS_TEST_PRODUCTION_IMAGE) {
     const build = await fetchWithTimeout(`${serviceOrigin}/api/health/build`, {}, 1000);
     assert.equal(build.status,200);
-    const {commit,migrationLevel} = await build.json();
+    const {commit,migrationLevel,version} = await build.json();
     assert.equal(commit,process.env.GITHUB_SHA,'running image must report the packaged revision');
     assert.ok(migrationLevel,'running image must report an installed migration');
+    const {verifyServing} = await import('../server/pilot-check.mjs');
+    await verifyServing(serviceOrigin,{commit,migrationLevel,version});
     const page = await fetchWithTimeout(serviceOrigin, {}, 1000);
     assert.equal(page.status,200);
     assertBrowserHeaders(page);

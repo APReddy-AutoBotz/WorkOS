@@ -14,6 +14,8 @@
 | Open | WOS-07 | 6% | Verify scoped reporting, mandatory recipients and provider delivery on the selected release. |
 | Open | WOS-08, WOS-09 | 12% | Verify security, operations and recovery on the selected release, then complete role UAT and Gate D. |
 
+The [pilot deployment procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment) checks the selected revision, migration ledger, session lifetime, serving endpoints and routing snapshot. Actual identity, provider, monitoring and role acceptance remain environment decisions.
+
 ### Release decisions
 
 1. **Gate C integration.** [#839](https://github.com/APReddy-AutoBotz/WorkOS/pull/839) merged as [`21c729c5`](https://github.com/APReddy-AutoBotz/WorkOS/commit/21c729c5319557b68adf2c581559b3351ed1fbdd). The [13 main jobs](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50108237914) and offline archive verification passed. Keep the [source record](engineering-candidate.json) with the [verification instructions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-engineering-archive).
@@ -39,6 +41,7 @@ The following procedures cover the integrated changes and subsequent review work
 | PostgreSQL capacity | [Verify PostgreSQL connection capacity](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) |
 | Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) · [Verify reporting and integration evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) |
 | Report discovery | [Verify scoped report discovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery) |
+| Pilot deployment | [Verify a pilot deployment](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment) |
 | Pilot source reconciliation | [Verify historical import results](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-historical-import-results) |
 | Source integrity | [Verify source scan coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-source-scan-coverage) · [Import evidence](../../PROVENANCE.md#6-import-evidence) |
 | Notification center | [Review protected delivery history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) |

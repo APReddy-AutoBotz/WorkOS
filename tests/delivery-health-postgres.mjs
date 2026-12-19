@@ -1,10 +1,58 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {verifyLedger} from '../server/pilot-check.mjs';
 import {spawnSync} from 'node:child_process';
 import {readDeliveryHealth, readCommercialRiskHealth} from '../server/delivery-health.mjs';
 import {checkRoster, coverageSummary, routingCommand} from './support/check-risk-routing.mjs';
 import {checkCommercialCoverage, checkCommercialRouting, reconcileCommercialSources} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
 import {withCommercialDatabase, migrateCommercialDatabase} from './support/commercial-drafting-test.mjs';
+
+async function verifyPilotPreflight(pool,databaseUrl) {
+  // Use only the disposable database. A fresh install needs a separate audited
+  // decision before the API may start. The verifier cannot register one.
+  const build = 'c'.repeat(40);
+  const origin = 'https://pilot.example.test';
+  const preflight = (hours = '8') => spawnSync(process.execPath,[
+    'server/pilot-check.mjs','--before-start',build,'pilot',origin,
+  ],{encoding:'utf8',timeout:20000,env:{
+    PATH:process.env.PATH, SystemRoot:process.env.SystemRoot,
+    NODE_ENV:'production', APP_MODE:'production', APP_VERSION:'0.0.0', BUILD_SHA:build,
+    WORKOS_RELEASE_ENVIRONMENT:'pilot', DATABASE_URL:databaseUrl, PGSSLMODE:'disable',
+    IDENTITY_PROVIDER:'entra', ENTRA_TENANT_ID:randomUUID(), ENTRA_CLIENT_ID:randomUUID(),
+    ENTRA_CLIENT_SECRET:randomBytes(32).toString('hex'), API_SESSION_SECRET:randomBytes(32).toString('hex'),
+    API_SESSION_TTL_HOURS:hours, LOCAL_LOGIN_ENABLED:'false', APP_URL:origin,
+    ENTRA_REDIRECT_URI:origin + '/api/auth/entra/callback',
+  }});
+  const hold = (result, stage) => {
+    assert.equal(result.status,1);
+    assert.equal(result.stdout,'');
+    assert.deepEqual(JSON.parse(result.stderr),{error:'PILOT_CHECK_UNAVAILABLE',stage});
+  };
+  hold(preflight(),'session-policy');
+  assert.equal((await pool.query('select * from deployment_session_policy')).rowCount,0);
+  await pool.query('insert into deployment_session_policy(lifetime_ms) values(28800000)');
+  hold(preflight('4'),'session-policy');
+  const ready = preflight();
+  assert.equal(ready.status,0,ready.stderr);
+  const report = JSON.parse(ready.stdout);
+  assert.equal(report.result,'preflight-passed');
+  assert.equal(report.commit,build);
+  assert.equal(report.ledger.checked,(await pool.query('select id from schema_migrations')).rowCount);
+  assert.equal((await pool.query("select id from audit_logs where action='SetSessionLifetime'")).rowCount,1);
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    for (const value of [null,'0'.repeat(64)]) {
+      await client.query('update schema_migrations set checksum=$1 where id=$2',[value,report.ledger.migrationLevel]);
+      await assert.rejects(verifyLedger(client));
+    }
+    await client.query('delete from schema_migrations where id=$1',[report.ledger.migrationLevel]);
+    await assert.rejects(verifyLedger(client));
+  } finally {
+    await client.query('rollback');
+    client.release();
+  }
+}
 
 function cli(databaseUrl, ...args) {
   return spawnSync(process.execPath, ['server/delivery-health.mjs', ...args], {
@@ -38,6 +86,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(missingRiskSchema.stdout, '');
   assert.deepEqual(JSON.parse(missingRiskSchema.stderr), {error: 'DELIVERY_HEALTH_UNAVAILABLE'});
   await migrateCommercialDatabase(pool);
+  await verifyPilotPreflight(pool,databaseUrl);
   const empty = coverageSummary(databaseUrl,scope);
   assert.equal(empty.complete,false);
   assert.ok(Object.values(empty.counts).every(row=>row.total===0));
