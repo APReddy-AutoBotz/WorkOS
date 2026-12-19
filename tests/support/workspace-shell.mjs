@@ -37,7 +37,8 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
       assert.equal(response.status(), 200);
       const json = await response.json();
       await held;
-      await route.fulfill({response, json: {...json, terms: {...json.terms, worklog: 'activity record'}}});
+      await route.fulfill({response, json: {...json, terms: {...json.terms, worklog: 'activity record',
+        employee:'practitioner', teamLead:'review lead', regionalOwner:'area owner', project:'delivery'}}});
     });
     await page.goto(url + '/timesheets');
     const header = page.getByRole('banner').first();
@@ -69,6 +70,46 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
     }
     await account.click();
     await header.getByText('Signed in as', {exact: true}).waitFor();
+    if (!admin) {
+      const roles = header.getByRole('group', {name:'Active role'});
+      const selected = roles.getByRole('button', {name:'Practitioner', exact:true});
+      const lead = roles.getByRole('button', {name:'Review Lead', exact:true});
+      await selected.waitFor();
+      assert.equal(await selected.getAttribute('aria-pressed'), 'true');
+      await roles.getByRole('button', {name:'Area Owner', exact:true}).waitFor();
+      await roles.getByRole('button', {name:'Delivery Manager', exact:true}).waitFor();
+      for (const width of [320, 768, 1280]) {
+        await page.setViewportSize({width,height:844});
+        const box = await roles.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width, 'Role controls stay in the viewport');
+        assert.ok(await roles.evaluate(el => el.scrollWidth <= el.clientWidth));
+      }
+      let finish;
+      const response = new Promise(resolve => { finish = resolve; });
+      const calls = [];
+      await page.route('**/api/auth/switch-role', async route => {
+        calls.push(route.request().postDataJSON());
+        await response;
+        await route.fulfill({status:403, json:{error:'synthetic internal diagnostic'}});
+      });
+      try {
+        await lead.press('Enter');
+        await roles.getByRole('status').waitFor();
+        await roles.getByRole('button', {name:'Delivery Manager', exact:true}).press('Enter');
+      } finally {
+        finish();
+      }
+      await header.getByRole('alert').filter({hasText:/confirm your active role/i}).waitFor();
+      assert.deepEqual(calls, [{role:'TeamLead'}]);
+      assert.equal(await header.getByText(/synthetic internal diagnostic/).count(), 0);
+      assert.ok(await account.evaluate(el => document.activeElement === el));
+      await account.press('Enter');
+      await roles.waitFor();
+      assert.equal(await roles.getByRole('button', {pressed:true}).count(), 0);
+      assert.ok(await roles.getByRole('button').evaluateAll(items => items.every(item => item.getAttribute('aria-disabled') === 'true')));
+      assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('workos_session')).role), 'Employee');
+      await page.setViewportSize({width:768,height:844});
+    }
     await page.keyboard.press('Escape');
     assert.equal(await header.getByText('Signed in as', {exact: true}).count(), 0);
     await opener.click();
@@ -87,6 +128,20 @@ export async function verifyWorkspaceShell({browser, url, identities, request, t
     await page.getByRole('button', {name: 'Collapse navigation'}).click();
     assert.deepEqual(await nav.getByRole('link').evaluateAll(items => items.map(item => item.title)), names);
     await page.getByRole('button', {name: 'Expand navigation'}).click();
+    if (!admin) {
+      await page.route(terminology, async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        await route.fulfill({response,json:{...json,terms:{...json.terms,
+          employee:'review lead',teamLead:'Review Lead',worklog:'daily record'}}});
+      });
+      await page.goto(url + '/timesheets');
+      await nav.getByRole('link', {name:'My Daily Record', exact:true}).waitFor();
+      await account.click();
+      const roles = header.getByRole('group', {name:'Active role'});
+      await roles.getByRole('button', {name:'Employee', pressed:true}).waitFor();
+      await roles.getByRole('button', {name:'Team lead', pressed:false}).waitFor();
+    }
     await page.unrouteAll({behavior: 'wait'});
     assert.deepEqual(errors, []);
     await page.close();

@@ -39,6 +39,23 @@ for (const [fileName, expectedHeaders] of Object.entries(requiredHeaders)) {
   const headers = headerLine.split(',');
   assert.deepEqual(headers, expectedHeaders, `${fileName} headers must match import contract`);
   assert.ok(rows.length >= 1, `${fileName} should include at least one example row`);
+  for (const [index, line] of rows.entries()) {
+    const location = `${fileName} row ${index + 2}`;
+    // Keep the shipped examples simple enough to inspect in a plain text editor.
+    assert.ok(!line.includes('"'), `${location} must contain only unquoted example cells`);
+    const cells = line.split(',');
+    assert.equal(cells.length, headers.length, `${location} needs one cell per column`);
+    if (fileName !== 'employees-template.csv') continue;
+    const employee = Object.fromEntries(headers.map((key, i) => [key, cells[i]]));
+    assert.ok(/^[a-z0-9._-]+@example\.test$/.test(employee.email), `${location} needs a synthetic address`);
+    assert.ok(['true', 'false'].includes(employee.utilizationEligible), `${location} needs an eligibility flag`);
+    assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(employee.joiningDate), `${location} needs a joining date`);
+    assert.ok(employee.status === 'Active', `${location} needs an active status`);
+    assert.ok(employee.roles === 'Employee', `${location} must use the basic role only`);
+    for (const field of ['initialPassword', 'entraObjectId', 'teamsUserId']) {
+      assert.ok(employee[field] === '', `${location} must leave ${field} empty`);
+    }
+  }
 }
 
 console.log(JSON.stringify({
