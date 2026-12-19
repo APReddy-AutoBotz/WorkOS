@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Late organization labels
+
+Run `npm run test:standard-profile-browser` with a disposable PostgreSQL database and the locked browser. Hold the organization terminology response while selecting daily entry without saving or filtering Data Quality. Release the labels and verify the navigation text changes while the choice and focus remain. Expect one settings read and only the initial and filtered report requests. Confirm a real scope switch still clears prior state in the capture and report journeys.
+
+To roll back, revert this frontend change and rebuild. The previous layout can discard in-progress selections on a late label refresh. There is no database change.
+
 ## Returned work navigation
 
 1. Submit a synthetic week with hours on multiple days. Have a separate reviewer send it back with a reason. Reload as the employee and verify the reason and day, project, entry number and hours for each populated cell in view.

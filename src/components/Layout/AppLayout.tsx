@@ -15,7 +15,10 @@ export const AppLayout = ({ children, onSignOut }: AppLayoutProps) => {
   // These pages subscribe to label changes in place. Keep the remount boundary
   // for settings editors with request leases tied to a mount and other routes.
   // RuntimeTerminology still resets the entire subtree for a new owner.
-  const liveLabels = ['/', '/dashboard', '/pm-workspace', '/admin', '/timesheets', '/timesheets/approval', '/reports/utilization']
+  const liveLabels = [
+    '/', '/dashboard', '/pm-workspace', '/admin', '/admin/work-capture-modes',
+    '/timesheets', '/timesheets/approval', '/reports/utilization', '/reports/data-quality',
+  ]
     .some(path => matchPath(path, location.pathname));
   const mainRef = useRef<HTMLElement | null>(null);
   const drawer = useRef<HTMLDialogElement>(null);

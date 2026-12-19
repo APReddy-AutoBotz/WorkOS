@@ -1,5 +1,7 @@
 # Reporting and Analytics Specification
 
+When organization labels arrive late in an unchanged session, Data Quality keeps its issue filter, focus and verified results. The label update alone must not trigger another report request. Existing access and scope invalidation still apply.
+
 The overview reports the arithmetic mean of the measured worker percentages and discloses both measured and total eligible worker counts. Measurement requires a qualifying approved week and positive expected weekly hours. With no measured workers the average and current exception count are unavailable.
 
 **Operations dashboard.** Weekly actual uses the compatibility report for the active scope. It averages the worker percentages for approved billable hours divided by configured weekly hours, with the UTC cutoff shown alongside coverage. Count a worker once across the portfolio and once in each distinct primary or mapped region. An unavailable plan does not erase measurable hours. The governed selected-period report uses its own effective capacity and inclusion rules. A missing report, a denied read and zero measured workers have distinct presentations.

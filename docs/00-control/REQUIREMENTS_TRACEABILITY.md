@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Late organization labels
+
+WOS-TIM-001, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-PERF-003/004. [Application layout](../../src/components/Layout/AppLayout.tsx) preserves the entry mode editor and Data Quality during same-session terminology updates. [Standard browser tests](../../tests/standard-profile-browser-performance.mjs) delay labels and verify the selected values, focus, request counts and usability times. See the [operations check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#late-organization-labels).
+
 ## Returned work navigation
 
 WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting returned work and keyboard access in `src/pages/MyTimesheet.tsx`. `tests/work-capture-role-journey-browser-smoke.mjs` checks focus, invalid drafts, exact hours, no writes from navigation and retained decisions. `tests/work-approval-journey-browser-smoke.mjs` covers the withdrawal and reload path. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation).
