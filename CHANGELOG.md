@@ -2,6 +2,8 @@
 
 ## Workspace accents
 
+Record retention groups each category with its days, hold reference and review outcome. Notification controls fit narrow displays.
+
 Dashboard labels, summary cards and selected controls follow the organization's primary accent. Figures remain in the heading color. Project view buttons now announce their names and selected state. See [visual verification](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-accents).
 
 ## Client deployment report
