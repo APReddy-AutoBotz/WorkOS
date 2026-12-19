@@ -817,7 +817,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByRole('button', { name: 'Load drafts and available items' }).click();
           return [await body(a), await body(r)];
         };
+        const loadButton = ui.getByRole('button', { name: 'Load drafts and available items' });
+        const receiptButton = ui.getByRole('button', { name: 'Read original invoice draft receipt' });
+        const readOnlyWrites = [];
+        const countWrites = req => {
+          if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith(route + '/')) readOnlyWrites.push(req.method());
+        };
+        p.on('request', countWrites);
+        const failOnce = (path, status) => p.route('**' + path, intercepted =>
+          intercepted.fulfill({ status, json: { error: 'Synthetic unavailable source' } }), { times: 1 });
+        await failOnce(b + '/register', 503);
+        await loadButton.click();
+        await ui.getByText('Invoice drafts or available items could not be loaded. Try loading them again.').waitFor();
+        assert.equal(await ui.getByLabel('Invoice draft', { exact: true }).count(), 0);
+        assert.equal(await receiptButton.count(), 0);
         let list = await load();
+        await ui.getByText('No invoice drafts are visible in the current scope.').waitFor();
+        assert.deepEqual(readOnlyWrites, []);
+        p.off('request', countWrites);
         assert.equal(list[1].items.length, 1);
         await ui.getByLabel('Invoice engagement').selectOption(roots.engagement.id);
         await ui.getByLabel('Invoice period start').fill(fx.today);
@@ -854,6 +871,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await ui.getByRole('button', { name: 'Create invoice Draft' }).click();
         await confirmed;
         await ui.getByText(/may still be in flight/).waitFor();
+        await failOnce(route + '/receipts/batch/' + created.batch.requestId, 503);
+        await receiptButton.click();
+        await ui.getByText('The original receipt is unavailable. Check the receipt again before making another change.').waitFor();
+        assert.ok(await loadButton.isDisabled());
+        await failOnce(route + '/receipts/batch/' + created.batch.requestId, 403);
+        await receiptButton.click();
+        await ui.getByText('Receipt access could not be confirmed. Check your role and scope before checking the original receipt again.').waitFor();
+        assert.equal(await ui.getByLabel('Invoice draft reason').count(), 0);
+        assert.ok(await loadButton.isDisabled());
+        assert.ok((await ui.innerText()).includes(created.batch.requestId));
         const receipt = wait(route + '/receipts/batch/' + created.batch.requestId);
         await ui.getByRole('button', { name: 'Read original invoice draft receipt' }).click();
         assert.equal((await body(receipt)).batch.id, created.batch.id);
@@ -994,6 +1021,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(await review.count(), 0);
         assert.equal(detail.lines[0].id, line.line.id);
         assert.equal(detail.total.amount, '125.15');
+        p.on('request', countWrites);
+        await ui.getByLabel('Invoice engagement').selectOption(roots.engagement.id);
+        await ui.getByLabel('Invoice draft reason').fill('Separate unfinished draft');
+        for (const [status, message] of [
+          [404, 'This invoice draft is no longer available. Reload the list to choose another draft.'],
+          [403, 'Invoice access could not be confirmed. Check your role and scope, then reload.'],
+        ]) {
+          await failOnce(route + '/batches/' + created.batch.id + '?forCancellation=true', status);
+          await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+          await ui.getByText(message).waitFor();
+          assert.equal(await ui.getByLabel('Invoice draft', { exact: true }).count(), 0);
+          assert.equal(await receiptButton.count(), 0);
+          assert.ok(!(await ui.innerText()).includes('125.15'));
+          await load();
+          assert.equal(await ui.getByLabel('Invoice draft reason').inputValue(),
+            status === 404 ? 'Separate unfinished draft' : '');
+          await ui.getByLabel('Invoice draft', { exact: true }).selectOption(created.batch.id);
+          await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+          await ui.getByText(/Retained lines 1/).waitFor();
+        }
+        assert.deepEqual(readOnlyWrites, []);
+        p.off('request', countWrites);
         await p.evaluate(() => window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
         await ui
           .getByText('Account, role or scope changed. Unsent invoice draft inputs were cleared.')
