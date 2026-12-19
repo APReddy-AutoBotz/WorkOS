@@ -2,6 +2,8 @@
 
 ## Verify production sign-in
 
+On an unbranded deployment, check the default mark in a fresh tab, on the sign-in screen and in both navigation widths. Check light and dark browser chrome. Verify that a configured logo, compact mark and favicon each take precedence on their intended surface. Confirm the configured name fits a phone screen and is announced only once beside the image. If needed, restore the prior frontend bundle and refresh cached icons. No brand configuration or database changes are needed.
+
 Build with `VITE_APP_MODE=production` as in the release image. If set, `APP_MODE` takes precedence during the frontend build and must agree. Use the registered HTTPS origin on desktop and mobile. The production page shows the configured brand and no username, password, role selector or test shortcuts. Only a ready database, current migrations, available identity discovery and an enabled Entra configuration with the exact callback origin permit the sign-in link. The link opens the fixed same-origin start route. The server remains responsible for authentication.
 
 Run `node tests/production-frontend-browser.mjs` with Chromium in the test checkout. Check a mismatched callback, unexpected start route, unavailable provider, a successful retry, keyboard focus and a failed callback. Confirm `node tests/development-frontend-browser.mjs` still exercises local development access. On the deployed system verify the named-user redirect and callback separately. If the retry keeps failing, check [deployment readiness](#verify-a-pilot-deployment), public origin, Entra configuration, module release state and proxy behavior. Suspend access until resolved. Roll back the complete image and keep local login disabled.

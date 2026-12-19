@@ -51,6 +51,29 @@ try {
   await signIn.waitFor();
   assert.equal(await page.title(), brand);
   assert.equal(await page.locator('#workos-favicon').getAttribute('href'), deploymentIcon);
+  // Exercise the deployed SVG at browser-tab, compact navigation and sign-in sizes.
+  const mark = page.locator('img[src="'+deploymentIcon+'"]');
+  await mark.waitFor();
+  assert.equal(await mark.getAttribute('alt'),'');
+  const samples = await mark.evaluate(async image => {
+    await image.decode();
+    return [16,28,44].map(size => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image,0,0,size,size);
+      const pixels = ctx.getImageData(0,0,size,size).data;
+      let ink = 0;
+      for (let i=0; i<pixels.length; i+=4) {
+        if (pixels[i+3]>127 && pixels[i+1]<180) ink++;
+      }
+      return {size, ink, corner:pixels[3]};
+    });
+  });
+  for (const {size,ink,corner} of samples) {
+    assert.ok(ink > size*size*0.2, 'mark must remain visible at '+size+'px');
+    assert.equal(corner,0, 'mark must have a transparent margin');
+  }
   assert.equal(await signIn.evaluate(el => getComputedStyle(el).textTransform), 'uppercase');
   await page.route('**/api/organization-setup/login-brand',route=>route.fulfill({json:{
     productName:'Synthetic Buyer Portal',logoUrl:'/workos-mark.svg?buyer',faviconUrl:'/workos-mark.svg?buyer-icon'}}));
@@ -58,6 +81,7 @@ try {
   await page.waitForFunction(()=>document.title==='Synthetic Buyer Portal');
   assert.equal(await page.locator('#workos-favicon').getAttribute('href'),'/workos-mark.svg?buyer-icon');
   await page.locator('img[src="/workos-mark.svg?buyer"]').first().waitFor();
+  assert.equal(await mark.count(),0);
   const retry = page.getByRole('button',{name:'Try again'});
   const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
   const local = page.locator('form, input, [autocomplete="current-password"]');

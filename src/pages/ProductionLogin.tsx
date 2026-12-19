@@ -76,8 +76,8 @@ export function ProductionLogin() {
       <div className="flex min-w-0 flex-col items-center justify-center px-6 py-12 sm:px-12">
         <section className="w-full max-w-[404px] [overflow-wrap:anywhere]" aria-labelledby="access-title">
           <div className="mb-14 flex items-center gap-3">
-            <img src={productConfig.logoUrl} className="h-11 max-w-[45%] object-contain" alt=""/>
-            <span className="text-xl font-bold tracking-tight text-heading">{productConfig.productName}</span>
+            <img src={productConfig.logoUrl} className="h-11 w-auto max-w-[45%] shrink-0 object-contain" alt=""/>
+            <span className="min-w-0 text-2xl font-bold leading-tight tracking-tight text-heading [overflow-wrap:anywhere]">{productConfig.productName}</span>
           </div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Sign in</p>
           <h1 id="access-title" className="mt-3 text-[2rem] leading-tight sm:text-4xl">Welcome back</h1>
