@@ -125,6 +125,27 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     await client.query('rollback to savepoint check_monitor_permissions');
     await client.query('reset role');
 
+    // A column grant can succeed even when the table policy hides every
+    // failure. An incomplete snapshot must not look like an empty queue.
+    for (const [table, read] of [
+      ...['integration_event_logs','notification_delivery_attempts','invoice_export_alert_outbox',
+        'invoice_export_operational_alert_attempts','invoice_export_notice_producer_failures',
+        'invoice_export_notice_failures'].map(table => [table,readDeliveryHealth]),
+      ...['fixed_fee_risk_dispatch','po_risk_dispatch','retainer_risk_dispatch',
+        'service_margin_risk_dispatch'].map(table => [table,readCommercialRiskHealth]),
+    ]) {
+      await client.query('savepoint filtered');
+      await client.query('alter table public.'+table+' enable row level security');
+      await client.query('set local role '+role);
+      assert.equal((await client.query('select row_security_active($1::text) active',['public.'+table])).rows[0].active,true);
+      await assert.rejects(read(client), {message:'Incomplete delivery monitoring snapshot'});
+      await client.query('rollback to savepoint filtered');
+    }
+    await client.query('set local role '+role);
+    assert.equal((await readDeliveryHealth(client)).notificationFailures15m,2);
+    assert.deepEqual((await readCommercialRiskHealth(client)).queues,queues);
+    await client.query('reset role');
+
     // Keep the queue reader restricted. A separate synthetic operator can read
     // the inputs, but a filtered inventory must never produce a success.
     const operator = 'coverage_reader_' + randomBytes(8).toString('hex');
