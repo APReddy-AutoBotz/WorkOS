@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Returned work navigation
+
+WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting returned work and keyboard access in `src/pages/MyTimesheet.tsx`. `tests/work-capture-role-journey-browser-smoke.mjs` checks focus, invalid drafts, exact hours, no writes from navigation and retained decisions. `tests/work-approval-journey-browser-smoke.mjs` covers the withdrawal and reload path. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation).
+
 ## Data Quality read recovery
 
 WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [report](../../src/pages/DataQuality.tsx) bounds the wait for a verified page. The [review scenarios](../../tests/support/data-quality-review.mjs) exercise keyboard cancellation, the deadline, late responses, filter preservation, workspace changes and withholding export.

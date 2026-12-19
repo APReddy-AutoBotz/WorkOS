@@ -1,5 +1,7 @@
 # WorkOS implementation status
 
+The [returned worklog check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation) covers navigation from feedback through correction and resubmission. Hosted acceptance with separate employee and reviewer sessions remains open.
+
 The [Data Quality recovery check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#data-quality-read-recovery) covers slow reports and late responses. It does not certify data accuracy or grant release acceptance.
 
 Phase 2 adds [bounded sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery). The production browser test simulates a slow gateway, invalid configuration and recovery. Hosted role acceptance still requires named identities.

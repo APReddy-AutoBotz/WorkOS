@@ -329,7 +329,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const withdrawalReceipt=recovery.getByRole('region',{name:'Timesheet withdrawal receipt',exact:true});
             await withdrawalReceipt.getByText(reason,{exact:true}).waitFor();
             await recovery.getByRole('button',{name:'Reload timesheet to edit',exact:true}).click();
-            await w.getByText('Timesheet Sent Back for Correction',{exact:true}).waitFor();
+            await w.getByRole('heading',{name:'Returned for correction',exact:true}).waitFor();
             await w.getByRole('button',{name:'Load retained history',exact:true}).click();
             const history=w.getByRole('region',{name:'Retained work history',exact:true});
             await history.getByText(/Cancelled .*Governed requester withdrawal/).waitFor();
