@@ -2,8 +2,8 @@ import {categoryContext} from '../../shared/work-category.mjs';
 import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
 import { UnsavedWorkReview } from '../components/UnsavedWorkReview';
 import {WorkCategory} from '../components/WorkCategory';
-import {WeeklyQuickEntry} from '../components/WeeklyQuickEntry';
-import type {AssignedWork, EntrySuggestion} from '../services/weeklyAssistant';
+import {WeeklyQuickEntry, type ReviewedEntry} from '../components/WeeklyQuickEntry';
+import type {AssignedWork} from '../services/weeklyAssistant';
 import {captureCategoryContext,workCategoryService,type CategoryDay} from '../services/workCategories';
 import {WorkSourceIdentity} from '../components/WorkSourceIdentity';
 import {normalizeWorkSourceIdentity,workSourceIdentityIsValid} from '../../shared/work-source-identity.mjs';
@@ -450,13 +450,16 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const addRow = (type: WorkType = 'Project Work') => {
     if (editable()) setRows([...rows, emptyRow(type, assignedProjects[0])]);
   };
-  const applyQuickEntries = (items: EntrySuggestion[]) => {
+  const applyQuickEntries = (items: ReviewedEntry[]) => {
     if (!editable() || isFutureWeek || hasInvalidHours) return;
-    const additions = items.map(({day,project,hours,reference}) => {
+    const additions = items.map(({day,project,hours,reference,category}) => {
       const row = emptyRow(project ? 'Project Work' : 'Non-client Work', project ?? undefined);
       row.workReferences[day] = reference;
-      row.billable = project?.billable ?? false;
-      return setCaptureRowHours(row, day, hours);
+      row.billable = category?.billability !== 'non_billable' && !!project?.billable;
+      return setCaptureRowHours({...row,
+        categoryCodes: row.hours.map((_,i) => i === day ? category?.code ?? null : null),
+        categoryLabels: row.hours.map((_,i) => i === day ? category?.label ?? null : null),
+      }, day, hours);
     });
     setRows([...rows,...additions]);
   };
@@ -614,7 +617,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       </section>
       {editable() && !isFutureWeek && !hasInvalidHours &&
         <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex}><WeeklyQuickEntry
-          weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects}
+          weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects} categoryDays={categoryDays}
           dayHours={day => sumHours(rows.map(row => captureCellHours(row,day,hourDrafts)))}
           occupied={(day,id) => rows.some(row => (id === null ? row.workType === 'Non-client Work' : row.projectId === id)
             && captureCellPresent(row,day,hourDrafts))}

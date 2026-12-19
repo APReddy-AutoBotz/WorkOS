@@ -24,7 +24,7 @@ Tue 1.25 hours on Atlas Delivery
 
 Use a full weekday or three-letter abbreviation, a decimal duration with a period, then **internal** or **on** and the exact assignment name or code. An optional single-word reference follows #. Only days visible in the selected mode qualify. Use daily entry for a weekend when enabled. Only one match active on that date qualifies. For additional entries on the same day for the same assignment, use the regular editor.
 
-Review the dates and total. **Add to editor** adds unsaved rows. Complete any required categories, comments and evidence and use the existing save or submit action. A bad line prevents the entire preview from being applied. Clear uncommitted preview text before leaving if needed. Changing the date, mode or scope, or saving the editor, discards preview text.
+Review the dates and total. Choose required categories for each line. Internal work always requires an eligible category on that date. Changing the text clears category choices. **Add to editor** adds unsaved rows. Complete required comments and evidence and use the existing save or submit action. A bad line prevents the entire preview from being applied. Changing the date, mode or scope, or saving the editor, discards preview text.
 
 ## Operating cost and data handling
 

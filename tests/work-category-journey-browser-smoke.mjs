@@ -40,6 +40,28 @@ const runJourney = () => withCommercialDatabase(async({pool,databaseUrl})=>{awai
  const selectedDay = opts[Number(selected)] ?? '';
  if (!selectedDay.includes(today)) await checkFixtureDate();
  assert.match(selectedDay,new RegExp(today));
+ const weekday = selectedDay.split(' ')[0];
+ await worker.p.getByText('Quick entry',{exact:true}).click();
+ const quick = worker.p.getByLabel('Quick entry lines');
+ await quick.fill(weekday+' 2h internal');
+ const addPreview = worker.p.getByRole('button',{name:'Add 2h to editor'});
+ assert.equal(await addPreview.count(),0);
+ const lineCategory=worker.p.getByLabel('Category for line 1');
+ assert.equal(await lineCategory.locator('option[value="BILL"]').count(),0);
+ await lineCategory.selectOption('CAT0');
+ await addPreview.waitFor();
+ await quick.fill(weekday+' 2h internal #SYN-8');
+ assert.equal(await lineCategory.inputValue(),'');
+ await lineCategory.selectOption('CAT0');
+ await addPreview.click();
+ const addedRow=worker.p.locator('tbody tr').last();
+ assert.equal(await addedRow.getByLabel('Category '+weekday,{exact:true}).inputValue(),'CAT0');
+ assert.equal(await addedRow.getByPlaceholder('0.0',{exact:true}).inputValue(),'2');
+ await worker.p.getByRole('button',{name:'Reload work',exact:true}).click();
+ await worker.p.getByRole('button',{name:'Discard and reload',exact:true}).click();
+ await worker.p.waitForFunction(()=>document.querySelector('select[aria-label="Capture mode"]')?.disabled===false);
+ await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('daily');
+ await worker.p.getByLabel('Work date',{exact:true}).selectOption(selected);
  const dayName=['Saturday','Sunday','Monday','Tuesday','Wednesday','Thursday','Friday'][Number(selected)];let row=worker.p.locator('tbody tr').first();await row.getByLabel('Category '+dayName,{exact:true}).selectOption('BILL');await row.getByPlaceholder('0.0',{exact:true}).fill('1');await worker.p.getByRole('button',{name:'Add Client Misc Task',exact:true}).click();row=worker.p.locator('tbody tr').last();await row.getByPlaceholder('Client Name...',{exact:true}).fill('Synthetic descriptive category client');await row.getByLabel('Category '+dayName,{exact:true}).selectOption('NONBILL');await row.getByPlaceholder('0.0',{exact:true}).fill('0.5');await worker.p.getByRole('button',{name:'Add Non-client Work',exact:true}).click();row=worker.p.locator('tbody tr').last();await row.getByLabel('Category '+dayName,{exact:true}).selectOption('CAT0');let saved=await mutate(worker.p,'Save Draft');await worker.p.getByText('Draft timesheet saved.',{exact:true}).waitFor();assert.equal(saved.entries.length,3);assert.deepEqual(saved.entries.map(e=>e.category_code),['BILL','NONBILL','CAT0']);const original=saved.entries.map(e=>({code:e.category_code,ref:e.category_reference,type:e.work_type,hours:e.hours}));await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('weekly');saved=await mutate(worker.p,'Save Draft');assert.deepEqual(saved.entries.map(e=>({code:e.category_code,ref:e.category_reference,type:e.work_type,hours:e.hours})),original);await worker.p.getByRole('button',{name:'Reload work',exact:true}).click();await ready();await worker.p.getByRole('region',{name:'Preserved off-grid entries',exact:true}).getByText(/Synthetic CAT0/).waitFor();
  // A valid partial initial period ends today: named API submit, real approver rejection,
  // named API correction/resubmit, real approver approval and retained UI inspection.
