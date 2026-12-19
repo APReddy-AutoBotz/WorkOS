@@ -22,9 +22,17 @@ The [handover command](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify
 
 Operators can [compare peak connection demand](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) with the cluster, database and login limits. The check accounts for overlapping processes during replacement. Existing pool sizes are unchanged.
 
+## Project manager workspace
+
+The [workspace](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manager-workspace) stops repeating the same requests while open. If a required source fails, the page explains how to retry and keeps partial results hidden.
+
 ## Protected delivery history
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
+
+## Active role selection
+
+The [account menu](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-role-selection) shows the selected role using configured labels. If a switch cannot be confirmed, it clears the selection and explains how to restore a verified session.
 
 ## Workspace search
 
@@ -64,7 +72,7 @@ Operators can verify the squash-merged application against the reviewed source a
 
 ## Production role rehearsal
 
-The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) rehearses six active roles and records seven audited switches. It checks dashboard, team approval and project workspace access while release management stays restricted.
 
 ## Administration workspace
 
