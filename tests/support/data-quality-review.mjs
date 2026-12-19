@@ -40,6 +40,38 @@ export async function verifyQualityReview(page, report) {
   assert.equal(await filter.inputValue(), common[0]);
   assert.equal(await filter.evaluate(el => document.activeElement === el), true);
   assert.equal(await main.locator('tbody tr').count(), common[1]);
+  await page.clock.install();
+  for (const timeout of [false,true]) {
+    let held;
+    await page.route(endpoint, route => { held = route; }, {times:1});
+    await refresh.click();
+    await main.getByText('Checking data quality…', {exact:true}).waitFor();
+    await page.clock.fastForward(5000);
+    const stop = main.getByRole('button',{name:'Stop waiting'});
+    await stop.waitFor();
+    assert.equal(await download.count(),0);
+    assert.equal(await main.locator('tbody tr').count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+    if (timeout) {
+      await page.clock.fastForward(55000);
+      await main.getByRole('alert').filter({hasText:'took too long'}).waitFor();
+    } else {
+      await stop.press('Enter');
+      await main.getByRole('status').filter({hasText:'Report check stopped'}).waitFor();
+    }
+    await retry.waitFor();
+    assert.equal(await retry.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await download.count(),0);
+    assert.equal(new URL(held.request().url()).searchParams.get('issueType'),common[0]);
+    await retry.press('Enter');
+    await filter.waitFor();
+    await held.fulfill({status:403,json:{error:'late unavailable response'}});
+    await flush();
+    assert.equal(await filter.inputValue(),common[0]);
+    assert.equal(await filter.evaluate(el=>document.activeElement===el),true);
+    assert.equal(await main.getByRole('alert').count(),0);
+    assert.equal(await main.locator('tbody tr').count(), common[1]);
+  }
   const mismatched = {...report, issues:report.issues.slice(0, common[1])};
   mismatched.issues[0] = report.issues.find(row => row.issue_type !== common[0]);
   await page.route(endpoint, route => route.fulfill({json:mismatched}), {times:1});
@@ -113,5 +145,5 @@ export async function verifyQualityReview(page, report) {
   await retry.click();
   await all.waitFor();
   await page.setViewportSize({width:1280, height:900});
-  console.log('Data Quality passed five widths, filter focus, invalid page and access recovery, empty scope, corrupted CSV and stale workspace checks.');
+  console.log('Data Quality passed five widths, slow read cancellation, timeout, filter focus, invalid page and access recovery, empty scope, corrupted CSV and stale workspace checks.');
 }

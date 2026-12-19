@@ -1,5 +1,9 @@
 # Changelog
 
+## Data Quality review
+
+Slow reads now show a stop option. Reviewers can reload the same selection after cancellation or a timeout. The report withholds results and CSV export until a fresh response is verified.
+
 ## Sign-in recovery
 
 When a gateway times out during startup, the production sign-in screen explains the delay and retries the readiness checks up to three times. Microsoft sign-in remains a user action.

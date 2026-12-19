@@ -1,5 +1,7 @@
 # WorkOS implementation status
 
+The [Data Quality recovery check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#data-quality-read-recovery) covers slow reports and late responses. It does not certify data accuracy or grant release acceptance.
+
 Phase 2 adds [bounded sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery). The production browser test simulates a slow gateway, invalid configuration and recovery. Hosted role acceptance still requires named identities.
 
 Portfolio review keeps the global plan in the totals row. Regional selection adds the corresponding plan beside weekly actuals. The [portfolio review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-review) cover staffing exceptions and role navigation. Release and buyer acceptance remain separate decisions.

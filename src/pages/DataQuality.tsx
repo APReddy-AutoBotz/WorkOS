@@ -20,11 +20,13 @@ export const DataQuality = () => {
   const [localReport, setLocalReport] = useState(false);
   const [report, setReport] = useState<DataQualityReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [slow, setSlow] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState('');
   const generation = useRef(0);
+  const pendingRead = useRef<AbortController | null>(null);
   const exportPending = useRef(false);
   const reportContext = useRef<ReturnType<typeof captureRateContext>>(null);
 
@@ -39,16 +41,41 @@ export const DataQuality = () => {
     }
   }, [loading]);
 
+  const stopWaiting = (timedOut = false) => {
+    if (!pendingRead.current) return;
+    pendingRead.current.abort();
+    pendingRead.current = null;
+    setLoading(false);
+    if (timedOut) setError('The report took too long to load. Reload to check the latest exceptions.');
+    else {
+      restoreFocus.current = true;
+      setNotice('Report check stopped. Reload when you’re ready to continue.');
+    }
+  };
+
   const loadReport = async (requestedPage = 1, requestedIssueType = '', fromControl = false) => {
     restoreFocus.current = fromControl;
     const run = ++generation.current;
-    const current = () => generation.current === run;
-    const context = captureRateContext(current);
+    pendingRead.current?.abort();
+    const controller = new AbortController();
+    const current = () => generation.current === run && !controller.signal.aborted;
+    pendingRead.current = controller;
+    const slowTimer = window.setTimeout(() => { if (current()) setSlow(true); }, 5000);
+    const deadline = window.setTimeout(() => {
+      if (current()) stopWaiting(true);
+    }, 60000);
+    const clearTimers = () => {
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(deadline);
+    };
+    controller.signal.addEventListener('abort', clearTimers, {once:true});
+    const context = captureRateContext(() => generation.current === run);
     setIssueType(requestedIssueType);
     setPage(requestedPage);
     setExporting(false);
     exportPending.current = false;
     setLoading(true);
+    setSlow(false);
     setError('');
     setReport(null);
     setNotice('');
@@ -56,11 +83,12 @@ export const DataQuality = () => {
     try {
       reportContext.current = context;
       const demo = isDemoFallbackAllowed() && !await checkBackend();
+      if (!current()) return;
       if (!demo && (!context || !isRateContextCurrent(context))) throw new Error('Choose an active organization and legal entity.');
       const query = new URLSearchParams({ page: String(requestedPage) });
       if (requestedIssueType) query.set('issueType', requestedIssueType);
       const result = demo ? await adminService.getDataQualityReport() : readDataQualityPage(
-        await api.requestWithContext('GET', `/api/reports/data-quality?${query}`, undefined, context!),
+        await api.requestWithContext('GET', `/api/reports/data-quality?${query}`, undefined, context!, controller.signal),
         requestedPage, requestedIssueType,
       );
       if (current() && (context ? isRateContextCurrent(context) : isDemoFallbackAllowed())) {
@@ -72,12 +100,18 @@ export const DataQuality = () => {
         ? 'You no longer have access to this report in the selected workspace.'
         : 'We could not verify the exceptions for this workspace. Reload to try again.');
     } finally {
-      if (current()) setLoading(false);
+      clearTimers();
+      if (current()) {
+        pendingRead.current = null;
+        setLoading(false);
+      }
     }
   };
 
   const invalidate = () => {
     generation.current++;
+    pendingRead.current?.abort();
+    pendingRead.current = null;
     reportContext.current = null;
     restoreFocus.current = false;
     setReport(null);
@@ -101,6 +135,7 @@ export const DataQuality = () => {
     window.addEventListener('workos:organization-scope-changed', reload);
     return () => {
       generation.current++;
+      pendingRead.current?.abort();
       window.removeEventListener('focus', checkIdentity);
       window.removeEventListener('storage', checkIdentity);
       window.removeEventListener('workos:organization-scope-switch-requested', invalidate);
@@ -182,11 +217,27 @@ export const DataQuality = () => {
     return (
       <div className="space-y-4">
         <PageHeader title={title} breadcrumb={breadcrumb} />
-        {loading ? <p role="status" className="text-sm text-body">Checking data quality…</p> : (
+        {loading ? (
+          <div className="dashboard-card flex flex-wrap items-center justify-between gap-4 p-5">
+            <div role="status" className="min-w-0 flex-1 basis-64">
+              <p className="flex items-center gap-2 font-semibold text-heading">
+                <RefreshCcw size={17} aria-hidden="true" className="shrink-0 text-primary motion-safe:animate-spin" />
+                {slow ? 'Still checking data quality' : 'Checking data quality…'}
+              </p>
+              <p className="mt-1 text-sm text-body">
+                {slow ? 'This is taking longer than usual. You can wait up to a minute or stop and reload the report.'
+                  : 'Verifying employee records and exceptions for this workspace.'}
+              </p>
+            </div>
+            {slow && <button type="button" className="btn-secondary min-h-11"
+              onClick={() => stopWaiting()}>Stop waiting</button>}
+          </div>
+        ) : (
           <>
+            {notice ? <p role="status" className="rounded-xl bg-bg-secondary p-4 text-sm text-heading">{notice}</p> :
             <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-900">
               {error || 'Workspace access changed. Reload the report for your current workspace.'}
-            </p>
+            </p>}
             <button ref={retryRef} onClick={() => void loadReport(page, issueType, true)} className="btn-secondary min-h-11">Reload report</button>
           </>
         )}
