@@ -2,6 +2,8 @@
 
 ## Verify workspace accents
 
+In Record retention, check all five categories at phone and desktop widths. The minimum days, legal hold reference and effective review must stay together and remain readable without horizontal scrolling. No policy publication is needed.
+
 In an isolated test deployment run the buyer reconciliation and workspace search browser journeys. At 320, 768 and 1440 pixels check all four portfolio labels against the primary accent and the figures against the heading accent. With a different validated primary color, confirm that the labels and icons follow it. Inspect selected navigation and focus with keyboard input, then collapse and reopen navigation. Keep approval, warning and failure states distinguishable by text.
 
 Spot-check project and client totals, planning and allocation summaries, the weekly hours strip, audit tabs, administration links, report lenses, commercial navigation and invoice totals. Verify that labels wrap without hiding values. A narrow card may omit its decorative icon. Compare the same scope and period before and after deployment. If styling or navigation regresses, restore the previous verified frontend and matching service revision using the existing release procedure. No branding records, access rules or schema changes are required.

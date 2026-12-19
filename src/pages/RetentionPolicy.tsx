@@ -37,10 +37,10 @@ export function RetentionPolicy() {
   const [selected,setSelected]=useState<Level>('entity');
   if (!canEditEntity && !canEditDeployment) return <Navigate to="/no-access" replace/>;
   const level=canEditDeployment && (selected==='deployment' || !canEditEntity)?'deployment':'entity';
-  return <section className="space-y-5 rounded-xl border bg-white p-6">
-    <Link className="underline" to="/admin">Governance Settings</Link>
-    <h1 className="text-xl font-bold">Record retention</h1>
-    {canEditEntity && canEditDeployment && <label className="block">Policy scope
+  return <section className="retention-policy min-w-0 space-y-5 rounded-xl border border-border-light bg-white p-4 shadow-sm [overflow-wrap:anywhere] sm:p-6">
+    <Link className="text-sm font-semibold text-primary underline" to="/admin">Governance Settings</Link>
+    <h1 className="text-2xl font-semibold text-heading">Record retention</h1>
+    {canEditEntity && canEditDeployment && <label className="block max-w-sm">Policy scope
       <select className="input-field" value={level} onChange={event=>setSelected(event.target.value as Level)}>
         <option value="entity">Selected legal entity</option>
         <option value="deployment">Deployment defaults</option>
@@ -144,27 +144,29 @@ function PolicyEditor({level,activeScope,token}:{key?:string;level:Level;activeS
       {workspace.inheritedRevision!==null && <p>Deployment policy revision {workspace.inheritedRevision} supplies minimum retention and holds.</p>}
       <p>Review cutoffs use UTC calendar days as of {workspace.asOf}. A blank minimum retains the category indefinitely.</p>
       <form onSubmit={submit} className="space-y-3">
-        <fieldset disabled={posting||Boolean(pending)} className="space-y-3">
-          <legend className="font-semibold">Retention rules</legend>
-          <div className="overflow-auto">
-            <table className="w-full text-left">
-              <thead><tr><th scope="col">Records</th><th scope="col">Minimum retention</th><th scope="col">Legal hold reference</th><th scope="col">Effective review</th></tr></thead>
-              <tbody>{retentionCategories.map(key=>{
-                const outcome=workspace.review[key];
-                return <tr key={key} className="border-t">
-                  <th className="py-2 pr-3" scope="row">{labels[key]}</th>
-                  <td className="p-2"><input className="input-field w-28" aria-label={labels[key]+' minimum days'}
-                    type="number" min={1} max={maxRetentionDays} step={1} value={fields[key].days}
-                    onChange={event=>setFields(previous=>({...previous,[key]:{...previous[key],days:event.target.value}}))}/></td>
-                  <td className="p-2"><input className="input-field" aria-label={labels[key]+' hold reference'}
-                    maxLength={160} value={fields[key].holdReference}
-                    onChange={event=>setFields(previous=>({...previous,[key]:{...previous[key],holdReference:event.target.value}}))}/></td>
-                  <td className="p-2">{outcome.status==='Review'?'Review records before '+outcome.olderThan:
-                    outcome.status==='Held'?'On legal hold':outcome.status==='Indefinite'?'Keep indefinitely':'Policy needed'}</td>
-                </tr>;
-              })}</tbody>
-            </table>
-          </div>
+        <fieldset disabled={posting||Boolean(pending)} className="min-w-0 space-y-3">
+          <legend className="font-semibold text-heading">Retention rules</legend>
+          {retentionCategories.map(key=>{
+            const outcome=workspace.review[key];
+            return <div key={key} role="group" aria-label={labels[key]}
+              className="grid min-w-0 gap-3 border-t border-border-light py-3 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1.5fr_1.2fr] xl:items-center">
+              <h3 className="metric-label">{labels[key]}</h3>
+              <label>Minimum days
+                <input className="input-field" aria-label={labels[key]+' minimum days'}
+                  type="number" min={1} max={maxRetentionDays} step={1} value={fields[key].days}
+                  onChange={event=>setFields(previous=>({...previous,[key]:{...previous[key],days:event.target.value}}))}/>
+              </label>
+              <label>Legal hold reference
+                <input className="input-field" aria-label={labels[key]+' legal hold reference'}
+                  maxLength={160} value={fields[key].holdReference}
+                  onChange={event=>setFields(previous=>({...previous,[key]:{...previous[key],holdReference:event.target.value}}))}/>
+              </label>
+              <p className="text-sm"><span className="block font-semibold text-heading">Effective review</span>
+                {outcome.status==='Review'?'Review records before '+outcome.olderThan:
+                  outcome.status==='Held'?'On legal hold':outcome.status==='Indefinite'?'Keep indefinitely':'Policy needed'}
+              </p>
+            </div>;
+          })}
           <label className="block">Buyer decision reference and reason
             <textarea className="input-field" required minLength={3} maxLength={1000} value={reason}
               onChange={event=>setReason(event.target.value)}/>

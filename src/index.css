@@ -65,12 +65,17 @@
   }
 
   .workflow-panels > section.border :where(input:not([type="checkbox"], [type="radio"]), select, textarea),
-  .workflow-panels .input-field {
+  .workflow-panels .input-field,
+  .retention-policy .input-field {
     @apply mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base font-normal text-heading disabled:bg-slate-50 sm:text-sm;
   }
 
   .workflow-panels > section.border:not(.delegation-controls) :where(button:not([class])) {
     @apply me-2 min-h-11 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-primary enabled:hover:border-primary enabled:hover:bg-primary-soft enabled:hover:text-primary-strong disabled:cursor-not-allowed disabled:text-slate-500;
+  }
+
+  .retention-policy label {
+    @apply min-w-0 text-sm font-semibold text-heading;
   }
 
   .delegation-controls {
