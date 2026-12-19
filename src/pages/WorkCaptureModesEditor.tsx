@@ -1,4 +1,5 @@
-import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useContext,useEffect,useRef,useState,type FormEvent} from 'react';
+import {TerminologyRevision} from '../config/RuntimeTerminology';
 import {Link} from 'react-router-dom';
 import {PageHeader} from '../components/ui/PageHeader';
 import {captureOrganizationProfileContext,isOrganizationProfileContextCurrent,type OrganizationProfileContext} from '../services/organizationProfileScope';
@@ -12,6 +13,7 @@ const options = [
   {mode: 'daily', label: 'Enable daily entry', help: 'Focus on one date at a time, including on a phone.'},
 ] as const;
 export const WorkCaptureModesEditor=()=>{
+  useContext(TerminologyRevision);
   const mounted=useRef(false),generation=useRef(0);
   const initial:State={generation:0,context:null,status:'loading'};
   const live=useRef<State>(initial),[state,setState]=useState(initial);

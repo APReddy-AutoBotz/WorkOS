@@ -1,5 +1,9 @@
 # Changelog
 
+## Late organization labels
+
+Work capture modes and Data Quality keep the current choice and keyboard focus if organization labels arrive after the page is usable. Updating labels no longer repeats the settings or report read.
+
 ## Returned worklogs
 
 Employees can jump from reviewer feedback to a visible hours field by day, assignment and entry number. The shortcuts follow the current view and preserve unsaved edits.

@@ -1,5 +1,7 @@
 # WorkOS implementation status
 
+The [late label check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#late-organization-labels) covers unsaved capture modes and filtered Data Quality results in an unchanged session. Deployment performance remains a separate acceptance step.
+
 The [returned worklog check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation) covers navigation from feedback through correction and resubmission. Hosted acceptance with separate employee and reviewer sessions remains open.
 
 The [Data Quality recovery check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#data-quality-read-recovery) covers slow reports and late responses. It does not certify data accuracy or grant release acceptance.

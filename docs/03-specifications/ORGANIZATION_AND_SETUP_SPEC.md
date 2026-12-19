@@ -22,6 +22,8 @@ All primary records are organization owned. Dependency-safe retirement replaces 
 
 ## Configuration behavior
 
+An organization label refresh within the current session must preserve the unsaved work capture mode selection and keyboard focus. Changing identity or scope still invalidates the previous workspace.
+
 Organization and legal entity profiles use UTC calendar dates for publication, scope selection and readiness. Publishing a future version preserves the current name and authority. A correction effective today updates current authority, even when the database session and API host are on different local dates. An explicit as-of read can preview a scheduled version without changing current access.
 
 - Canonical keys remain stable; display labels and help text are configurable.

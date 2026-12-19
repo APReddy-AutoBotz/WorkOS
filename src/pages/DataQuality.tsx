@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
 import { Link } from 'react-router-dom';
 import { Download, RefreshCcw } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -15,6 +16,7 @@ const breadcrumb = ['Reports', title];
 const canExport = () => hasRatePermission('reports.data_quality') && hasRatePermission('reports.export');
 
 export const DataQuality = () => {
+  useContext(TerminologyRevision);
   const [page, setPage] = useState(1);
   const [issueType, setIssueType] = useState('');
   const [localReport, setLocalReport] = useState(false);

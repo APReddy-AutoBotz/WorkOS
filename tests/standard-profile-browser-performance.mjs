@@ -24,6 +24,14 @@ const scope = {
 };
 const pages = [
   {
+    path: '/admin/work-capture-modes', name: 'Work capture modes', role: 'Admin',
+    ready: page => page.getByText('Version 1: weekly.', {exact: true}),
+  },
+  {
+    path: '/reports/data-quality', name: 'Data Quality', role: 'Admin',
+    ready: page => page.getByRole('combobox', {name: 'Issue type', exact: true}),
+  },
+  {
     path: '/', name: 'Operations Dashboard', role: 'Admin',
     ready: page => page.getByRole('region', {name: 'Data confidence', exact: true}),
   },
@@ -44,7 +52,8 @@ async function verifyDelayedLabels(page, spec) {
   const reads = [];
   const observe = request => {
     const path = new URL(request.url()).pathname;
-    if (path === '/api/reports/dashboard' || path === '/api/v1/timesheets/approval-desk') reads.push(path);
+    if (['/api/reports/dashboard', '/api/v1/timesheets/approval-desk', '/api/reports/data-quality',
+      '/api/v1/work-capture-modes/settings'].includes(path)) reads.push(path);
   };
   page.on('request',observe);
   await page.route(pattern, async route => {
@@ -58,7 +67,17 @@ async function verifyDelayedLabels(page, spec) {
     await spec.ready(page).waitFor();
     const main = page.getByRole('main');
     let input;
-    if (spec.path === '/timesheets') {
+    let selected;
+    if (spec.path === '/admin/work-capture-modes') {
+      input = main.getByLabel('Enable daily entry', {exact: true});
+      assert.equal(await input.isChecked(), false);
+      await input.check();
+    } else if (spec.path === '/reports/data-quality') {
+      input = spec.ready(page);
+      [selected] = await input.selectOption({index: 1});
+      assert.ok(selected);
+      await main.getByRole('region', {name:'Exception review'}).locator('p').filter({hasText:selected}).first().waitFor();
+    } else if (spec.path === '/timesheets') {
       await main.getByRole('button',{name:'Add Client Misc Task'}).click();
       input = main.getByLabel(/^Client for entry /).last();
       await input.fill('Unsaved task');
@@ -73,7 +92,16 @@ async function verifyDelayedLabels(page, spec) {
     }
     await input.focus();
     release();
-    if (spec.path === '/') {
+    if (spec.path === '/admin/work-capture-modes' || spec.path === '/reports/data-quality') {
+      await page.getByRole('navigation', {name:'Primary'}).getByRole('link', {name:'My Activity Record', exact:true}).waitFor();
+      if (spec.path === '/admin/work-capture-modes') {
+        assert.ok(await input.isChecked(), 'The unsaved daily entry choice must survive a label refresh');
+        assert.deepEqual(reads, ['/api/v1/work-capture-modes/settings']);
+      } else {
+        assert.equal(await input.inputValue(), selected, 'A label refresh must keep the selected issue type');
+        assert.deepEqual(reads, ['/api/reports/data-quality', '/api/reports/data-quality']);
+      }
+    } else if (spec.path === '/') {
       await main.getByText('Submitted activity records',{exact:true}).waitFor();
       assert.equal(await input.getAttribute('aria-pressed'),'true');
       assert.deepEqual(reads,['/api/reports/dashboard']);
