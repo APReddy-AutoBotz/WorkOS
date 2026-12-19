@@ -27,7 +27,7 @@ export async function verifyProductionRoleBoundaries({page, origin, localOrigin,
     await page.getByRole('button',{name:/^Account menu for /}).click();
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method()==='POST' && new URL(r.url()).pathname==='/api/auth/switch-role'),
-      page.getByRole('button',{name:to,exact:true}).click(),
+      page.getByRole('group',{name:'Active role'}).locator('button[value="'+to+'"]').click(),
     ]);
     assert.equal(response.status(),200);
     const operation = await response.headerValue('x-operation-id');

@@ -26,6 +26,10 @@ The [workspace](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manag
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
 
+## Active role selection
+
+The [account menu](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-role-selection) shows the selected role using configured labels. If a switch cannot be confirmed, it clears the selection and explains how to restore a verified session.
+
 ## Workspace search
 
 [Page shortcuts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search) now follow the same permissions as their destination pages. Users with custom access can find the directory, client portfolio, utilization views, imports and settings permitted by their active session.

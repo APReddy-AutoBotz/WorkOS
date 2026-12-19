@@ -827,6 +827,12 @@ Each of the four direct-manager phases runs six rounds of 75 simultaneous reques
 
 Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scoped submitted count and at most one latest approved billable-hours row per visible worker. The endpoint uses the timesheet permission and row scope. When the dashboard report is unavailable, the overview count supplies **Pending Logs**. Check the dashboard with a cached production frontend, confirm the overview request succeeds, and measure until the server-backed report is visible. The startup trace should contain no full timesheet history request. During a terminology refresh, overlapping dashboard report reads from the same authenticated user, role and organization scope share the pending response. A subsequent refresh starts a fresh scoped read. The work-date checks read the latest submission evidence once per scoped sheet and reuse those entries for reporting and export. Rehearse with representative buyer hardware and network conditions for final acceptance. No migration is required. Roll back by deploying the previous application image.
 
+### Account role selection
+
+Open the account menu. Compare the marked role with the current session and the available roles with the approved assignments. Check keyboard focus and the configured worker, team lead, regional owner, project and manager terms. When two assigned labels coincide, the menu uses distinct standard labels for the list. Authorization still uses the role keys.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` with PostgreSQL and Chromium. During a pending switch, a second choice must send no request. If the switch result is uncertain, the menu clears its active mark and announces the issue. Sign out and sign back in to verify the current role before continuing. A network failure alone cannot establish whether the server committed a switch. Check switch audit operations separately. Revert the header, role list and matching test selectors together if needed. No database rollback is required.
+
 ### Workspace header search
 
 Compare the page shortcuts with the current account's effective permissions after sign-in or a role change. Check the directory, client portfolio, all three utilization views, imports and settings with both a removed permission and an explicit grant. A role name alone cannot confirm access. After a permission change, refresh the session before comparing local navigation. Check the API separately because the server evaluates current permissions and scope on each request.
