@@ -23,6 +23,13 @@ const productionEnvironment = {
 };
 
 const validated = validateRuntimeEnvironment(productionEnvironment);
+assert.equal(validated.startupSchema, 'migrate');
+for (const mode of ['migrate','verify']) {
+  assert.equal(validateRuntimeEnvironment({...productionEnvironment, WORKOS_STARTUP_SCHEMA:mode}).startupSchema,mode);
+}
+for (const mode of ['','skip','VERIFY',' verify ']) {
+  assert.throws(() => validateRuntimeEnvironment({...productionEnvironment, WORKOS_STARTUP_SCHEMA:mode}), /WORKOS_STARTUP_SCHEMA/);
+}
 assert.equal(validated.unbatchedMaxAgeDays, undefined);
 for (const limit of ['0', '21']) assert.equal(validateRuntimeEnvironment({
   ...productionEnvironment, WORKOS_UNBATCHED_MAX_AGE_DAYS: limit,
