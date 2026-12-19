@@ -138,9 +138,13 @@ Run `npm run test:legacy-approval-browser` and `npm run test:calendar-leave-jour
 
 ## Rehearse production role changes
 
-Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and a temporary second role in an isolated database. The signed identity provider and HTTPS ingress run locally.
+Run the packaged identity job on the proposed revision. For a local rehearsal, use a disposable PostgreSQL cluster, OpenSSL, Chromium and a fresh frontend build. Disable test fallback, keep the database connection in the test environment and run `npm run test:production-identity -- --rehearse-module-releases`. This creates a synthetic account and temporary direct roles in an isolated database. The signed identity provider and HTTPS ingress run locally.
 
-Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged. Match both role switches to their scoped audit records.
+Require the `production-role-boundaries` result. The administrator switches to Employee, opens the linked self-service profile and cannot select an unassigned role or administer releases. A protected deep link leads to Access denied. Another organization or legal entity is refused under both roles. On returning to Admin, the original decisions must remain unchanged.
+
+Next, the fixture adds four assigned roles to the same synthetic account and refreshes the browser session. Verify the dashboard for people operations and the regional reader, the approval desk for the team lead and the project workspace for the manager. For each, check the page data response, active role and permission, refusal of both foreign scopes and rejection of release management by API and direct link. Return to the administrator and compare the release decisions again.
+
+The receipt must contain seven distinct operation IDs. Match each to a scoped Switch Role audit row, including the previous and next role. Confirm the temporary assignments were removed. These checks cover navigation and access boundaries. Use separate named accounts to sign off the actual business tasks, independent decisions, data scope and enabled buyer roles.
 
 Keep synthetic results separate from the buyer’s named role tests. If this rehearsal fails, retain the test log privately and withhold the affected evidence until corrected. Reverting the test requires no product migration or permission change.
 
@@ -831,6 +835,12 @@ Each of the four direct-manager phases runs six rounds of 75 simultaneous reques
 
 Operations Dashboard loads `/api/v1/timesheets/overview`, which returns the scoped submitted count and at most one latest approved billable-hours row per visible worker. The endpoint uses the timesheet permission and row scope. When the dashboard report is unavailable, the overview count supplies **Pending Logs**. Check the dashboard with a cached production frontend, confirm the overview request succeeds, and measure until the server-backed report is visible. The startup trace should contain no full timesheet history request. During a terminology refresh, overlapping dashboard report reads from the same authenticated user, role and organization scope share the pending response. A subsequent refresh starts a fresh scoped read. The work-date checks read the latest submission evidence once per scoped sheet and reuse those entries for reporting and export. Rehearse with representative buyer hardware and network conditions for final acceptance. No migration is required. Roll back by deploying the previous application image.
 
+### Account role selection
+
+Open the account menu. Compare the marked role with the current session and the available roles with the approved assignments. Check keyboard focus and the configured worker, team lead, regional owner, project and manager terms. When two assigned labels coincide, the menu uses distinct standard labels for the list. Authorization still uses the role keys.
+
+Run `node tests/workspace-search-journey-browser-smoke.mjs` with PostgreSQL and Chromium. During a pending switch, a second choice must send no request. If the switch result is uncertain, the menu clears its active mark and announces the issue. Sign out and sign back in to verify the current role before continuing. A network failure alone cannot establish whether the server committed a switch. Check switch audit operations separately. Revert the header, role list and matching test selectors together if needed. No database rollback is required.
+
 ### Workspace header search
 
 Compare the page shortcuts with the current account's effective permissions after sign-in or a role change. Check the directory, client portfolio, all three utilization views, imports and settings with both a removed permission and an explicit grant. A role name alone cannot confirm access. After a permission change, refresh the session before comparing local navigation. Check the API separately because the server evaluates current permissions and scope on each request.
@@ -1314,6 +1324,14 @@ If the response is missing or inconsistent, select **Check saved terminology**. 
 Deploy or revert the editor, service and inspection route together. Keep the existing versions and audit history. No migration is required. Run `npm run test:terminology-configuration`, `npm run test:terminology-runtime`, `npm run test:terminology-dates` with disposable PostgreSQL and the compiled terminology browser journey. The [original editor task](../tasks/TERMINOLOGY-CONFIGURATION-EDITOR.md) records the baseline scope.
 
 
+## Resolve CSV format errors before preview
+
+If Import / Export reports a duplicate or missing column name, start from a fresh template. For a field-count error, inspect the reported logical CSV row. The header is row 1. Count empty fields, including any trailing blanks. Quote cells that contain commas or line breaks and double any quotation marks inside them. Check the entire file before selecting it again.
+
+A format error clears any pending preview and prevents a new server request. Fix the source file and run the dry run again. If you already applied a previous file, reconcile the prior batch before resubmitting. Never paste rows containing credentials into tickets or logs.
+
+Verify with `npm run test:import-templates`, the [browser fixture](../../tests/project-import-ui-browser-smoke.mjs) and the PostgreSQL import journeys. On rollback keep malformed files out of ingestion and retain earlier batches. No database change.
+
 ## Reconcile organization setup dates
 
 Use the stored calendar dates when reviewing catalog versions, working calendars, holidays and reporting periods. Each setup API returns effective dates, holiday dates and period boundaries as `YYYY-MM-DD`. Audit creation times and other timestamps still identify instants. Compare the effective dates in a new audit entry with the setup receipt. Older entries can show a timestamp for a date field. Reconcile those with the source record or corresponding version and preserve the original entry.
@@ -1331,6 +1349,14 @@ List and holiday failures are independent. Retry resets cached backend availabil
 Reproduce with locked `npm ci`; `npm run typecheck`; `npm run lint`; `npm run build`; `npm run test:working-calendar-inspector`; `npm run test:working-calendar-dates`; and the aggregate `npm test` in the documented supported test environment. Hosted acceptance adds `npm run test:working-calendar-browser` as the twelfth browser, preserving all eleven prior suites and all existing gates. `WORKOS_TEST_DATABASE_URL` must point only to disposable local CI PostgreSQL for actual date route tests in UTC, Asia/Kolkata and America/Los_Angeles. Without it, local date checks report driver/SQL witnesses only and actual routes NOT RUN; CI refuses to skip. Local browser/socket restrictions are not bypassed. No skipped/unexecuted gate counts as success.
 
 Rollback is a code-only revert of the viewer/service/navigation/two GET projections/tests/docs. No migration, data conversion, audit or mutation behavior changes. Catalog mutation, calendar edit/retire/import/export/assignment, historical/future exploration, readiness updates, blocked role-removal security repair, grants, credentials and formal review/release acceptance remain outside this increment. Keep the dependent PR Draft and unmerged; successful engineering verification is not Ready/merge/deployment authority.
+
+## Check the onboarding CSV examples
+
+Run `npm run test:import-templates` before handing over the [five sample files](../../templates/import). It checks the column order and width of every example. The employee sheet uses reserved addresses, the basic Employee role and empty credential and identity fields. Discard older copies with shifted columns. A project manager job title grants no access.
+
+Use the examples to prepare a separate file. Replace sample identifiers with references in the selected organization and legal entity. Confirm the manager and director records first. New accounts require an initial password through the controlled onboarding process. Keep live files out of Git and the release bundle. Review the server dry run before applying any rows.
+
+If verification fails, withhold the examples and regenerate the package from a corrected revision. Replacing a sample has no effect on saved batches. Reconcile any earlier apply against its original audit trail.
 
 ## Synthetic integrated import-to-audit acceptance
 

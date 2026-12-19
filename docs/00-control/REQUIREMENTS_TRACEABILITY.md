@@ -4,9 +4,17 @@
 
 WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).
 
+## Onboarding CSV examples
+
+WOS-CORE-007, WOS-ORG-010 and WOS-OPS-008/009. The [template check](../../tests/import-template-smoke.mjs) validates all five sample layouts and keeps credentials, external identity bindings and elevated roles out of employee examples. [Handover procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples).
+
 ## Organization profile focus
 
 WOS-ORG-001 and WOS-NFR-UX-001/002. The [rate controls](../../src/pages/ExchangeRatesPanel.tsx) restore keyboard focus when the discard review closes. The [profile browser journey](../../tests/organization-profile-browser-smoke.mjs) covers confirmation, Escape, an immediate move to the name field and the exit warning. [Operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#configure-dated-exchange-rates).
+
+## CSV preview safety
+
+WOS-ORG-010, WOS-TIM-011 and WOS-NFR-UX-006. The [operational CSV parser](../../shared/import-csv.mjs) rejects ambiguous columns and mismatched record widths before preview. The [browser fixture](../../tests/project-import-ui-browser-smoke.mjs) checks request suppression and credential privacy. [Recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#resolve-csv-format-errors-before-preview).
 
 ## Handover inventory checks
 
@@ -60,7 +68,7 @@ The [Gate C record](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) closes 
 
 ## Active roles in the production browser
 
-WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
+WOS-09 [#11](https://github.com/APReddy-AutoBotz/WorkOS/issues/11), WOS-IAM-003/005/010 and WOS-NFR-SEC-004. The [identity test](../../tests/production-identity-smoke.mjs) uses a [signed-in browser](../../tests/support/production-module-release-journey.mjs) to verify [switches, scope and denials](../../tests/support/production-role-boundaries.mjs). The receipt links seven audited switches across six roles. The browser exercises four operational landing pages with active-role and denied management checks. See [role rehearsal](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes). Buyer UAT remains separate.
 
 ## Integrated commercial verification
 
@@ -544,6 +552,8 @@ WOS-COM-003 and WOS-COM-006 — Adopted-rate ties return two scoped candidate ID
 WOS-COM-001–003 — The rate adoption browser journey compares the inspected adoption receipt with the original persisted decision and checks the resolved source binding, version, UTC effective range and priority.
 
 WOS-NFR-PERF-005 and WOS-IAM-003/004/005/010. Header search uses the [route permission registry](../../src/services/accessControl.ts) for local page shortcuts and requests at most eight worker, project, client or regional-owner matches per query. The [PostgreSQL and Chromium journey](../../tests/workspace-search-journey-browser-smoke.mjs) checks removed and granted shortcuts, the absence of startup list requests, literal matching, current permissions and relationship scope, and response cancellation across queries and legal entities. [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#workspace-header-search)
+
+WOS-CORE-006, WOS-IAM-003/010 and WOS-NFR-UX-001/002/004/005. The [account role list](../../src/components/Layout/AccountRoles.tsx) resolves display terms independently of the submitted key. The [browser regression](../../tests/support/workspace-shell.mjs) covers narrow layouts, configured labels, active selection, in-flight duplicate suppression and failure recovery. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-role-selection).
 
 WOS-NFR-PERF-005 and WOS-NFR-SEC-004 — billing and cost candidate history uses bounded pages with a source-scoped version cursor. The rate-candidate browser/API journey checks navigation, concurrent insertion, source mismatch and denied access.
 

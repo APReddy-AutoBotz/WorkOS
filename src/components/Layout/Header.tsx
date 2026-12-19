@@ -6,6 +6,7 @@ import { Menu, ChevronDown } from 'lucide-react';
 import { hasRouteRole, ROUTE_ROLES } from '../../services/accessControl';
 import { EnterpriseFeatureFlag, isEnterpriseFeatureEnabled } from '../../config/featureFlags';
 import { useWorkspaceSearch } from '../../services/workspaceSearch';
+import { AccountRoles, accountRoleLabels } from './AccountRoles';
 import type { UserRole } from '../../types';
 
 import { productConfig } from '../../config/productConfig';
@@ -37,13 +38,15 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
   const passwordForm = useRef<HTMLFormElement>(null);
   const [passwordNotice, setPasswordNotice] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
-  const [switchingRole, setSwitchingRole] = useState<string | null>(null);
+  const [switchingRole, setSwitchingRole] = useState<UserRole | null>(null);
+  const [roleUnconfirmed, setRoleUnconfirmed] = useState(false);
   const [organizationScopes, setOrganizationScopes] = useState<OrganizationScope[]>([]);
   const [organizationScope, setOrganizationScopeState] = useState(getOrganizationScope());
   const [switchingScope, setSwitchingScope] = useState(false);
   const [scopeError, setScopeError] = useState('');
   const scopeRequest = useRef(0);
   const user = authService.getCurrentUser();
+  const roleLabels = accountRoleLabels(user?.availableRoles ?? []);
   const navigate = useNavigate();
   const isPasswordChangeRequired = Boolean(user?.mustChangePassword);
   const {results: entityMatches, status: searchStatus} = useWorkspaceSearch(searchQuery.trim(),
@@ -184,13 +187,17 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
     setIsPasswordOpen(false);
   };
 
-  const handleRoleSwitch = async (role: string) => {
-    if (!user || role === user.role) return;
+  const handleRoleSwitch = async (role: UserRole) => {
+    if (!user || roleUnconfirmed || switchingScope || switchingRole || role === user.role) return;
     setIsSearchOpen(false);
     setSwitchingRole(role);
-    const next = await authService.switchRole(role as UserRole);
-    setSwitchingRole(null);
-    if (next) {
+    const next = await authService.switchRole(role).catch(() => null);
+    if (!next) {
+      setSwitchingRole(null);
+      setRoleUnconfirmed(true);
+      setIsProfileOpen(false);
+      accountButton.current?.focus();
+    } else {
       setIsProfileOpen(false);
       window.location.href = '/';
     }
@@ -273,7 +280,7 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
         </div>
       </div>
 
-        {organizationScopes.length > 1 && <select aria-label="Organization context" disabled={switchingScope}
+        {organizationScopes.length > 1 && <select aria-label="Organization context" disabled={switchingScope || !!switchingRole}
           value={organizationScope ? `${organizationScope.organizationId}:${organizationScope.legalEntityId}` : ''}
           onChange={async event => {
             const next = organizationScopes.find(scope => `${scope.organizationId}:${scope.legalEntityId}` === event.target.value);
@@ -326,7 +333,7 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
           >
             <div className="hidden max-w-40 text-right lg:block">
               <div className="truncate text-sm font-semibold">{user?.name || 'Guest User'}</div>
-              <div className="truncate text-xs text-body">{user?.role || 'User'}</div>
+              <div className="truncate text-xs text-body">{roleUnconfirmed ? 'Role unconfirmed' : user ? roleLabels[user.role] : 'User'}</div>
             </div>
             <div className="grid size-9 place-items-center rounded-full bg-slate-dark text-xs font-semibold text-white">
                {user ? getInitials(user.name) : '??'}
@@ -335,35 +342,29 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
           </button>
 
           {isProfileOpen && (
-            <div className="absolute right-0 top-12 z-50 max-h-[calc(100dvh-5rem)] w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border-light bg-white py-2 shadow-xl">
-              <div className="px-4 py-2 border-b border-border-light mb-1">
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Signed in as</p>
-                <p className="text-xs font-bold text-heading truncate">{user?.email}</p>
+            <div className="absolute right-0 top-12 z-50 max-h-[calc(100dvh-5rem)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-border-light bg-white pb-2 shadow-xl">
+              <div className="flex items-center gap-3 border-b border-border-light bg-bg-secondary p-4">
+                <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-heading text-sm font-semibold text-white">
+                  {user ? getInitials(user.name) : '—'}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-body">Signed in as</p>
+                  <p className="truncate text-sm font-semibold text-heading">{user?.name}</p>
+                  {user?.email && <p className="truncate text-xs text-body">{user.email}</p>}
+                  {user?.availableRoles.length === 1 && <p className="mt-1 text-xs font-medium text-primary-strong">{roleLabels[user.role]}</p>}
+                </div>
               </div>
               {user && user.availableRoles.length > 1 && (
-                <div className="border-b border-border-light px-4 py-3">
-                  <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-gray-400">Active Role</p>
-                  <div className="space-y-1">
-                    {user.availableRoles.map(role => (
-                      <button
-                        key={role}
-                        type="button"
-                        onClick={() => handleRoleSwitch(role)}
-                        disabled={switchingRole !== null || role === user.role}
-                        className={`w-full rounded-lg px-3 py-2 text-left text-[11px] font-bold transition-colors ${role === user.role ? 'bg-primary-soft text-primary-strong' : 'text-heading hover:bg-bg-secondary'} disabled:cursor-not-allowed disabled:opacity-70`}
-                      >
-                        {switchingRole === role ? 'Switching...' : role}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <AccountRoles roles={user.availableRoles} labels={roleLabels}
+                  active={roleUnconfirmed ? null : user.role} pending={switchingRole}
+                  changingScope={switchingScope} onSelect={handleRoleSwitch} />
               )}
               <button
                 onClick={() => {
                   setIsProfileOpen(false);
                   if (user) navigate(`/employees/${user.id}`);
                 }}
-                className="w-full px-4 py-2 text-left text-xs text-heading hover:bg-bg-secondary flex items-center gap-2 transition-colors"
+                className="min-h-11 w-full px-5 py-2 text-left text-sm text-heading hover:bg-bg-secondary flex items-center gap-2 transition-colors"
               >
                 <User size={14} /> My Profile
               </button>
@@ -373,7 +374,7 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
                   resetPasswordForm();
                   setIsPasswordOpen(true);
                 }}
-                className="w-full px-4 py-2 text-left text-xs text-heading hover:bg-bg-secondary flex items-center gap-2 transition-colors"
+                className="min-h-11 w-full px-5 py-2 text-left text-sm text-heading hover:bg-bg-secondary flex items-center gap-2 transition-colors"
               >
                 <KeyRound size={14} /> Change Password
               </button>
@@ -383,7 +384,7 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
                     setIsProfileOpen(false);
                     navigate('/admin');
                   }}
-                  className="w-full px-4 py-2 text-left text-xs text-heading hover:bg-bg-secondary flex items-center gap-2 transition-colors"
+                  className="min-h-11 w-full px-5 py-2 text-left text-sm text-heading hover:bg-bg-secondary flex items-center gap-2 transition-colors"
                 >
                   <SettingsIcon size={14} /> System Preferences
                 </button>
@@ -391,7 +392,7 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
               <div className="h-px bg-border-light my-1 mx-2"></div>
               <button
                 onClick={handleLogout}
-                className="w-full px-4 py-2 text-left text-xs text-danger hover:bg-danger-bg flex items-center gap-2 transition-colors"
+                className="min-h-11 w-full px-5 py-2 text-left text-sm text-red-800 hover:bg-danger-bg flex items-center gap-2 transition-colors"
               >
                 <LogOut size={14} /> Secure Sign Out
               </button>
@@ -399,6 +400,12 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
           )}
         </div>
         </div>
+        {roleUnconfirmed && (
+          <div role="alert" className="order-last flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            <p className="min-w-0 flex-1 basis-72">We couldn’t confirm your active role. Sign out and sign back in before continuing.</p>
+            <button type="button" className="btn-secondary min-h-11" onClick={handleLogout}>Sign out</button>
+          </div>
+        )}
         {scopeError && (
           <div role="alert" className="order-last flex w-full flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <p className="min-w-0 flex-1 basis-72">{scopeError} Reload to verify access. Unsaved changes may be lost.</p>

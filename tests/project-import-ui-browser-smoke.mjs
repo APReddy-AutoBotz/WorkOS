@@ -287,6 +287,22 @@ try {
   assert.equal((await page.locator('body').innerText()).includes(unreadableEmployeePassword), false,
     'Employee loading/read-failure UI never reveals an unparsed filename containing a credential');
 
+  const syntheticSecret = randomBytes(30).toString('base64url');
+  const employeeFile = employeeCsv('EMP-UI-100', 'Synthetic Worker', syntheticSecret);
+  const requestsBefore = requests.length;
+  for (const [csv, message] of [
+    [employeeFile.replace(',Delivery,GB,', ','), 'CSV row 2 has 20 fields. Expected 22.'],
+    [employeeFile + ',extra', 'CSV row 2 has 23 fields. Expected 22.'],
+    [employeeFile.replace('designation', 'name'), 'Use each CSV column name only once.'],
+    [employeeFile + '"', 'Check for malformed CSV quotes.'],
+  ]) {
+    await selectEmployeeCsv('misaligned.csv', csv);
+    await page.getByText(message, {exact:true}).waitFor({timeout:5000});
+    assert.equal((await page.locator('body').innerText()).includes(syntheticSecret), false);
+    assert.equal(await page.getByRole('button', {name:'Apply Valid Rows'}).count(), 0);
+    assert.equal(requests.length, requestsBefore, 'A malformed row must never reach the server preview');
+  }
+
   const firstEmployeePassword = randomBytes(30).toString('base64url');
   submittedEmployeePasswords.push(firstEmployeePassword);
   responsePlans.push({status: 503, body: {error: {code: 'TEMPORARY_UNAVAILABLE', message: 'Temporary service failure.'}}});

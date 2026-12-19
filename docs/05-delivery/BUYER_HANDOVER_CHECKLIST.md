@@ -51,7 +51,7 @@ The WorkOS CI buyer reconciliation journey exercises this sequence with syntheti
 - [ ] Approver/team lead.
 - [ ] Worker/contractor.
 - [ ] Executive reader and auditor.
-- [ ] Protected deep links and negative cross-scope cases. Compare the [engineering rehearsal](RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) with actual buyer roles and record each outcome separately.
+- [ ] Protected deep links and negative cross-scope cases. Compare the [engineering rehearsal](RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) with actual buyer roles and record each outcome separately. Record named operators and task outcomes independently of the six synthetic role checks.
 
 For the portfolio walkthrough, grant the executive reader the billing reconciliation view permission for each applicable source. The Commercial permission catalog has separate entries for fixed-fee, retainer, managed-service units and managed-service periods. The reader also needs scoped commercial, T&M billing, invoice draft, invoice CSV, employee and notifications view permissions. Compare confirmed charge and credit totals with Finance for each selected source. Grant report export separately when the walkthrough calls for a downloaded report.
 

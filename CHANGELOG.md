@@ -2,9 +2,17 @@
 
 For formal decisions and evidence, see the [launch acceptance checkpoint](docs/00-control/IMPLEMENTATION_STATUS.md#launch-acceptance-checkpoint).
 
+## CSV upload checks
+
+Import / Export stops before preview when column names repeat or are missing, a record has the wrong number of fields, or quotes are malformed. [Correcting a CSV](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#resolve-csv-format-errors-before-preview) explains how to count fields when a note spans several lines.
+
 ## Reporting and integration evidence
 
 Operators can [check the reviewed steps](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) for every notification event and leakage signal. Missing rows now fail verification even when two checks share the same test.
+
+## Employee import examples
+
+The [onboarding examples](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples) now align the employee fields with all 22 columns. Both examples use reserved addresses and the basic Employee role.
 
 ## Organization profile editing
 
@@ -29,6 +37,10 @@ The [workspace](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#project-manag
 ## Protected delivery history
 
 The notification center shows the [current retry and individual attempts](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history) together. Administrators can distinguish simulations, provider acceptance, unconfirmed sends and unavailable history.
+
+## Active role selection
+
+The [account menu](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#account-role-selection) shows the selected role using configured labels. If a switch cannot be confirmed, it clears the selection and explains how to restore a verified session.
 
 ## Workspace search
 
@@ -68,7 +80,7 @@ Operators can verify the squash-merged application against the reviewed source a
 
 ## Production role rehearsal
 
-The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) checks the same account as administrator and employee, including a denied release change and both role-switch audit records.
+The [packaged identity journey](docs/05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-production-role-changes) rehearses six active roles and records seven audited switches. It checks dashboard, team approval and project workspace access while release management stays restricted.
 
 ## Administration workspace
 
