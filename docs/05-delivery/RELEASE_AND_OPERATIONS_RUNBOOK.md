@@ -252,6 +252,20 @@ Run `npm run test:standard-profile-browser` with disposable fixtures. Delay the 
 
 Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. These workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.
 
+## Verify the approved commercial source list
+
+For each legal entity, prepare the full approved inventory using the [mandatory routing input](#verify-mandatory-commercial-routing). Include every fixed-fee and managed-service engagement, purchase order and retainer version, including unused and historical sources. Obtain it independently of the database being tested. Store its digest and approval separately. Protect both the input and the output.
+
+```sh
+node server/delivery-health.mjs --commercial-reconcile < protected-inventory.json
+```
+
+Use the authorized routing operator and a single UTF-8 file per scope. Reconciliation accepts 1 to 10,000 distinct kind and source pairs within 1 MiB. Do not split a scope into partial lists. Larger inventories require an independent full comparison. The existing per-source diagnostic keeps its 100-row and 64 KiB limits.
+
+Exit 0 requires exact membership and all three duties for every stored source. Exit 2 means hold the pilot. For each kind, `missingFromScope` counts approved entries absent from storage, while `missingFromRoster` counts stored entries absent from the approved list. Equal totals can conceal both. Review policy and recipient counts independently. Exit 1 means no usable sample, including restricted access, timeout or invalid input. The command cannot verify named people, role separation, provider delivery or completeness of the approved list.
+
+Preserve the revision and sampled counts, correct the discrepancy through authorized workflows and repeat before release. If rolling back the command, retain the hold until a separate full comparison and routing check succeed. No message is sent and no data migration is needed.
+
 ## Verify delivery commands
 
 Use the Node version selected by CI and install locked dependencies with `npm ci` in a clean commercial checkout. Run `npm run test:package-commands` to check local Node files, chained commands and alias cycles without executing the commands. `npm test` runs this check first. Unsupported shell constructs and system tools are outside this check. Run the maintained suites below to exercise behavior.
