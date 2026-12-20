@@ -5,7 +5,7 @@
  */
 import { UserAccount, UserRole, UserSession, CountryDirector, UserPermissionGrant, RolePermissionSetting } from '../types';
 import { DataStorage, STORAGE_KEYS } from './storage';
-import { checkBackend, storeToken, clearToken, getToken, clearOrganizationScope, getApiHeaders, resetBackendCheck, isDemoFallbackAllowed } from './apiClient';
+import { checkBackend, storeToken, clearToken, getToken, getOrganizationScope, clearOrganizationScope, getApiHeaders, resetBackendCheck, isDemoFallbackAllowed } from './apiClient';
 import { getDefaultPermissionsForRole, getEffectivePermissions } from './permissions';
 
 const SESSION_KEY = 'workos_session';
@@ -276,6 +276,49 @@ export const authService = {
   },
 
   getCurrentUser: (): UserSession | null => loadSession(),
+
+  // Read only this tab's effective permissions. /me can set a session cookie, so
+  // use the existing bearer alone and never rotate credentials during this read.
+  refreshAccess: async (signal: AbortSignal): Promise<'updated' | 'expired' | 'changed' | 'unavailable'> => {
+    const generation = authGeneration;
+    const token = getToken();
+    const original = sessionStorage.getItem(SESSION_KEY);
+    const session = loadSession();
+    const scope = getOrganizationScope();
+    if (!token || !original || !session || session.mustChangePassword) return 'changed';
+    const current = () => {
+      const selected = getOrganizationScope();
+      return !signal.aborted && generation === authGeneration && token === getToken() &&
+        original === sessionStorage.getItem(SESSION_KEY) &&
+        scope?.organizationId === selected?.organizationId && scope?.legalEntityId === selected?.legalEntityId;
+    };
+    try {
+      const response = await fetch('/api/auth/me', {
+        headers: {Authorization: `Bearer ${token}`}, credentials: 'omit', cache: 'no-store', redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      });
+      if (!current()) return 'changed';
+      if (response.status === 401) {
+        clearToken();
+        sessionStorage.removeItem(SESSION_KEY);
+        return 'expired';
+      }
+      if (!response.ok) return 'unavailable';
+      const data = await response.json() as ApiLoginResponse;
+      if (!current()) return 'changed';
+      if (!data || !data.id || !data.username || data.username !== session.userName ||
+          (data.employeeRecordId || data.employeeId || data.id) !== session.id ||
+          data.employeeId !== session.employeeId || data.activeRole !== session.role ||
+          data.permissionRole !== session.role || !Array.isArray(data.roles) || !data.roles.includes(session.role) ||
+          data.mustChangePassword !== false) return 'changed';
+      if (!Array.isArray(data.permissions) || !data.permissions.every(key => typeof key === 'string' && key.trim() === key && key.length > 0) ||
+          new Set(data.permissions).size !== data.permissions.length) return 'unavailable';
+      saveSession({...session, permissions: data.permissions, permissionRole: session.role});
+      return 'updated';
+    } catch {
+      return current() ? 'unavailable' : 'changed';
+    }
+  },
 
   refreshSession: async (): Promise<UserSession | null> => {
     const generation = authGeneration;

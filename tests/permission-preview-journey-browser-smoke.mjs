@@ -5,6 +5,7 @@ import {
   commercialFixture as scope, migrateCommercialDatabase, seedCommercialIdentities,
   seedCommercialReferences, withCommercialApi, withCommercialDatabase,
 } from './support/commercial-drafting-test.mjs';
+import {verifyCurrentAccess} from './support/current-access-journey.mjs';
 
 async function verifyCommercialPermissionReview(page, target, panel) {
   const key = 'commercial.invoice_export.deliver';
@@ -153,6 +154,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
         sessionStorage.setItem('workos_api_token',token);
       },{user,token:tokenFor(identities.manager),scope});
+      await verifyCurrentAccess({context, baseUrl, request, user:who.body});
       // Exercise native history with two actual application routes and the browser's own history index.
       const historyPage = await context.newPage();
       let ruleSaves = 0;
