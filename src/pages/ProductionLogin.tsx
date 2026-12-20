@@ -110,7 +110,11 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
           <h1 id="access-title" className="mt-3 text-[2rem] leading-tight sm:text-4xl">Welcome back</h1>
           <p className="mb-8 mt-3 text-base leading-7">Use your work account to access {productConfig.productName}.</p>
           {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}
-          {query.has('error') && <p className="mb-4 text-sm text-danger" role="alert">Sign-in failed. Check your work account or contact your administrator.</p>}
+          {query.has('error') && <p className="mb-4 text-sm text-danger" role="alert">
+            {query.get('error') === 'entra_session_timeout'
+              ? 'We couldn’t confirm your session in time. Sign in again with your work account.'
+              : 'Sign-in failed. Check your work account or contact your administrator.'}
+          </p>}
           {state==='checking' && <p className="py-4 text-sm" role="status">Checking sign-in availability…</p>}
           {typeof state==='number' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4" role="status">
             <p className="flex items-center gap-2 font-semibold text-heading">

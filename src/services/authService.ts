@@ -176,7 +176,7 @@ export const authService = {
     }
   },
 
-  completeEntraLogin: async (): Promise<UserSession | null> => {
+  completeEntraLogin: async (signal: AbortSignal): Promise<UserSession | null> => {
     const generation = ++authGeneration;
     try {
       resetBackendCheck();
@@ -186,15 +186,16 @@ export const authService = {
       sessionStorage.removeItem(SESSION_KEY);
       localStorage.removeItem(STORAGE_KEYS.AUTH);
       if (!(await checkBackend())) return null;
-      if (generation !== authGeneration) return null;
+      if (signal.aborted || generation !== authGeneration) return null;
       const res = await fetch('/api/auth/me', {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
+        signal,
       });
       if (!res.ok) return null;
       const data = await res.json() as ApiLoginResponse;
-      if (generation !== authGeneration) return null;
+      if (signal.aborted || generation !== authGeneration) return null;
       const session = buildApiSession(data);
       storeToken(data.token);
       saveSession(session);

@@ -7,24 +7,30 @@ import { authService } from '../services/authService';
 import { productConfig } from '../config/productConfig';
 export const EntraLoginComplete = () => {
   const navigate = useNavigate();
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'entra_session_failed' | 'entra_session_timeout' | null>(null);
 
   useEffect(() => {
-    let active = true;
-    authService.completeEntraLogin().then(session => {
-      if (!active) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      setFailure('entra_session_timeout');
+    }, 12_000);
+    authService.completeEntraLogin(controller.signal).then(session => {
+      if (controller.signal.aborted) return;
+      window.clearTimeout(timer);
       if (session) {
         navigate(takeReview(), { replace: true });
       } else {
-        setFailed(true);
+        setFailure('entra_session_failed');
       }
     });
     return () => {
-      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [navigate]);
 
-  if (failed) return <Navigate to="/login?error=entra_session_failed" replace />;
+  if (failure) return <Navigate to={'/login?error=' + failure} replace />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg-secondary px-6">
@@ -33,7 +39,7 @@ export const EntraLoginComplete = () => {
           <ShieldCheck size={24} />
         </div>
         <h1 className="mt-5 text-xl font-black text-heading">Completing Microsoft Entra sign-in</h1>
-        <p className="mt-2 text-sm font-medium text-body/60">{`Validating your ${productConfig.productName} session.`}</p>
+        <p role="status" className="mt-2 text-sm font-medium text-body/60">{`Validating your ${productConfig.productName} session.`}</p>
       </div>
     </div>
   );
