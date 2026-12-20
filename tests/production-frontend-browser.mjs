@@ -126,6 +126,7 @@ try {
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
   assert.deepEqual(errors, []);
   await verifyStartupRecovery(browser,origin,valid);
+  await verifySessionRecovery(browser,origin,valid);
   await new Promise(resolve => server.close(resolve));
   // Use a fresh client connection to check the proxy after the upstream has closed.
   const [unavailable] = await once(get(origin + '/api/preview-check', {
@@ -144,6 +145,70 @@ try {
   if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 console.log('Compiled login route, configured title, generated styles and application chunks passed.');
+
+async function verifySessionRecovery(browser,origin,provider) {
+  const page = await browser.newPage({viewport:{width:320,height:740}});
+  await page.clock.install();
+  const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+  const errors = [], unexpected = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
+  let reads = 0;
+  let hold;
+  await page.route('**/api/**',async route=>{
+    const req = route.request(), path = new URL(req.url()).pathname;
+    if (req.method() !== 'GET' || await req.headerValue('authorization')) unexpected.push(path);
+    if (path === '/api/health' || path === '/api/health/ready') return route.fulfill({json:ready});
+    if (path === '/api/auth/entra/config') return route.fulfill({json:provider});
+    if (path === '/api/organization-setup/login-brand') return route.fulfill({json:{}});
+    if (path === '/api/auth/me') {
+      reads++;
+      if (reads <= 2) {
+        hold(route);
+        return;
+      }
+      return route.fulfill({status:401,json:{}});
+    }
+    unexpected.push(path);
+    return route.abort();
+  });
+  for (const leave of [false,true]) {
+    const pending = new Promise(resolve=>{ hold=resolve; });
+    const aborted = page.waitForEvent('requestfailed',{
+      predicate:r=>r.url()===origin+'/api/auth/me',timeout:8000,
+    });
+    await page.goto(origin+'/auth/entra/complete');
+    await page.getByRole('status').filter({hasText:'Validating'}).waitFor();
+    const held = await pending;
+    if (leave) {
+      // An in-app navigation must retire the request even when the tab remains open.
+      await page.evaluate(()=>{
+        history.pushState(null,'','/login');
+        dispatchEvent(new PopStateEvent('popstate'));
+      });
+    } else {
+      await page.clock.fastForward(12_000);
+      await page.getByRole('alert').filter({hasText:'confirm your session in time'}).waitFor();
+    }
+    await aborted;
+    await enter.waitFor();
+    await held.fulfill({json:{id:'late',roles:['Employee'],activeRole:'Employee'}});
+    await page.clock.fastForward(20_000);
+    assert.equal(page.url(),origin+'/login'+(leave?'':'?error=entra_session_timeout'));
+    assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_session')===null &&
+      sessionStorage.getItem('workos_api_token')===null && document.documentElement.scrollWidth<=innerWidth),true);
+    assert.equal(await page.locator('form,input').count(),0);
+    assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
+  }
+  await page.goto(origin+'/auth/entra/complete');
+  await page.getByText(/Sign-in failed/).waitFor();
+  await page.clock.fastForward(20_000);
+  assert.equal(page.url(),origin+'/login?error=entra_session_failed');
+  assert.equal(reads,3);
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual(errors,[]);
+  await page.close();
+}
 
 async function verifyStartupRecovery(browser,origin,provider) {
   const page = await browser.newPage({viewport:{width:320,height:740},reducedMotion:'reduce'});
