@@ -111,12 +111,12 @@ export const Dashboard = () => {
   const stats = useMemo(() => {
     if (!data) return null;
 
+    const currentDate = data.planningDate;
     const activeEmps = data.employees.filter(e => e.status === 'Active');
-    const utilizationEmps = getUtilizationEligibleEmployees(activeEmps, data.allocations, data.projects);
+    const utilizationEmps = getUtilizationEligibleEmployees(activeEmps, data.allocations, data.projects, currentDate);
 
     // ROW 1: Global metrics (Always visible, non-filtered)
     const globalOverloaded = utilizationEmps.filter(e => e.plannedUtilization > data.settings.utilizationThresholdHigh);
-    const currentDate = new Date().toISOString().split('T')[0];
     const projectsById = new Map<string, Project>(data.projects.map(project => [project.id, project]));
     const globalAvgPlanned = utilizationEmps.length > 0
       ? utilizationEmps.reduce((sum, e) => sum + e.plannedUtilization, 0) / utilizationEmps.length

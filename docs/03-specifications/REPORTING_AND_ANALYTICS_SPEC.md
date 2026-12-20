@@ -44,6 +44,8 @@ The count and first three projects ordered by name and ID come from one database
 
 The pre-existing `projectStaffingRisks` field remains an undated compatibility count of active or proposed projects with no active assignment record. The dashboard uses only the dated result.
 
+On the connected dashboard, planned load, worker eligibility and regional assignment counts use the UTC staffing date. If the staffing section is unavailable, use the weekly actuals source date, then the UTC date of the report generation timestamp. Missing sections remain unavailable. The global project link counts open records. Regional links count projects with eligible active assignments on the planning date. Those populations can legitimately differ.
+
 ## Report groups
 
 - Operational dashboard: active workforce, capacity, staffing risk, pending work/approvals and data confidence.

@@ -455,6 +455,8 @@ Run `npm run test:own-work-planning-journey` and `npm run test:actual-work-journ
 
 ## Verify dashboard staffing
 
+In the buyer journey, move only the browser date 45 days earlier and later. The imported 60% assignment and the 10% assignment covering only the report date must still yield 70.0% and two projects in the region. Repeat with staffing omitted, then with weekly actuals also omitted. The plan must persist while the staffing sample stays unavailable. For older clients, check device time before comparing regional links with a dated report.
+
 Run `npm run test:utilization-overview` and `node tests/buyer-data-reconciliation-journey-browser-smoke.mjs` against a disposable `WORKOS_TEST_DATABASE_URL` with Chromium. Compare the UTC date, count and up to three links in Staffing gaps. The same visible portfolio applies across regional selections. A project must be active on the displayed date. A future, completed or expired assignment does not cover it.
 
 An unavailable section can mean missing dashboard, project or assignment permissions, or an older reporting API. Check the current role, selected legal entity and service version. A failed query requires a dashboard retry. Keep the dated view separate from the compatibility count. Revert the component and service together to roll back. There is no schema or stored data change.
