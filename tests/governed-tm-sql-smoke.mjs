@@ -9,12 +9,15 @@ import {
 import { seedCapacity } from './support/worker-capacity-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
 import { calculateTmEntry, validTmValuationPolicy } from '../shared/governed-tm-valuation.mjs';
+import { checkValuationPolicyAccess } from '../server/modules/commercial-drafting/policy-validation.mjs';
+import { verifyPolicyAccess } from './support/commercial-policy-validation-test.mjs';
 const ok = (r, n = 200) => {
   assert.equal(r.status, n, JSON.stringify(r.body));
   return r.body;
 };
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
+  await verifyPolicyAccess(pool, checkValuationPolicyAccess, ['valid_governed_tm_policy', 'valid_uncapped_tm_policy']);
   const fx = await seedCapacity(pool),
     manager = fx.identities.manager,
     keys = ['commercial.tm_valuation.view', 'commercial.tm_valuation.create'];

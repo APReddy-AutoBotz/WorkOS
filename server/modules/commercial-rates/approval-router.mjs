@@ -21,6 +21,7 @@ import { commercialStageNoticeHistory } from './stage-notices.mjs';
 import { commercialDelegationEvidence, commercialStageDelegate } from './delegation.mjs';
 import { registerCommercialApprovalPrompts } from './pre-submission-prompts.mjs';
 import { lockCommercialLifecycle } from '../commercial-drafting/project-mutation.mjs';
+import { checkApprovalPolicyAccess } from '../commercial-drafting/policy-validation.mjs';
 
 const uuid = z.string().uuid(),
   hash = z.string().regex(/^[a-f0-9]{64}$/),
@@ -355,6 +356,7 @@ export const createCommercialCandidateApprovalRouter = (o) => {
       ).rows[0];
       if ((prior?.id ?? null) !== d.expectedLatestId)
         throw err(409, 'COMMERCIAL_APPROVAL_POLICY_STALE', 'Policy changed. Reload.');
+      await checkApprovalPolicyAccess(c, o.logError);
       await ctx(c, r);
       const id = randomUUID(),
         row = (

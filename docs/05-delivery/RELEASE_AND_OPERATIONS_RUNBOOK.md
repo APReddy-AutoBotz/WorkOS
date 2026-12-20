@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Commercial policy setup failures
+
+When a policy editor reports that validation is unavailable, record the operation ID and ask the deployment administrator to check the database configuration. The HTTP 503 code `POLICY_VALIDATION_UNAVAILABLE` identifies a refusal before publication. Keep the entered terms and reload the policy after the configuration is verified. For reviewed valuations, reload the proposal and verify its current approval and effective policy before publishing.
+
+Find the corresponding `POLICY_VALIDATION_DENIED_` entry in the protected server log. Compare the named validator's signature, owner, definition and execution rights with the installed migration and the approved runtime role. Check the application database and legal entity. A missing function or ledger mismatch requires deployment investigation. Keep changes to database access separately authorized. Do not grant broad function access or elevate the end user.
+
+An interrupted request or any other HTTP 503 can have an unknown outcome. Read the original receipt or review history before trying again. A stale policy conflict still requires a fresh read of the latest revision. To roll back, restore the previous application build. This change adds no migration or database grant. The earlier build may describe a validator permission failure as a conflict.
+
 ## Invoice draft read recovery
 
 Use **Load drafts and available items** after a failed register read. An empty draft list describes what the current account can see. It says nothing about the number of unbilled items. If inspection loses the draft, reload before choosing again. If access changes, verify the active role, legal entity, permissions and worker scope before reloading. Avoid expanding the reviewer’s role to make a draft visible.

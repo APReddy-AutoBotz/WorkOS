@@ -8,8 +8,15 @@ import {
 } from './support/commercial-drafting-test.mjs';
 import { seedCapacity } from './support/worker-capacity-test.mjs';
 import { shiftCapacityDate as shift } from '../shared/worker-capacity.mjs';
+import { checkApprovalPolicyAccess } from '../server/modules/commercial-drafting/policy-validation.mjs';
+import { verifyPolicyAccess } from './support/commercial-policy-validation-test.mjs';
 await withCommercialDatabase(async ({ pool, databaseUrl }) => {
   await migrateCommercialDatabase(pool);
+  await verifyPolicyAccess(pool, checkApprovalPolicyAccess, [
+    'valid_commercial_approval_definition', 'valid_work_approval_definition',
+    'valid_approval_stage_duration', 'valid_approval_stage_reminder',
+    'valid_approval_escalation_target', 'valid_stage_overdue_message',
+  ]);
   const fx = await seedCapacity(pool),
     admin = fx.identities.manager,
     approver = fx.identities.denied;
