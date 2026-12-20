@@ -322,6 +322,56 @@
     @apply bg-primary-soft;
   }
 
+  .portfolio-controls {
+    container-type: inline-size;
+  }
+
+  .portfolio-wide, .portfolio-compact {
+    display: none;
+  }
+
+  @container (width < 36rem) {
+    .portfolio-wide {
+      @apply flex min-h-11 cursor-pointer items-center gap-2;
+    }
+
+    .portfolio-wide input {
+      @apply size-4 accent-primary;
+    }
+
+    .portfolio-wide:not(:has(:checked)) ~ [role="region"] {
+      display: none;
+    }
+
+    .portfolio-wide:not(:has(:checked)) + .portfolio-compact {
+      @apply block divide-y divide-border-light rounded-lg border border-border-light tabular-nums;
+    }
+
+    .portfolio-compact > div {
+      @apply grid grid-cols-2 items-baseline gap-x-2 p-3;
+    }
+
+    .portfolio-compact dt {
+      @apply min-w-0 font-semibold text-heading;
+    }
+
+    .portfolio-compact dt::first-letter {
+      text-transform: uppercase;
+    }
+
+    .portfolio-compact dd, .portfolio-compact dt span {
+      @apply block min-w-0 text-xs leading-5 text-slate-600;
+    }
+
+    .portfolio-compact dd {
+      @apply grid text-right;
+    }
+
+    .portfolio-compact strong {
+      @apply text-base text-primary-strong;
+    }
+  }
+
   .billing-review .billing-status, .billing-review .billing-issues {
     @apply rounded-lg border-l-4 border-heading bg-bg-secondary p-3 font-medium text-heading;
   }

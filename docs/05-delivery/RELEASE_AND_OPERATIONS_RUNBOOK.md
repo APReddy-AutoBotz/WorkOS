@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Portfolio controls on narrow screens
+
+In **Billing reconciliation**, load the portfolio for the eligible dates and sources. In a narrow panel, read each control with its native amount and observed count. For combined reports, match the source and currency before comparing counts. Expected counts, exceptions and base equivalents appear where supplied. The same lines can appear at multiple stages. Do not sum the control rows.
+
+Select **Use wide table** to compare columns. With a keyboard, press Space on the checkbox, then Tab to the table and use the arrow keys to scroll. Changing the view keeps the inspected data and requires no new export. Review effective report export permissions, including role defaults, before assigning commercial views. Rolling back the frontend restores the scrolling table without changing stored evidence or permissions.
+
 ## Routing review
 
 In **Approvals Inbox**, load the approval policy configuration. Choose a UTC date on or after today and strictly after the latest saved version, including a scheduled version. The submission date determines the route. Existing submissions keep their original route.

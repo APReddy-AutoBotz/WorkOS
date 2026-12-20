@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Narrow portfolio reconciliation
+
+WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Portfolio controls](../../src/components/BillingReconciliation.tsx) show counts and native amounts together when the full table does not fit. The [billing journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) compares the compact rows at 320 and 375 px with the desktop table and exercises keyboard access to the scrolling view. The [currency journey](../../tests/support/portfolio-base-currency-verification.mjs) compares sources, counts, exceptions and converted amounts across layouts. See [portfolio review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-controls-on-narrow-screens).
+
 ## Review staged work routing
 
 WOS-APR-002, WOS-APR-003, WOS-NFR-UX-001, WOS-NFR-UX-002 and WOS-NFR-UX-003. The [routing editor](../../src/components/GovernedWorkApprovals.tsx) compares selected workers with the latest saved version and displays the ordered accounts, roles, date and stage duration. The [browser journey](../../tests/work-approval-journey-browser-smoke.mjs) covers keyboard inspection, narrow layouts, replacement and empty selections, invalid dates, no writes during edits and loss of scope. See [routing review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#routing-review).
