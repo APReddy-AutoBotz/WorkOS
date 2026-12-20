@@ -1,5 +1,5 @@
 import {rememberReview} from '../services/teamsReturn';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useLocation} from 'react-router-dom';
 import {ArrowRight, LockKeyhole, RefreshCw, ShieldCheck} from 'lucide-react';
 import {productConfig} from '../config/productConfig';
@@ -8,6 +8,7 @@ import {resetBackendCheck} from '../services/apiClient';
 const start = '/api/auth/entra/start';
 
 const retryDelays = [3000, 8000, 16000];
+const finalRetry = retryDelays.length + 1;
 type Check = 'ready' | 'transient' | 'unavailable';
 
 async function check(path:string, signal:AbortSignal, valid:(data:Record<string, unknown>)=>boolean):Promise<Check> {
@@ -66,7 +67,17 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
   const query = new URLSearchParams(useLocation().search);
   const [attempt,retry] = useState(0);
   const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
+  const checkNow = useRef<(() => void) | null>(null);
+  const focusResult = useRef(false);
+  const continueLink = useRef<HTMLAnchorElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    if (!focusResult.current || (state !== 'ready' && state !== 'unavailable')) return;
+    focusResult.current=false;
+    if (document.activeElement===document.body) (continueLink.current ?? retryButton.current)?.focus();
+  },[state]);
+  useEffect(() => {
+    const started = performance.now();
     let current = true;
     let timer:number;
     let controller:AbortController;
@@ -81,11 +92,25 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
         timer = window.setTimeout(()=>void probe(index + 1),retryDelays[index]);
         return;
       }
+      if (result === 'transient' && index === retryDelays.length) {
+        // Earlier timeouts count towards the minute. A manual check consumes the same last attempt.
+        const finish = () => {
+          if (!current || checkNow.current !== finish) return;
+          checkNow.current=null;
+          window.clearTimeout(timer);
+          setState('checking');
+          void probe(finalRetry);
+        };
+        checkNow.current=finish;
+        setState(finalRetry);
+        timer=window.setTimeout(finish,Math.max(3000,60000-(performance.now()-started)));
+        return;
+      }
       setState(result === 'ready' ? 'ready' : 'unavailable');
       if (result === 'ready') onReady();
     }
     void probe(0);
-    return () => { current=false; window.clearTimeout(timer); controller.abort(); };
+    return () => { current=false; checkNow.current=null; window.clearTimeout(timer); controller.abort(); };
   },[attempt,onReady]);
   const action = 'flex min-h-13 w-full items-center justify-center gap-3 rounded-xl bg-heading px-5 py-3.5 text-center text-sm font-bold text-white hover:brightness-110 focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-primary';
   return (
@@ -116,20 +141,31 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
               : 'Sign-in failed. Check your work account or contact your administrator.'}
           </p>}
           {state==='checking' && <p className="py-4 text-sm" role="status">Checking sign-in availability…</p>}
-          {typeof state==='number' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4" role="status">
-            <p className="flex items-center gap-2 font-semibold text-heading">
-              <RefreshCw size={17} className="shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true"/>
-              Connecting to your workspace
-            </p>
-            <p className="mt-2 text-sm leading-6">The service is taking longer to respond. We’ll check again automatically.</p>
-            <p className="mt-2 text-sm font-semibold text-primary">Retry {state} of {retryDelays.length}</p>
+          {typeof state==='number' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4">
+            <div role="status">
+              <p className="flex items-center gap-2 font-semibold text-heading">
+                <RefreshCw size={17} className="shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true"/>
+                Connecting to your workspace
+              </p>
+              <p className="mt-2 text-sm leading-6">{state===finalRetry
+                ? 'We’ll make one last check automatically. You can run it now instead.'
+                : 'The service is taking longer to respond. We’ll check again automatically.'}</p>
+              <p className="mt-2 text-sm font-semibold text-primary">Retry {state} of {finalRetry}</p>
+            </div>
+            {state===finalRetry && <button type="button" className={action+' mt-4'} onClick={()=>{
+              if (!checkNow.current) return;
+              focusResult.current=true;
+              checkNow.current();
+            }}>
+              <RefreshCw size={17} aria-hidden="true"/>Check now
+            </button>}
           </div>}
-          {state==='ready' && <a onClick={rememberReview} href={start+'?returnTo=%2F'} className={action}>
+          {state==='ready' && <a ref={continueLink} onClick={rememberReview} href={start+'?returnTo=%2F'} className={action}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
           {state==='unavailable' && <>
             <p role="alert" className="mb-5 rounded-xl bg-bg-secondary p-4 text-sm leading-6">Single sign-on is unavailable. Try again or contact your administrator.</p>
-            <button type="button" onClick={()=>{resetBackendCheck();setState('checking');retry(v=>v+1);}} className={action}>
+            <button type="button" ref={retryButton} onClick={()=>{focusResult.current=true;resetBackendCheck();setState('checking');retry(v=>v+1);}} className={action}>
               <RefreshCw size={17} aria-hidden="true"/>Try again
             </button>
           </>}

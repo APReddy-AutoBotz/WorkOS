@@ -237,10 +237,12 @@ async function verifyStartupRecovery(browser,origin,provider) {
     if (gateway===200) return route.fulfill({json:ready});
     return route.fulfill({status:gateway,body:'unavailable'});
   });
+  const checkNow = page.getByRole('button',{name:'Check now',exact:true});
   const waiting = async n=>{
-    await page.getByText('Retry '+n+' of 3',{exact:true}).waitFor({timeout:8000});
+    await page.getByText('Retry '+n+' of 4',{exact:true}).waitFor({timeout:8000});
     assert.equal(await enter.count(),0);
     assert.equal(await retry.count(),0);
+    assert.equal(await checkNow.count(),n===4?1:0);
     assert.equal(await page.locator('form,input').count(),0);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   };
@@ -253,16 +255,20 @@ async function verifyStartupRecovery(browser,origin,provider) {
   await clock.fastForward(8000);
   await waiting(3);
   await clock.fastForward(16000);
+  await waiting(4);
+  await clock.fastForward(23000);
+  assert.deepEqual([reads,configs],[4,4]);
+  await clock.fastForward(10000);
   await retry.waitFor({timeout:5000});
   await clock.fastForward(60000);
-  assert.deepEqual([reads,configs],[4,4]);
+  assert.deepEqual([reads,configs],[5,5]);
 
   // An invalid callback paired with a gateway failure must suppress automatic retries.
   config={...provider,redirectUri:origin+'/unexpected'};
   await retry.press('Enter');
   await retry.waitFor({timeout:5000});
   await clock.fastForward(60000);
-  assert.deepEqual([reads,configs],[5,5]);
+  assert.deepEqual([reads,configs],[6,6]);
   assert.equal(brands,1);
   assert.equal(await enter.count(),0);
 
@@ -280,7 +286,7 @@ async function verifyStartupRecovery(browser,origin,provider) {
   await page.getByText('Recovered Portal',{exact:true}).waitFor({timeout:5000});
   assert.equal(await page.title(),'Recovered Portal');
   await clock.fastForward(60000);
-  assert.deepEqual([reads,configs],[7,7]);
+  assert.deepEqual([reads,configs],[8,8]);
   assert.equal(brands,2);
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
 
@@ -310,7 +316,57 @@ async function verifyStartupRecovery(browser,origin,provider) {
     assert.ok(await enter.evaluate(el=>el===document.activeElement));
     await page.unroute('**/api/organization-setup/login-brand');
   }
-  assert.deepEqual([reads,configs],[10,10]);
+  assert.deepEqual([reads,configs],[11,11]);
+
+  // Reproduce three gateway refusals followed by a stalled pair on a sleeping host.
+  await page.route('**/api/organization-setup/login-brand',route=>route.fulfill({json:{}}));
+  const lateWindow=async ()=>{
+    gateway=502;
+    config=provider;
+    await page.reload();
+    await waiting(1);
+    await clock.fastForward(3000);
+    await waiting(2);
+    await clock.fastForward(8000);
+    await waiting(3);
+    gateway='slow';
+    const stalled=page.waitForRequest(origin+'/api/health/ready');
+    await clock.fastForward(16000);
+    await stalled;
+    await clock.fastForward(8000);
+    await waiting(4);
+    gateway=200;
+    release();
+  };
+  await lateWindow();
+  await clock.fastForward(18000);
+  assert.deepEqual([reads,configs],[15,15]);
+  assert.equal(await enter.count(),0);
+  await clock.fastForward(7000);
+  await enter.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[16,16]);
+
+  // The keyboard shortcut consumes the last probe. Never run a second timer behind it.
+  await lateWindow();
+  await checkNow.press('Enter');
+  await enter.waitFor({timeout:5000});
+  assert.ok(await enter.evaluate(el=>el===document.activeElement));
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[21,21]);
+
+  await lateWindow();
+  config={...provider,enabled:false};
+  await checkNow.press('Enter');
+  await retry.waitFor({timeout:5000});
+  assert.ok(await retry.evaluate(el=>el===document.activeElement));
+  await clock.fastForward(60000);
+  assert.equal(await enter.count(),0);
+  assert.deepEqual([reads,configs],[26,26]);
+  await lateWindow();
+  await page.goto('about:blank');
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[30,30]);
   assert.deepEqual(starts,[]);
   await page.close();
 }
