@@ -55,6 +55,7 @@ type Draft = TransitionDraft | ClosureDraft | ProjectDraft;
 type Inspection = Entity & {sequence: number; kind: 'history' | 'readiness' | 'preflight'; status: 'loading' | 'ready' | 'error';
   history?: LifecycleHistory; readiness?: LifecycleReadiness; preflight?: LifecycleClosurePreflight; accessRequired?: boolean};
 type WorkspaceState = {
+  draftRevision: number;
   generation: number; context: CommercialLifecycleContext | null; status: 'loading' | 'ready' | 'error' | 'blocked';
   workspace?: LifecycleWorkspace; draft?: Draft; inspection?: Inspection; saving?: boolean; requiresReload?: boolean;
   message?: string; saveError?: string;
@@ -282,19 +283,19 @@ const commandError = (error: unknown) => {
 
 /** Commercial-only evidence. Immutable drafting snapshots never become live
  * lifecycle authority, and each request retains its original session/scope. */
-export const CommercialLifecycleWorkspace = () => {
+export const CommercialLifecycleWorkspace = ({draftRevision = 0}: {draftRevision?: number}) => {
   const generation = useRef(0); const inspectionSequence = useRef(0); const draftLease = useRef(0); const mounted = useRef(false);
   const inspectionPanel = useRef<HTMLElement>(null);
   const checkTrigger = useRef<HTMLButtonElement | null>(null);
   const closureEditor = useRef<HTMLElement>(null);
-  const initial: WorkspaceState = {generation: 0, context: null, status: 'loading'};
+  const initial: WorkspaceState = {generation: 0, draftRevision, context: null, status: 'loading'};
   const [state, setState] = useState<WorkspaceState>(initial); const live = useRef(initial);
   const publish = (next: WorkspaceState) => {live.current = next; setState(next);};
   const current = (owner: WorkspaceState) => mounted.current && owner.generation === generation.current
     && Boolean(owner.context && isCommercialLifecycleContextCurrent(owner.context));
   const block = () => {
     ++generation.current; ++inspectionSequence.current; ++draftLease.current;
-    publish({generation: generation.current, context: null, status: 'blocked'});
+    publish({generation: generation.current, draftRevision, context: null, status: 'blocked'});
   };
   const discardStale = (owner: WorkspaceState) => {
     if (current(owner)) return false;
@@ -306,7 +307,7 @@ export const CommercialLifecycleWorkspace = () => {
     if (!mounted.current || previous.generation !== renderGeneration || previous.saving) return;
     const request = ++generation.current; ++inspectionSequence.current; ++draftLease.current;
     const context = captureCommercialLifecycleContext(() => mounted.current && request === generation.current);
-    const owner: WorkspaceState = {generation: request, context, status: context ? 'loading' : 'blocked'};
+    const owner: WorkspaceState = {generation: request, draftRevision, context, status: context ? 'loading' : 'blocked'};
     publish(owner);
     if (!context) return;
     void commercialLifecycleService.getWorkspace(context).then(workspace => {
@@ -448,6 +449,12 @@ export const CommercialLifecycleWorkspace = () => {
 
   const owned = Boolean(state.context && current(state));
   const workspace = owned && state.status === 'ready' ? state.workspace : undefined;
+  const refreshDue = Boolean(workspace && state.draftRevision !== draftRevision);
+  const preserveWork = Boolean(state.draft || state.inspection || state.saving || state.requiresReload);
+  useEffect(() => {
+    // A save can finish during an earlier read. Recheck ownership and the live editor before replacing anything.
+    if (refreshDue && !preserveWork && live.current === state && current(state)) reloadForGeneration(state.generation);
+  }, [refreshDue, preserveWork, state, draftRevision]);
   const canManage = Boolean(owned && state.context?.canManage);
   const draft = workspace && canManage ? state.draft : undefined;
   const inspection = workspace ? state.inspection : undefined;
@@ -506,6 +513,9 @@ export const CommercialLifecycleWorkspace = () => {
     {!owned && state.status !== 'loading' && <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">Scope or access changed. Lifecycle content, confidential history and unsaved input have been cleared. Reload with commercial-view access and a selected organization and legal entity. A submitted command may still complete in its original scope.</p>}
     {owned && state.status !== 'loading' && state.message && <p role={state.status === 'error' ? 'alert' : 'status'} className="rounded-xl border border-slate-300 p-4">{state.message}</p>}
     {workspace && <>
+      {refreshDue && preserveWork && <p role="status" className="rounded-xl border border-slate-300 p-4">
+        Commercial records changed. Finish your work before reloading the lifecycle workspace. Reloading clears unsaved input.
+      </p>}
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
         <p>Server snapshot: {workspace.asOf} UTC. {canManage ? 'Governed lifecycle manage access enabled.' : 'Read-only commercial access. A separate lifecycle manage permission is required for commands.'}</p>
         <p className="mt-1">Activation and resumption require valid current dates and an Active parent on the exact immutable contract version. Hold active children before their parent. Changes are effective today in UTC; backdating and future-dating are not available.</p>

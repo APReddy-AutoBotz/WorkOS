@@ -721,6 +721,59 @@ try {
   await invoke(['stale-confirm']);
   await noDispatch(staleReviewCalls, 'scope loss invalidates confirmation');
 
+  // Exercise the paired production panels. Only a new lifecycle read may expose activation.
+  const lifecycle = {
+    asOf: today, contracts: [], engagements: [], projects: [], choices: {legacyProjects: [], owners: []},
+    limits: {pageSize: 200, truncated: {contracts:false, engagements:false, projects:false, owners:false, legacyProjects:false}},
+    closure: {available:false, unavailableEvidence:['Pending review'], message:'Review dependencies first.'},
+  };
+  const refreshed = {...lifecycle, contracts:[{
+    id: createdDetail.id, number: createdDetail.number, clientId: createdDetail.clientId,
+    contractVersionId: createdTerms.id, name: createdTerms.name, startsOn: terms.startsOn, endsOn: terms.endsOn, lifecycle:null,
+  }]};
+  await boot(empty(), '?access=lifecycle');
+  const slowSnapshot = await pending('lifecycle');
+  await startContract();
+  const saved = await create('create-contract', createdDetail, workspace({contracts:[createdSummary]}));
+  await settle(slowSnapshot, lifecycle);
+  const newSnapshot = await pending('lifecycle', saved.id);
+  assertOwned(newSnapshot);
+  assert.equal(newSnapshot.method, 'GET');
+  const activate = button('Activate SYN-NEW-CONTRACT');
+  assert.equal(await activate.count(), 0);
+  await settle(newSnapshot, refreshed);
+  await activate.waitFor();
+  assert.equal((await calls()).filter(x => x.method === 'POST').length, 1);
+
+  await boot(empty(), '?access=lifecycle');
+  await settle(await pending('lifecycle'), lifecycle);
+  await button('New governed project').click();
+  const projectCode = page.getByLabel('Code', {exact:true});
+  await projectCode.fill('SYN-IN-PROGRESS');
+  await startContract();
+  const deferred = await create('create-contract', createdDetail, workspace({contracts:[createdSummary]}));
+  await page.getByRole('status').filter({hasText:'Commercial records changed.'}).waitFor();
+  assert.equal(await projectCode.inputValue(), 'SYN-IN-PROGRESS');
+  assert.equal((await calls()).filter(x => x.kind === 'lifecycle').length, 1);
+  await button('Cancel lifecycle editor').click();
+  await settle(await pending('lifecycle', deferred.id), null, 503);
+  await page.getByText('Commercial lifecycle could not be loaded.', {exact:false}).waitFor();
+  assert.equal(await activate.count(), 0);
+  after = await lastId();
+  await button('Reload lifecycle workspace').click();
+  await settle(await pending('lifecycle', after), refreshed);
+  await activate.waitFor();
+  assert.equal((await calls()).filter(x => x.method === 'POST').length, 1, 'refresh recovery must never resubmit the contract');
+
+  await boot(empty(), '?access=lifecycle');
+  await settle(await pending('lifecycle'), lifecycle);
+  await startContract();
+  await button('Save draft').click();
+  await settle(await pending('create-contract'), null, 503);
+  await page.getByRole('button', {name:'Save draft', exact:true, disabled:true}).waitFor();
+  await flush();
+  assert.equal((await calls()).filter(x => x.kind === 'lifecycle').length, 1, 'an uncertain write cannot signal success');
+
   await collect();assert.deepEqual(errors, []);assert.deepEqual(unexpectedApi, []);assert.deepEqual(unexpectedRemote, []);assert.deepEqual(allUnexpected, []);assert.equal(downloads, 0);
   assert(allCalls.every(call => ['GET','POST'].includes(call.method) && call.url.startsWith('/api/v1/commercial-drafting/')), 'no legacy writes, acceptance or billing mutation exists');
   console.log('Commercial drafting actual React/service mocked browser journey passed: create contract, commercial/internal/pre-sales engagement, PO, milestone and immutable future revision; commercial draft review, native exit, link and browser history navigation, exact pinned decimal commands, read-only/no-access states, escaped content, failed-load/retry, uncertain-save lock, double-submit/scope/token/generation/selection/unmount/StrictMode races, keyboard and 390px layout.');
