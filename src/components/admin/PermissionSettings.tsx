@@ -511,7 +511,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
         <div className="rounded-2xl border border-slate-100 bg-slate-50 p-5 space-y-4">
           <div>
             <h4 className="text-sm font-bold text-heading">User Exceptions</h4>
-            <p className="text-[10px] text-slate-500 font-medium mt-1">Additive grants only. Baseline role permissions are not removed per user in this version.</p>
+            <p className="mt-1 text-xs leading-5 text-body">Individual grants add to role permissions. After a change, signed-in users can choose <strong>Refresh my access</strong> from their account menu.</p>
           </div>
           <div className="relative">
             <Search size={14} className="absolute left-3 top-3 text-slate-400" />

@@ -100,6 +100,8 @@ For WOS-IAM-003/004/005/006/007 the commercial matrix and individual grant selec
 
 Permission Settings binds the review and requests to the original session, active role and scope. A change of context invalidates the review. The server remains responsible for authorization and audit. If acknowledgement is interrupted, reload current settings or organization auditors without repeating the write. When that read fails, the affected controls stay unavailable until a successful reload.
 
+Signed-in users with an API session can choose **Refresh my access** from the account menu. Normal workspace departure checks run first. The application checks the current account and active role with the server, updates only the permission list for that role and returns home. It retains the original credentials, expiry and selected scope. A changed context or an inconsistent identity cannot replace the session. An unavailable read offers a retry. The server enforces authorization independently of menu visibility. Changes to Entra group membership require a new sign-in.
+
 ## API/data rules
 
 - IDs in commands are verified against session organization.

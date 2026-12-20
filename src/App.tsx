@@ -11,6 +11,7 @@ import { UserRole } from './types';
 import { EnterpriseFeatureFlag, isEnterpriseFeatureEnabled, moduleReleasePending } from './config/featureFlags';
 import { RuntimeTerminology } from './config/RuntimeTerminology';
 import { OrganizationScopeGate } from './components/auth/OrganizationScopeGate';
+import { RefreshAccess } from './components/auth/RefreshAccess';
 
 const Dashboard = lazyPage('Dashboard', () => import('./pages/Dashboard').then(module => ({ default: module.Dashboard })));
 const WorkforceDirectory = lazyPage('WorkforceDirectory', () => import('./pages/WorkforceDirectory').then(module => ({default: module.WorkforceDirectory})));
@@ -148,6 +149,7 @@ const RouteFallback = () => (
 );
 
 function ApplicationRoutes() {
+  const location = useLocation();
   const [signingOut, setSigningOut] = React.useState(false);
   const navigate = useNavigate();
   const signOut = async () => {
@@ -159,6 +161,10 @@ function ApplicationRoutes() {
     setSigningOut(false);
   };
   if (signingOut) return <main role="status" className="p-8 text-center">Signing out…</main>;
+  // Ordinary navigation runs departure guards before retiring the previous workspace.
+  if (location.pathname === '/' && location.state?.refreshAccess === true) {
+    return <RefreshAccess onSignOut={signOut} />;
+  }
   return (
       <Suspense fallback={<RouteFallback />}>
         <Routes>

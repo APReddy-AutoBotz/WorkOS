@@ -2,7 +2,7 @@ import { Search, Bell, User, Settings as SettingsIcon, LogOut, Users, BriefcaseB
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { authService } from '../../services/authService';
 import { Link, useNavigate } from 'react-router-dom';
-import { Menu, ChevronDown } from 'lucide-react';
+import { Menu, ChevronDown, RefreshCw } from 'lucide-react';
 import { hasRouteRole, ROUTE_ROLES } from '../../services/accessControl';
 import { EnterpriseFeatureFlag, isEnterpriseFeatureEnabled } from '../../config/featureFlags';
 import { useWorkspaceSearch } from '../../services/workspaceSearch';
@@ -11,7 +11,7 @@ import type { UserRole } from '../../types';
 
 import { productConfig } from '../../config/productConfig';
 import { term, termPluralTitle, termTitle } from '../../config/terminology';
-import { readOrganizationScopes, getOrganizationScope, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
+import { readOrganizationScopes, getOrganizationScope, getToken, selectOrganizationScope, type OrganizationScope } from '../../services/apiClient';
 type SearchResult = {
   id: string;
   title: string;
@@ -368,6 +368,17 @@ export const Header = ({onOpenNavigation, navigationOpen, onSignOut}: HeaderProp
               >
                 <User size={14} /> My Profile
               </button>
+              {user && getToken() && !isPasswordChangeRequired && (
+                <button type="button" disabled={!!switchingRole || switchingScope || roleUnconfirmed}
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    navigate('/', {state: {refreshAccess: true}});
+                  }}
+                  className="flex min-h-11 w-full items-center gap-2 px-5 py-2 text-left text-sm text-heading hover:bg-bg-secondary disabled:opacity-60">
+                  <RefreshCw size={14} aria-hidden="true" className="shrink-0 text-primary-strong" />
+                  <span>Refresh my access<span className="block text-xs text-body">Check permissions and return home</span></span>
+                </button>
+              )}
               <button
                 onClick={() => {
                   setIsProfileOpen(false);
