@@ -12,8 +12,10 @@ const timeline=z.object({
 const receipt=z.object({id,employeeId:z.string(),ownerKey:z.string(),replayed:z.boolean()}).strict();
 type Command={requestId:string;expectedOwnerKey:string;expectedLatestId:string|null;workerTypeId:string|null;effectiveFrom:string;reason:string};
 
-export function WorkerTypeAssignments({workerId,ownerKey,onSaved}:{workerId:string;ownerKey:string;onSaved:()=>void}){
-  const [day,setDay]=useState(()=>new Date().toISOString().slice(0,10)),[search,setSearch]=useState(''),[selected,setSelected]=useState(''),
+export function WorkerTypeAssignments({workerId,ownerKey,observedAt,onSaved}:{
+  workerId:string;ownerKey:string;observedAt:string;onSaved:(effectiveFrom:string)=>void;
+}){
+  const [day,setDay]=useState(()=>observedAt.slice(0,10)),[search,setSearch]=useState(''),[selected,setSelected]=useState(''),
     [reason,setReason]=useState(''),[data,setData]=useState<z.infer<typeof timeline>|null>(null),[busy,setBusy]=useState(false),
     [message,setMessage]=useState(''),[pending,setPending]=useState<Command|null>(null);
   const mounted=useRef(false),locked=useRef(false);
@@ -32,7 +34,7 @@ export function WorkerTypeAssignments({workerId,ownerKey,onSaved}:{workerId:stri
       if(cmd){
         const saved=receipt.parse(result);
         if(saved.id!==cmd.requestId || saved.ownerKey!==ownerKey || saved.employeeId!==workerId)throw Error();
-        setPending(null);setData(null);setReason('');setSelected('');setMessage('Worker type assignment recorded.');onSaved();
+        setPending(null);setData(null);setReason('');setSelected('');onSaved(cmd.effectiveFrom);
       }else{
         const page=timeline.parse(result);
         if(page.employeeId!==workerId || page.ownerKey!==ownerKey || page.on!==day)throw Error();
@@ -50,21 +52,22 @@ export function WorkerTypeAssignments({workerId,ownerKey,onSaved}:{workerId:stri
     const cmd={requestId:crypto.randomUUID(),expectedOwnerKey:ownerKey,expectedLatestId:data.latestId,workerTypeId:selected==='clear'?null:selected.slice(3),effectiveFrom:day,reason:reason.trim()};
     setPending(cmd);void run('POST',cmd);
   };
-  return <section aria-label="Worker type maintenance">
-    <h3>Worker type assignments</h3>
-    <fieldset disabled={busy||Boolean(pending)}>
+  return <section aria-label="Worker type maintenance" className="my-4 space-y-3 border-y border-slate-200 py-4">
+    <h3 className="metric-label">Worker type assignments</h3>
+    <p className="text-sm text-slate-600">The effective date starts on the directory’s UTC day. Future assignments appear in history until they take effect.</p>
+    <fieldset className="grid min-w-0 grid-cols-1 items-end gap-3 md:grid-cols-2 lg:grid-cols-3" disabled={busy||Boolean(pending)}>
       <label>Effective date <input type="date" value={day} onChange={e=>{clear();setDay(e.target.value);}}/></label>
       <label>Find worker type <input value={search} maxLength={100} onChange={e=>{clear();setSearch(e.target.value);}}/></label>
-      <button type="button" disabled={!day} onClick={()=>void run('GET')}>Load types and assignments</button>
+      <button type="button" className="btn-secondary min-h-11" disabled={!day} onClick={()=>void run('GET')}>Load types and assignments</button>
       {data && <>
-        {data.moreOptions && <p>Refine the search to see more worker types.</p>}
+        {data.moreOptions && <p className="col-span-full">Refine the search to see more worker types.</p>}
         <label>Worker type to assign <select value={selected} onChange={e=>setSelected(e.target.value)}>
           <option value="">Choose a type</option><option value="clear">Unclassified</option>
           {data.options.map(o=><option key={o.id} value={'id:'+o.id}>{o.name} · {o.code}</option>)}
         </select></label>
         <label>Classification reason <input value={reason} maxLength={500} onChange={e=>setReason(e.target.value)}/></label>
-        <button type="button" disabled={!selected||reason.trim().length<3} onClick={save}>Record dated assignment</button>
-        {data.history.length>0 && <ul aria-label="Recorded worker type assignments">{data.history.map(v=><li key={v.id}>{v.effectiveFrom} · {v.label??'Unclassified'} · {v.reason}</li>)}</ul>}
+        <button type="button" className="btn-primary min-h-11" disabled={!selected||reason.trim().length<3} onClick={save}>Record dated assignment</button>
+        {data.history.length>0 && <ul className="col-span-full divide-y divide-slate-200 text-sm [overflow-wrap:anywhere]" aria-label="Recorded worker type assignments">{data.history.map(v=><li key={v.id} className="py-2">{v.effectiveFrom} · {v.label??'Unclassified'} · {v.reason}</li>)}</ul>}
         {data.nextBefore && <button type="button" onClick={()=>void run('GET',undefined,data.nextBefore!)}>Older assignments</button>}
       </>}
     </fieldset>

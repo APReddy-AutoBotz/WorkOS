@@ -1343,6 +1343,8 @@ WOS-CORE-003/005 and WOS-NFR-OBS-005/UX-005 cover commercial save recovery. The 
 
 WOS-WKF-008, ORG-004 and IAM-003/005/010 are covered by scoped directory API, PostgreSQL and browser tests. Team-lead traversal stays inside the current legal entity at every reporting level.
 
+WOS-WKF-001/002/008 and WOS-NFR-UX-001/002/005. The [directory](../../src/pages/WorkforceDirectory.tsx) labels visible reports independently from worker matches. The [classification form](../../src/components/WorkerTypeAssignments.tsx) uses the observed UTC date. The [browser journey](../../tests/workforce-directory-journey-browser-smoke.mjs) checks clock skew, retry after a lost acknowledgment, failed reads after a confirmed save, audit counts and scope changes. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-dated-worker-type).
+
 ## Commercial rate candidates
 
 WOS-COM-001–004 and COM-014/015 are partially implemented by effective-dated billing and cost candidates. API, migration and browser tests cover decimal precision, explicit priority, conflict and missing outcomes, read-after-write recovery and confidential cost permissions. The rate-governance package below adds approval and authoritative T&M calculation.

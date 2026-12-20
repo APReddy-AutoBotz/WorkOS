@@ -1210,6 +1210,14 @@ For commercial permissions, confirm the expected action appears in the role matr
 
 In Permission Settings, select the legal entity, the account and an active role under **Access Preview**. Compare the listed permission keys with the role template and extra grants. For an account whose roles come solely from Entra groups, review its configured group-role mappings and confirm the active role in a named sign-in. After an account or role change, refresh Permission Settings and review the updated keys. Application rollback requires no migration.
 
+#### Verify a dated worker type
+
+In **Scoped workforce directory**, load the authorized workers and select a worker. The count now covers visible direct reports. A worker with none can still have a manager. Check the worker code and the directory observation date in UTC. The effective date defaults to that day. Load types and assignments and review the latest entry. Use a reviewed classification and reason. A legacy contract label alone does not authorize an assignment.
+
+After a confirmed save, verify the effective date in the confirmation and reload the assignment history. A future decision leaves the current type in place until its effective date. If the directory refresh fails after confirmation, reload the directory and inspect history before making another change. Use **Retry original assignment** only for an uncertain outcome. Record corrections as later decisions to preserve history. Reverting the UI leaves recorded decisions in place.
+
+Run `npm run test:workforce-directory-journey` against disposable PostgreSQL. Check the date with the editor clock offset, then verify that switching scope clears the confirmation.
+
 #### Refresh my access
 
 After a permission change, save unfinished work and choose **Refresh my access** from the affected account’s menu. The workspace returns home. Check navigation and try an allowed and a denied record in the intended legal entity. Repeat after revocation, accounting for any role defaults that still apply. Use a fresh sign-in after an identity or group change.
