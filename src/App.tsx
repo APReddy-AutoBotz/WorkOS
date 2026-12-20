@@ -1,8 +1,8 @@
 import {reviewId} from './services/teamsReturn';
 import React, { Suspense } from 'react';
-import {lazyPage} from './config/lazyPage';
+import {lazyPage, PageLoadError} from './config/lazyPage';
 import {CommercialWorkspace} from './pages/CommercialWorkspace';
-import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate, useRouteError } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
 import { authService } from './services/authService';
 import { getOrganizationScope } from './services/apiClient';
@@ -403,15 +403,37 @@ function ApplicationRoutes() {
   );
 }
 
+function RouteError() {
+  const unavailable = useRouteError() instanceof PageLoadError;
+  return (
+    <main className="mx-auto max-w-lg px-4 py-12">
+      <div className="space-y-5 rounded-2xl border border-border-light bg-white p-5 shadow-sm sm:p-8">
+        <div role="alert" className="space-y-3">
+          <h1 className="border-l-4 border-primary pl-3 text-xl font-semibold text-heading">
+            This page could not be opened
+          </h1>
+          {unavailable && <p className="text-sm leading-6 text-body">
+            Check your connection and reload to get the latest page. If you just submitted work,
+            check its status before submitting again.
+          </p>}
+        </div>
+        <div className="page-actions flex flex-wrap gap-3">
+          {unavailable && <button type="button" autoFocus className="btn-primary" onClick={() => window.location.reload()}>
+            Reload page
+          </button>}
+          <a className="btn-secondary inline-flex items-center" href="/">Return to the dashboard</a>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 // Keep one history owner for links, programmatic navigation and Back/Forward.
 // Feature routes and access checks remain inside the existing route tree.
 const router = createBrowserRouter([{
   path: '*',
   element: <ApplicationRoutes />,
-  errorElement: <main role="alert" className="mx-auto max-w-lg space-y-4 p-8">
-    <h1 className="text-xl font-semibold">This page could not be opened</h1>
-    <a className="btn-secondary inline-block" href="/">Return to the dashboard</a>
-  </main>,
+  errorElement: <RouteError />,
 }]);
 
 export default function App() {

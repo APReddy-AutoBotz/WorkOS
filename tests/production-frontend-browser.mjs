@@ -127,6 +127,7 @@ try {
   assert.deepEqual(errors, []);
   await verifyStartupRecovery(browser,origin,valid);
   await verifySessionRecovery(browser,origin,valid);
+  await verifyUnavailablePage(browser,origin);
   await new Promise(resolve => server.close(resolve));
   // Use a fresh client connection to check the proxy after the upstream has closed.
   const [unavailable] = await once(get(origin + '/api/preview-check', {
@@ -145,6 +146,42 @@ try {
   if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 console.log('Compiled login route, configured title, generated styles and application chunks passed.');
+
+async function verifyUnavailablePage(browser, origin) {
+  const page = await browser.newPage({viewport:{width:320,height:760}});
+  const destination = origin + '/login?logout=unconfirmed';
+  const documents = [], unsafe = [];
+  let missing = true;
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (request.isNavigationRequest()) documents.push(url.href);
+    if (request.method() !== 'GET' || url.origin !== origin ||
+        ['/api/auth/entra/start','/api/auth/entra/callback'].includes(url.pathname)) unsafe.push(url.pathname);
+  });
+  await page.route(/\/assets\/Login-[\w-]+\.js$/, route => missing
+    ? route.fulfill({status:404, body:'Synthetic unavailable module'})
+    : route.continue());
+  await page.goto(destination);
+  const reload = page.getByRole('button',{name:'Reload page'});
+  await reload.waitFor({timeout:5000});
+  assert.ok(await reload.evaluate(el => el === document.activeElement));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.getByRole('link',{name:'Return to the dashboard'}).getAttribute('href'),'/');
+  assert.doesNotMatch(await page.locator('body').innerText(), /\.js|Synthetic unavailable module|logout=|TypeError/);
+  assert.deepEqual(documents,[destination]);
+
+  // A persistent outage must wait for another explicit choice.
+  await Promise.all([page.waitForEvent('domcontentloaded'), reload.press('Enter')]);
+  await reload.waitFor({timeout:5000});
+  assert.deepEqual(documents,[destination,destination]);
+  missing = false;
+  await reload.press('Enter');
+  await page.getByText(/Server sign-out could not be confirmed/).waitFor();
+  assert.equal(await reload.count(),0);
+  assert.deepEqual(documents,[destination,destination,destination]);
+  assert.deepEqual(unsafe,[]);
+  await page.close();
+}
 
 async function verifySessionRecovery(browser,origin,provider) {
   const page = await browser.newPage({viewport:{width:320,height:740}});
