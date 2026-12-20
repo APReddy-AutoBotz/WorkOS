@@ -8,6 +8,7 @@ import {approvedTmWorkSources, tmValuationReadPermissions} from './approved-work
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assertCommercialAuthority } from '../commercial-drafting/service.mjs';
+import { checkValuationPolicyAccess } from '../commercial-drafting/policy-validation.mjs';
 import { scopedCapacityWorker } from '../planning/worker-capacity-service.mjs';
 import { workApprovalOwner } from '../approvals/work-approval-service.mjs';
 import { scopedRateCandidateSource } from '../commercial-rates/router.mjs';
@@ -248,6 +249,7 @@ export const createGovernedTmRouter = (o) => {
       )
     ).rows[0];
     if ((prior?.id ?? null) !== d.expectedLatestId) throw fail(409, 'TM_STALE', 'Policy changed. Reload.');
+    await checkValuationPolicyAccess(c, o.logError);
     const eventId = randomUUID();
     await c.query("select set_config('workos.commercial_tm_context',$1,true)", [
       JSON.stringify({

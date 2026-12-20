@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { TmPolicyReviewPanel } from './TmPolicyReviewPanel';
 import type {CommercialReviewPage} from '../services/commercialReviewTiming';
 import { ApiClientError } from '../services/apiClient';
+import { policyValidationNotice, policyValidationUnavailable } from '../services/commercialPolicyValidation';
 import { describeRateConflict, approvedRateSources } from '../services/approvedRateSources';
 import {
   captureRateContext,
@@ -205,10 +206,12 @@ const TmEngagement = ({
     setNotice('');
     try {
       await fn(c);
-    } catch {
-      if (mounted.current && n === generation.current)
+    } catch (error) {
+      if (isRateContextCurrent(c))
         setNotice(
-          'The operation could not be confirmed. Read the original receipt if offered; otherwise reload.',
+          policyValidationUnavailable(error)
+            ? policyValidationNotice
+            : 'The operation could not be confirmed. Read the original receipt if offered; otherwise reload.',
         );
     } finally {
       if (mounted.current && n === generation.current) {
@@ -313,6 +316,14 @@ const TmEngagement = ({
         setPolicyReason('');
         setNotice('Policy ' + p.id + ' recorded. Reload before another action.');
       } catch (e) {
+        if (!isRateContextCurrent(c)) return;
+        if (!draftId && policyValidationUnavailable(e)) {
+          setPending(null);
+          setPolicies(null);
+          setSources([]);
+          setNotice(policyValidationNotice);
+          return;
+        }
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           setPending(null);
           setPolicies(null);

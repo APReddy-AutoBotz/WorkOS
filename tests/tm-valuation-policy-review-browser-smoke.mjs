@@ -99,6 +99,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const effective=()=>request(`${valuationBase}/effective-policy?engagementId=${engagement.id}&workDate=${future}`);
       assert.equal((await effective()).body.policy.id,initial.id);
       await button(tm,'Load valuation policy reviews').click();
+      await manager.route('**/valuation-policy-reviews/*/publish',route=>route.fulfill({
+        status:503,json:{error:{code:'POLICY_VALIDATION_UNAVAILABLE',message:'The request could not be completed.'}},
+      }),{times:1});
+      await button(tm,'Publish reviewed valuation policy').click();
+      await tm.getByRole('status').filter({hasText:'Ask an administrator to check the setup'}).waitFor();
+      assert.equal((await effective()).body.policy.id,initial.id);
+      await button(tm,'Load valuation policy reviews').click();
       await button(tm,'Publish reviewed valuation policy').click();
       await tm.getByText(/Valuation policy .* published/).waitFor();
       await tm.getByRole('region',{name:'Selected valuation policy proposal'}).getByText('Published',{exact:true}).waitFor();

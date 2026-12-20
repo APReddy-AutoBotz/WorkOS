@@ -381,6 +381,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await review.getByLabel('Body ' + key, { exact: true }).fill('Source {{sourceRef}}');
         }
         await review.getByLabel('Policy reason', { exact: true }).fill('Synthetic approval policy');
+        await p.route('**/api/v1/commercial-candidate-approvals/policies', route => route.fulfill({
+          status: 503, json: {error:{code:'POLICY_VALIDATION_UNAVAILABLE', message:'Private diagnostic'}},
+        }), {times:1});
+        await review.getByRole('button', {name:'Record approval policy', exact:true}).click();
+        await review.getByRole('status').filter({hasText:'Ask an administrator to check the setup'}).waitFor();
+        assert.equal(await review.getByText('Private diagnostic').count(), 0);
+        assert.equal(await review.getByText('Read original approval receipt').count(), 0);
+        assert.equal(await review.getByText('Record approval policy').count(), 0);
+        await review.getByRole('button', {name:'Load approval and owner', exact:true}).click();
+        assert.equal(await review.getByLabel('Policy reason', {exact:true}).inputValue(), 'Synthetic approval policy');
         waitPolicy = reply('/api/v1/commercial-candidate-approvals/policies', 'POST');
         await review.getByRole('button', { name: 'Record approval policy', exact: true }).click();
         const configured = await body(waitPolicy, 201);

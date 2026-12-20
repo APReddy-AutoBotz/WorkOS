@@ -180,6 +180,18 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         await tm.getByLabel('T&M policy approval treatment', { exact: true }).selectOption('NONE');
         await tm.getByLabel('T&M work unit', { exact: true }).selectOption('HOUR');
         await tm.getByLabel('T&M policy reason', { exact: true }).fill('Synthetic explicit T&M policy');
+        if (pricingCase === 'standard') {
+          await p.route('**' + base + '/policies', route => route.fulfill({
+            status: 503, json: {error:{code:'POLICY_VALIDATION_UNAVAILABLE', message:'Private diagnostic'}},
+          }), {times:1});
+          await tm.getByRole('button', {name:'Record explicit T&M policy', exact:true}).click();
+          await tm.getByRole('status').filter({hasText:'Ask an administrator to check the setup'}).waitFor();
+          assert.equal(await tm.getByText('Private diagnostic').count(), 0);
+          assert.equal(await tm.getByText('Read original T&M receipt').count(), 0);
+          assert.equal(await tm.getByText('Record explicit T&M policy').count(), 0);
+          await tm.getByRole('button', {name:'Load T&M policy and approved work', exact:true}).click();
+          assert.equal(await tm.getByLabel('T&M policy reason', {exact:true}).inputValue(), 'Synthetic explicit T&M policy');
+        }
         pw = reply(base + '/policies', 'POST');
         await tm.getByRole('button', { name: 'Record explicit T&M policy', exact: true }).click();
         const policy = (await body(pw, 201)).policy;

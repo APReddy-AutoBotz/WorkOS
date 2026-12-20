@@ -13,6 +13,7 @@ import {
 } from '../services/commercialCandidateApprovals';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 import { OverdueMessageFields } from './StageDeadline';
+import { policyValidationNotice, policyValidationUnavailable } from '../services/commercialPolicyValidation';
 
 type Owner = Awaited<ReturnType<typeof candidateOwnerService.inspect>>['current'];
 type Template = { key: string; subject: string; body: string };
@@ -184,6 +185,13 @@ export const CommercialCandidateApproval = ({
         setPolicyId('');
         setNotice('Operation recorded. Reload the current source before another action.');
       } catch (e) {
+        if (!isRateContextCurrent(c)) return;
+        if (op.type === 'policy' && policyValidationUnavailable(e)) {
+          setPending(null);
+          setOwner(undefined);
+          setNotice(policyValidationNotice);
+          return;
+        }
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           setPending(null);
           setOwner(undefined);
