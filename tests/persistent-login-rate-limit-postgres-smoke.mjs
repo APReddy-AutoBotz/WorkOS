@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {get} from 'node:http';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
+
+const callbackResponse = (api, headers = {}) => new Promise((resolve, reject) => {
+  get(api.baseUrl + '/api/auth/entra/callback?state=probe-state', {headers:{
+    'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document',Accept:'text/html',...headers,
+  }}, res => {
+    let text = '';
+    res.setEncoding('utf8').on('data',part => { text += part; }).on('error',reject)
+      .on('end',()=>resolve({status:res.statusCode,headers:res.headers,text}));
+  }).on('error',reject);
+});
 
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await migrateCommercialDatabase(pool);
@@ -13,6 +24,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const callback = api => fetch(`${api.baseUrl}/api/auth/entra/callback`,{redirect:'manual'});
       for (let i=0;i<8;i++) assert.equal((await callback(first)).status,302);
       assert.equal((await callback(second)).status,429,'Callback budget is independent of local input and shared across replicas');
+      for (const headers of [{Accept:'*/*'},{Accept:'application/json, text/html;q=0.1'},
+        {'Sec-Fetch-Mode':'cors'},{'Sec-Fetch-Dest':'iframe'}]) {
+        const denied = await callbackResponse(second,headers);
+        assert.equal(denied.status,429);
+        assert.match(denied.headers['content-type'],/^application\/json/);
+        assert.deepEqual(JSON.parse(denied.text),{error:'Too many login attempts. Please try again later.'});
+      }
+      const browser = await callbackResponse(second);
+      assert.equal(browser.status,429);
+      assert.match(browser.headers['content-type'],/^text\/html/);
+      assert.ok(Number(browser.headers['retry-after']) > 0);
+      assert.match(browser.text,/<h1>Sign-in paused<\/h1>/);
+      assert.doesNotMatch(browser.text,/probe-state/);
     });
   });
   await withCommercialApi({databaseUrl,identities:{}},async restarted=>{
@@ -29,6 +53,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(outage.status,503);
     assert.equal(outage.response.headers.has('set-cookie'),false);
     assert.doesNotMatch(JSON.stringify(outage.body),/relation|postgres|authentication_rate_buckets/i);
+    const unavailable = await callbackResponse(restarted);
+    assert.equal(unavailable.status,503);
+    assert.equal(unavailable.headers['retry-after'],'1');
+    assert.equal(unavailable.headers['cache-control'],'no-store');
+    assert.equal(unavailable.headers['set-cookie'],undefined);
+    assert.equal(unavailable.headers.location,undefined);
+    assert.match(unavailable.text,/<h1>Sign-in temporarily unavailable<\/h1>/);
+    assert.match(unavailable.text,/<strong>1 second<\/strong>/);
+    assert.doesNotMatch(unavailable.text,/probe-state|postgres|authentication_rate_buckets/i);
+    const api = await callbackResponse(restarted,{Accept:'application/json'});
+    assert.equal(api.status,503);
+    assert.deepEqual(JSON.parse(api.text),{error:'Authentication protection is temporarily unavailable. Please try again later.'});
     await pool.query('alter table unavailable_fixture rename to authentication_rate_buckets');
     assert.equal((await login(restarted)).status,429,'Restoring storage preserves the budget');
   });

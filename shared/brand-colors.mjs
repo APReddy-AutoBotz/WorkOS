@@ -1,3 +1,6 @@
+// Anonymous recovery pages must render even when the organization store is offline.
+export const publicPalette = Object.freeze({primary: '#ad4700', heading: '#003761'});
+
 // Both accent roles sit beside white labels or backgrounds. Compare the
 // unrounded sRGB ratio so the editor and profile API agree at the boundary.
 export const minimumAccentContrast = 4.5;

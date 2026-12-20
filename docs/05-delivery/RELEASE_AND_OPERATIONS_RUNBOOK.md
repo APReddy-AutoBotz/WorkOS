@@ -50,6 +50,16 @@ Stopping the browser read does not guarantee that a running database query has e
 
 To roll back the UI, revert and rebuild the frontend. No schema or permission changes are involved. To restore previously enabled views, an authorized operator can append the prior selection. Preserve the history. An installation with no prior version cannot return to that state through the editor.
 
+## Sign-in callback recovery
+
+When a browser returns from Microsoft, HTTP 429 means the shared sign-in limit was reached. The page shows the wait from `Retry-After`. HTTP 503 from the login limiter means the security check could not complete. Wait for the indicated interval, choose **Back to sign-in** and start a fresh sign-in. Never refresh, copy or share the callback URL. Do not capture it in support screenshots or logs.
+
+For a shared office network, check the effective login budgets and trusted proxy configuration before group testing. Multiple people can share one callback budget. Repeated attempts and server restarts do not release it early. For repeated 503 responses, check authentication pool capacity and PostgreSQL availability. Keep production fallback disabled.
+
+The HTML page requires a top-level navigation with `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document` and an HTML preference. Preserve these headers at ingress, the original status, `Retry-After`, `Cache-Control: no-store` and the response security headers. Other requests keep the JSON error. The page uses built-in colors without loading the organization profile. The return link goes to `/login` on the same origin.
+
+Use `npm run test:persistent-auth-throttle` with disposable PostgreSQL. Run the packaged production identity journey with Chromium to check keyboard access, absence of a session cookie and the return link without a referrer. For rollback, restore the preceding server image on the same schema. No migration, grant, budget or provider change is required.
+
 ## Sign-in recovery
 
 Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. A production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger three additional checks after 3, 8 and 16 seconds. Leaving the page cancels outstanding checks. The browser does not keep the host awake between visits.
