@@ -1,12 +1,8 @@
 import {createHash} from 'node:crypto';
 import {loginRateLimitOptions} from './login-rate-policy.mjs';
+import {sendLoginDenial} from './login-recovery.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
-const unavailable = res => {
-  res.setHeader('Retry-After', '1');
-  res.setHeader('Cache-Control', 'no-store');
-  return res.status(503).json({error: 'Authentication protection is temporarily unavailable. Please try again later.'});
-};
 
 // The caller supplies a bounded, connection-timeout-configured pool. The local
 // admission cap bounds waiting requests; it never substitutes for shared state.
@@ -68,16 +64,14 @@ export const createPersistentLoginRateLimit = ({pool, maxConcurrent = 32, ...opt
     }
   };
   const consume = async (req, res, next, callback) => {
-    if (inFlight >= maxConcurrent) return unavailable(res);
+    if (inFlight >= maxConcurrent) return sendLoginDenial(req, res, callback, 503, 1);
     inFlight++;
     let decision;
     try { decision = await consumeShared(req,callback); }
-    catch { return unavailable(res); }
+    catch { return sendLoginDenial(req, res, callback, 503, 1); }
     finally { inFlight--; }
     if (decision.allowed) return next();
-    res.setHeader('Retry-After', String(decision.retryAfter));
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(429).json({error: 'Too many login attempts. Please try again later.'});
+    return sendLoginDenial(req, res, callback, 429, decision.retryAfter);
   };
   const middleware = (req,res,next) => consume(req,res,next,false);
   middleware.callback = (req,res,next) => consume(req,res,next,true);

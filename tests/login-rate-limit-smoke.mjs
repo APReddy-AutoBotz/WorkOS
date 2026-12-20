@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import express from 'express';
 import {request as httpRequest} from 'node:http';
+import {readFileSync} from 'node:fs';
+import {isAccessibleAccent, publicPalette} from '../shared/brand-colors.mjs';
+import {createPersistentLoginRateLimit} from '../server/modules/identity-access/persistent-login-rate-limit.mjs';
 import {parseTrustedProxies} from '../server/modules/identity-access/proxy-trust.mjs';
 import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {createLoginRateLimit, requireLocalLoginEnabled} from '../server/modules/identity-access/login-rate-limit.mjs';
@@ -13,6 +16,48 @@ const call = (limiter, username = 'synthetic', ip = '127.0.0.1') => {
   limiter({ip, body: {username}}, response, () => {result.next = true;});
   return result;
 };
+
+test('anonymous recovery accents match the accessible sign-in defaults', () => {
+  const css = readFileSync(new URL('../src/index.css',import.meta.url),'utf8');
+  for (const [name,color] of Object.entries(publicPalette)) {
+    assert.ok(isAccessibleAccent(color));
+    assert.ok(css.includes(`--color-default-${name}: ${color};`));
+  }
+});
+
+test('saturated login storage fails closed for navigation and local login', async () => {
+  let release, signal;
+  const started = new Promise(resolve => { signal=resolve; });
+  const pending = new Promise((_,reject) => { release=reject; });
+  const limiter = createPersistentLoginRateLimit({pool:{connect(){signal();return pending;}},maxConcurrent:1});
+  const app = express();
+  app.get('/callback',limiter.callback,()=>assert.fail('login handler ran'));
+  app.post('/login',limiter,()=>assert.fail('login handler ran'));
+  const server = await new Promise(resolve => {const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+  const request = (method,path) => new Promise((resolve,reject) => {
+    const req = httpRequest({host:'127.0.0.1',port:server.address().port,path,method,
+      headers:{Accept:'text/html','Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document'}},res=>{
+      res.resume();
+      res.on('end',()=>resolve(res));
+    });
+    req.on('error',reject);
+    req.end();
+  });
+  const busy = request('GET','/callback');
+  try {
+    await started;
+    for (const [method,path,type] of [['GET','/callback','text/html'],['POST','/login','application/json']]) {
+      const result=await request(method,path);
+      assert.equal(result.statusCode,503);
+      assert.equal(result.headers['retry-after'],'1');
+      assert.ok(result.headers['content-type'].startsWith(type));
+    }
+  } finally {
+    release(new Error('Synthetic storage outage'));
+    assert.equal((await busy).statusCode,503);
+    await new Promise(resolve=>server.close(resolve));
+  }
+});
 
 test('account normalization, default budget, Retry-After and fixed-window expiry', () => {
   let time = 1000;

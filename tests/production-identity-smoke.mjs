@@ -896,6 +896,13 @@ try {
     assert.equal((await pool.query('select 1 from identity_provider_links where employee_id=$1',[syntheticEmployee.rows[0].id])).rowCount,0,
       'A stale callback must not recreate a cleared legacy link');
   } finally { await unlinkClient.query('rollback'); unlinkClient.release(); }
+  // All 18 provider callbacks above share the same address. The next browser
+  // navigation must stop before state validation or issuing any session.
+  if (process.env.WORKOS_TEST_PRODUCTION_IMAGE || process.argv.includes('--rehearse-module-releases')) {
+    const {verifyLoginRecovery} = await import('./support/login-recovery.mjs');
+    await verifyLoginRecovery(serviceOrigin);
+    results.push({name:'production-callback-recovery',status:429,sessionCookie:false});
+  }
   // Complete all retained binding-administration checks before revoking their actor.
   assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/auth/logout`, {method: 'POST', headers: {cookie: productionSessionCookie, origin: rootOrigin}})).status, 200);
   assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/auth/me`, {headers: {cookie: productionSessionCookie}})).status, 401,

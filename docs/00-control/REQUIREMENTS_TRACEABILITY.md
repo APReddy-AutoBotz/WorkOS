@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Sign-in callback recovery
+
+WOS-01, WOS-08 and WOS-09. WOS-IAM-001, WOS-NFR-SEC-001/002/008/009 and WOS-NFR-UX-001/002/005. The [persistent login limiter](../../server/modules/identity-access/persistent-login-rate-limit.mjs) returns a [self-contained recovery page](../../server/modules/identity-access/login-recovery.mjs) for denied browser navigations. [PostgreSQL checks](../../tests/persistent-login-rate-limit-postgres-smoke.mjs) exercise shared limits, unavailable storage and JSON compatibility. The [production identity test](../../tests/production-identity-smoke.mjs) verifies [keyboard recovery](../../tests/support/login-recovery.mjs), the exact wait, no callback disclosure and no automatic retry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-callback-recovery).
+
 ## Billing reconciliation display
 
 WOS-RPT-006/007, WOS-INV-003 and WOS-NFR-UX-001/002. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) uses [exact decimal text](../../src/lib/format.ts) for native amounts, with [currency and credit examples](../../tests/requirements-smoke.mjs). The [billing journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks the responsive boundary list, retained line and offsetting credit. The [commercial journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks charge balances, net controls and scoped CSV access. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
