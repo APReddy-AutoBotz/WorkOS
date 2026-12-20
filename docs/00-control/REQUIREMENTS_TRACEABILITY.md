@@ -1347,6 +1347,8 @@ WOS-WKF-001/002/008 and WOS-NFR-UX-001/002/005. The [directory](../../src/pages/
 
 ## Commercial rate candidates
 
+WOS-CORE-004, WOS-COM-001/002/014/015 and WOS-NFR-UX-001/002. The billing and confidential cost forms in `RateCandidates.tsx` use the authorized list's UTC date to guide version entry. `tests/rate-candidate-journey-browser-smoke.mjs` checks both forms at narrow widths, overlap and reversed dates without a write, renewed confirmation, a one-day billing version, receipt recovery and clearance on scope change. Server checks remain authoritative. See the [commercial specification](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#effective-dates-for-proposed-rate-versions) and [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-rate-candidates).
+
 WOS-COM-001–004 and COM-014/015 are partially implemented by effective-dated billing and cost candidates. API, migration and browser tests cover decimal precision, explicit priority, conflict and missing outcomes, read-after-write recovery and confidential cost permissions. The rate-governance package below adds approval and authoritative T&M calculation.
 
 ### WOS-06 commercial rate governance

@@ -2126,6 +2126,10 @@ Open Workforce directory with the employee viewing permission. Search and paging
 
 ## Commercial rate candidates
 
+Load the authorized contract or worker history and choose **Append after version**. Check the proposed start against the previous inclusive end and the current UTC date. Supply a new end date and review the amount, currency, unit, priority and reason before confirming. An earlier start or reversed interval must prevent confirmation. **Start a separate candidate** creates a different stream and can introduce competing priorities.
+
+If the date changes during editing or another version is recorded, reload the candidate list after a definitive refusal. If the outcome is uncertain, use **Read original candidate receipt** before making another request. Verify with `npm run test:rate-candidate-journey` against a disposable database. Reverting the client leaves stored versions and review history intact.
+
 Apply migration 065a after 065. It creates an empty, append-only candidate table and defines four opt-in permissions. Grant billing and confidential cost access separately. After an uncertain write, read its original receipt before attempting another save. Retain the ledger on recovery. Authoritative rate adoption and invoice workflows still require separate release gates.
 
 ### Verify a rate adoption

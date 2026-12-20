@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { shiftCapacityDate } from '../../shared/worker-capacity.mjs';
 import { ApiClientError } from '../services/apiClient';
 import { CandidateOwner } from './CandidateOwner';
 import { CommercialCandidateApproval } from './CommercialCandidateApproval';
@@ -16,7 +17,14 @@ import { hasRatePermission, isRateContextCurrent, type RateContext } from '../se
 
 type Choice = { id: string; label: string; type: 'contract' | 'engagement' };
 type Props = { kind: RateKind; workerId?: string; choices?: Choice[] };
+function firstStart(today: string, prior: RateCandidate | null) {
+  if (!prior || prior.effectiveTo < today) return today;
+  return prior.effectiveTo === '9999-12-31' ? null : shiftCapacityDate(prior.effectiveTo, 1);
+}
+
 export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
+  const windowHint = useId();
+  const startInput = useRef<HTMLInputElement>(null);
   const [ownerCandidate, setOwnerCandidate] = useState<string | null>(null),
     [approvalCandidate, setApprovalCandidate] = useState<string | null>(null),
     [adoptionCandidate, setAdoptionCandidate] = useState<string | null>(null);
@@ -26,6 +34,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
     [truncated, setTruncated] = useState(false),
     [pageStarts, setPageStarts] = useState<string[]>([]),
     [prior, setPrior] = useState<RateCandidate | null>(null),
+    [serverDate, setServerDate] = useState(''),
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [currency, setCurrency] = useState(''),
@@ -43,6 +52,23 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
     mounted = useRef(false),
     inFlight = useRef(false),
     owner = useRef<RateContext | null>(null);
+  const earliest = firstStart(serverDate, prior);
+  const dateError = earliest === null
+    ? 'This version already ends on the last supported date.'
+    : from && from < earliest
+      ? 'Choose a start date on or after ' + earliest + '.'
+      : from && to && to < from
+        ? 'Choose an end date on or after the start date.'
+        : '';
+  const datesReady = Boolean(from && to && !dateError);
+  const selectVersion = (version: RateCandidate | null) => {
+    setPrior(version);
+    setFrom(firstStart(serverDate, version) ?? '');
+    setTo('');
+    setConfirm(false);
+    setPreview(null);
+    startInput.current?.focus();
+  };
   const clear = (message = '') => {
     ++generation.current;
     owner.current = null;
@@ -50,6 +76,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
     setSelection('');
     setPreviewSource('');
     setRows(null);
+    setServerDate('');
     setTruncated(false);
     setPageStarts([]);
     setOwnerCandidate(null);
@@ -129,6 +156,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
     void run(async (c) => {
       const r = await rateCandidateService.list(kind, selected.type, selected.id, c, starts.at(-1));
       setPageStarts(starts);
+      setServerDate(r.serverDate);
       setRows(r.candidates);
       setOwnerCandidate(null);
       setTruncated(r.truncated);
@@ -145,7 +173,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
     });
   };
   const submit = () => {
-    if (!selected || pending || !confirm) return;
+    if (!selected || pending || !confirm || !datesReady) return;
     const input: RateInput = {
       requestId: crypto.randomUUID(),
       streamId: prior?.streamId ?? crypto.randomUUID(),
@@ -178,7 +206,9 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
           setRows(null);
           setPrior(null);
           setConfirm(false);
-          setNotice('Candidate refused. Reload the source before a deliberate new request.');
+          setNotice(e.code === 'RATE_DATE_CONFLICT'
+            ? 'The dates overlap a previous version or the start date has passed. Load candidates to check the current dates.'
+            : 'Candidate refused. Reload the source before a deliberate new request.');
           return;
         }
         throw e;
@@ -208,16 +238,16 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
       kind === 'billing' ? 'commercial.rate_candidates.manage' : 'commercial.cost_candidates.manage',
     );
   return (
+    <div className="workflow-panels min-w-0">
     <section
       aria-label={kind === 'billing' ? 'Billing rate candidates' : 'Worker cost candidates'}
       className="space-y-3 rounded-xl border p-4"
     >
       <h2>{kind === 'billing' ? 'Billing rate candidates' : 'Confidential worker cost candidates'}</h2>
-      <p>
-        Candidate preview includes unapproved inputs. Approved sources require explicit adoption; no source
-        here creates valuation, work or invoices. Currency and units remain as entered; no conversion is
-        performed. Among candidates matching the chosen currency and unit, higher explicit priority wins; tied
-        highest priorities conflict.
+      <p className="max-w-3xl text-body">
+        Preview includes unapproved rates. Approval and adoption are separate steps. Recording a candidate
+        does not change work, valuations or invoices. The highest priority wins for the same currency and
+        unit. A tie needs review. No currency or unit conversion is applied.
       </p>
       {!read && (
         <p role="status">
@@ -227,49 +257,51 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
       )}
       {read && (
         <>
-          {kind === 'billing' && (
-            <label>
-              Candidate source
-              <select
-                aria-label="Candidate source"
-                value={selection}
-                disabled={
-                  busy || Boolean(pending) || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate
-                }
-                onChange={(e) => {
-                  setSelection(e.target.value);
-                  setRows(null);
-                  setOwnerCandidate(null);
-                  setApprovalCandidate(null);
-                  setAdoptionCandidate(null);
-                  setPrior(null);
-                  setPreview(null);
-                  setConfirm(false);
-                }}
-              >
-                <option value="">Choose a contract or engagement</option>
-                {choices.map((x) => (
-                  <option key={x.type + ':' + x.id} value={x.type + ':' + x.id}>
-                    {x.type}: {x.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <button
-            type="button"
-            onClick={() => load()}
-            disabled={
-              !selected ||
-              busy ||
-              Boolean(pending) ||
-              !!ownerCandidate ||
-              !!approvalCandidate ||
-              !!adoptionCandidate
-            }
-          >
-            Load candidates
-          </button>
+          <div className="flex flex-wrap items-end gap-3">
+            {kind === 'billing' && (
+              <label className="flex-1 basis-64">
+                Candidate source
+                <select
+                  aria-label="Candidate source"
+                  value={selection}
+                  disabled={
+                    busy || Boolean(pending) || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate
+                  }
+                  onChange={(e) => {
+                    setSelection(e.target.value);
+                    setRows(null);
+                    setOwnerCandidate(null);
+                    setApprovalCandidate(null);
+                    setAdoptionCandidate(null);
+                    setPrior(null);
+                    setPreview(null);
+                    setConfirm(false);
+                  }}
+                >
+                  <option value="">Choose a contract or engagement</option>
+                  {choices.map((x) => (
+                    <option key={x.type + ':' + x.id} value={x.type + ':' + x.id}>
+                      {x.type}: {x.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={() => load()}
+              disabled={
+                !selected ||
+                busy ||
+                Boolean(pending) ||
+                !!ownerCandidate ||
+                !!approvalCandidate ||
+                !!adoptionCandidate
+              }
+            >
+              Load candidates
+            </button>
+          </div>
           {rows && (
             <>
               <p>Candidate history · Page {pageStarts.length + 1}</p>
@@ -281,9 +313,9 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                     onClick={() => load([...pageStarts, rows[rows.length - 1].id])}>Older candidates</button>
                 </nav>
               )}
-              <ul>
+              <ul className="space-y-3">
                 {rows.map((x) => (
-                  <li key={x.id}>
+                  <li key={x.id} className="space-y-2 rounded-lg border border-border-light p-3">
                     {x.effectiveFrom}–{x.effectiveTo} · {x.currency} {x.amount}/{x.unit} · priority{' '}
                     {x.priority} · {x.reason}{' '}
                     <button
@@ -360,10 +392,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                           Boolean(pending) ||
                           rows.some((y) => y.streamId === x.streamId && y.sequence > x.sequence)
                         }
-                        onClick={() => {
-                          setPrior(x);
-                          setConfirm(false);
-                        }}
+                        onClick={() => selectVersion(x)}
                       >
                         Append after version {x.sequence}
                       </button>
@@ -372,87 +401,105 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                 ))}
               </ul>
               {write && (
-                <fieldset
+                <fieldset className="space-y-3 border-t border-border-light pt-3"
                   disabled={
                     busy || Boolean(pending) || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate
                   }
                 >
-                  <legend>{prior ? 'Append candidate version' : 'New candidate'}</legend>
-                  <label>
-                    Effective from UTC
-                    <input
-                      aria-label="Effective from UTC"
-                      type="date"
-                      value={from}
-                      onChange={(e) => {
-                        setFrom(e.target.value);
-                        setConfirm(false);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Effective to UTC
-                    <input
-                      aria-label="Effective to UTC"
-                      type="date"
-                      value={to}
-                      onChange={(e) => {
-                        setTo(e.target.value);
-                        setConfirm(false);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Currency
-                    <input
-                      aria-label="Currency"
-                      value={currency}
-                      maxLength={3}
-                      onChange={(e) => {
-                        setCurrency(e.target.value);
-                        setConfirm(false);
-                        setPreview(null);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Unit code
-                    <input
-                      aria-label="Unit code"
-                      value={unit}
-                      maxLength={40}
-                      onChange={(e) => {
-                        setUnit(e.target.value);
-                        setConfirm(false);
-                        setPreview(null);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Exact rate amount
-                    <input
-                      aria-label="Exact rate amount"
-                      inputMode="decimal"
-                      value={amount}
-                      onChange={(e) => {
-                        setAmount(e.target.value);
-                        setConfirm(false);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Explicit priority
-                    <input
-                      aria-label="Explicit priority"
-                      inputMode="numeric"
-                      value={priority}
-                      onChange={(e) => {
-                        setPriority(e.target.value);
-                        setConfirm(false);
-                      }}
-                    />
-                  </label>
-                  <label>
+                  <legend className="pr-3 text-primary">{prior ? 'Append candidate version' : 'New candidate'}</legend>
+                  <div id={windowHint} role="status" className="rounded-lg border-l-4 border-primary bg-primary-soft px-4 py-3 text-sm text-heading">
+                    {prior && earliest && <p>Version {prior.sequence} ends on {prior.effectiveTo}. The next version can start on {earliest} or later.</p>}
+                    {!prior && <p>Choose a start date on or after {serverDate} UTC. Both dates are inclusive.</p>}
+                    {dateError && <p className="font-semibold text-primary-strong">{dateError}</p>}
+                  </div>
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                    <label>
+                      Effective from UTC
+                      <input
+                        ref={startInput}
+                        min={earliest ?? undefined}
+                        max="9999-12-31"
+                        aria-describedby={windowHint}
+                        aria-invalid={earliest === null || Boolean(from && from < earliest)}
+                        aria-label="Effective from UTC"
+                        type="date"
+                        value={from}
+                        onChange={(e) => {
+                          setFrom(e.target.value);
+                          setConfirm(false);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Effective to UTC
+                      <input
+                        min={earliest && from > earliest ? from : earliest ?? undefined}
+                        max="9999-12-31"
+                        aria-describedby={windowHint}
+                        aria-invalid={Boolean(from && to && to < from)}
+                        aria-label="Effective to UTC"
+                        type="date"
+                        value={to}
+                        onChange={(e) => {
+                          setTo(e.target.value);
+                          setConfirm(false);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <label>
+                      Currency
+                      <input
+                        aria-label="Currency"
+                        value={currency}
+                        maxLength={3}
+                        onChange={(e) => {
+                          setCurrency(e.target.value);
+                          setConfirm(false);
+                          setPreview(null);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Unit code
+                      <input
+                        aria-label="Unit code"
+                        value={unit}
+                        maxLength={40}
+                        onChange={(e) => {
+                          setUnit(e.target.value);
+                          setConfirm(false);
+                          setPreview(null);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Exact rate amount
+                      <input
+                        aria-label="Exact rate amount"
+                        inputMode="decimal"
+                        value={amount}
+                        onChange={(e) => {
+                          setAmount(e.target.value);
+                          setConfirm(false);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Explicit priority
+                      <input
+                        aria-label="Explicit priority"
+                        inputMode="numeric"
+                        value={priority}
+                        onChange={(e) => {
+                          setPriority(e.target.value);
+                          setConfirm(false);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <label className="block">
                     Reason
                     <input
                       aria-label="Candidate reason"
@@ -464,17 +511,17 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                       }}
                     />
                   </label>
-                  <label>
-                    <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
+                  <label className="flex min-h-11 items-center gap-2">
+                    <input className="size-4 shrink-0 accent-primary" type="checkbox" disabled={!datesReady} checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
                     Confirm this unapproved candidate
                   </label>
                   <button
                     type="button"
+                    className="btn-primary min-h-11"
                     onClick={submit}
                     disabled={
                       !confirm ||
-                      !from ||
-                      !to ||
+                      !datesReady ||
                       !currency ||
                       !unit ||
                       !amount ||
@@ -485,7 +532,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                     Record candidate
                   </button>
                   {prior && (
-                    <button type="button" onClick={() => setPrior(null)}>
+                    <button type="button" onClick={() => selectVersion(null)}>
                       Start a separate candidate
                     </button>
                   )}
@@ -493,12 +540,12 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
               )}
             </>
           )}
-          <fieldset
+          <fieldset className="grid gap-3 border-t border-border-light pt-3 sm:grid-cols-2 xl:grid-cols-4"
             disabled={
               busy || Boolean(pending) || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate
             }
           >
-            <legend>Preview candidate resolution</legend>
+            <legend className="pr-3 text-primary">Preview candidate resolution</legend>
             {kind === 'billing' && (
               <label>
                 Engagement for preview
@@ -594,7 +641,8 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
           </button>
         </section>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status" className="rounded-lg bg-primary-soft p-3 text-primary-strong">{notice}</p>}
     </section>
+    </div>
   );
 };

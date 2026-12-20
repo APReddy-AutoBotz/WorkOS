@@ -168,6 +168,53 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const receipt = await body(w);
         assert.equal(receipt.candidate.amount, '12345678901234.1234');
         assert.equal(writes.length, 1);
+        const reviewWindow = async (area, width) => {
+          const count = writes.length;
+          await p.setViewportSize({width, height: 900});
+          await area.getByRole('button', {name:'Append after version 1', exact:true}).click();
+          const start = area.getByLabel('Effective from UTC', {exact:true});
+          const end = area.getByLabel('Effective to UTC', {exact:true});
+          const confirm = area.getByLabel('Confirm this unapproved candidate', {exact:true});
+          const save = area.getByRole('button', {name:'Record candidate', exact:true});
+          const next = shift(last, 1);
+          assert.ok(await start.evaluate(el => document.activeElement === el));
+          assert.equal(await start.inputValue(), next);
+          assert.equal(await start.getAttribute('min'), next);
+          assert.equal(await end.inputValue(), '');
+          assert.equal(await confirm.isChecked(), false);
+          await area.getByText('Version 1 ends on ' + last + '. The next version can start on ' + next + ' or later.').waitFor();
+          await start.fill(last);
+          await end.fill(next);
+          await area.getByText('Choose a start date on or after ' + next + '.').waitFor();
+          assert.ok(await confirm.isDisabled() && await save.isDisabled());
+          await start.fill(next);
+          await confirm.check();
+          await end.fill(last);
+          await area.getByText('Choose an end date on or after the start date.').waitFor();
+          assert.ok(!await confirm.isChecked() && await confirm.isDisabled() && await save.isDisabled());
+          const form = start.locator('xpath=ancestor::fieldset[1]');
+          assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+          for (const control of [start, end, save, area.getByLabel('Exact rate amount', {exact:true})]) {
+            assert.ok(await control.evaluate(el => el.getBoundingClientRect().height >= 44));
+          }
+          assert.equal(writes.length, count);
+          await p.setViewportSize({width:1800, height:1400});
+        };
+        w = reply(base + '/candidates');
+        await billing.getByRole('button',{name:'Load candidates', exact:true}).click();
+        await body(w);
+        await reviewWindow(billing, 320);
+        await billing.getByLabel('Effective to UTC', {exact:true}).fill(shift(last, 1));
+        await billing.getByLabel('Exact rate amount', {exact:true}).fill('95.1100');
+        await billing.getByLabel('Candidate reason', {exact:true}).fill('New hourly rate');
+        await billing.getByLabel('Confirm this unapproved candidate', {exact:true}).check();
+        w = reply(base + '/candidates', 'POST');
+        await billing.getByRole('button', {name:'Record candidate',exact:true}).click();
+        const appended = (await body(w, 201)).candidate;
+        assert.equal(appended.previousId, receipt.candidate.id);
+        assert.equal(appended.effectiveFrom, shift(last,1));
+        assert.equal(appended.effectiveTo, appended.effectiveFrom);
+        assert.equal(writes.length, 2);
         await billing.getByLabel('Engagement for preview', { exact: true }).selectOption(engagement.id);
         await billing.getByLabel('Preview as-of UTC', { exact: true }).fill(fx.today);
         w = reply(base + '/preview');
@@ -189,7 +236,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         w = reply(base + '/candidates');
         await billing.getByRole('button',{name:'Older candidates'}).click();
         const older = await body(w);
-        assert.deepEqual(older.candidates.map(row => row.id),[receipt.candidate.id]);
+        assert.deepEqual(older.candidates.map(row => row.id),[appended.id,receipt.candidate.id]);
         assert.equal(older.truncated,false);
         await billing.getByText('Candidate history · Page 2').waitFor();
         assert.ok(await billing.getByRole('button',{name:'Older candidates'}).isDisabled());
@@ -242,6 +289,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         w = reply(base + '/candidates');
         await cost.getByRole('button', { name: 'Load candidates', exact: true }).click();
         await body(w);
+        await reviewWindow(cost, 768);
+        w = reply(base + '/candidates');
+        await cost.getByRole('button', { name: 'Load candidates', exact: true }).click();
+        await body(w);
+        await cost.getByText('New candidate', {exact:true}).waitFor();
         await fill(cost, '74.0000');
         await cost.getByLabel('Effective from UTC', { exact: true }).fill(shift(fx.today, 1));
         await cost.getByLabel('Confirm this unapproved candidate', { exact: true }).check();
@@ -289,6 +341,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           'Rate candidate React/API/PostgreSQL receipt:',
           JSON.stringify({
             scopedHistoryPaging: true,
+            billingAndCostDateBoundaries: true,
             commercialBindingChoice: true,
             workerScopeHandoff: true,
             decimalExact: true,

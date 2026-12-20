@@ -15,6 +15,12 @@ WorkOS deterministically resolves commercial terms, values approved evidence acr
 - Budgets for hours/units, revenue, cost and expenses with approved change history.
 - POs with committed/consumed/remaining value and thresholds.
 
+### Effective dates for proposed rate versions
+
+Billing and confidential worker cost proposals use inclusive UTC dates. When a user appends a version, show the previous end date and suggest the later of the next day and the server date from the scoped candidate list. Clear the end date and confirmation. A separate candidate uses its own stream. Require explicit confirmation again after a date change. Explain overlaps, reversed intervals and the absence of a later supported date before submission.
+
+These checks guide entry. The server still checks the current date, scope and latest version on every write. An unconfirmed request must be reconciled through its original receipt. A proposal alone has no effect on valuation or billing.
+
 ## Calculation paths
 
 - T&M: approved eligible quantity × resolved rate, subject to caps/exclusions/rounding.
