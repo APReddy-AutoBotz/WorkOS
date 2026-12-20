@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
+import { reportExportKey } from '../services/invoiceWorkspacePermissions';
 import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
@@ -411,7 +412,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                   )}
                 </>
               )}
-              {hasRatePermission('reports.export') && (
+              {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">
                   <label>
                     Portfolio export reason{' '}
@@ -516,7 +517,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                   Ask the finance owner to compare the source eligibility and approved-unbilled register.
                 </p>
               ))}
-              {hasRatePermission('reports.export') && (
+              {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">
                   <label>
                     Report export reason{' '}
