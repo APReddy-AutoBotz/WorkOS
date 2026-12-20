@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Approval result checks
+
+In **Approvals Inbox**, confirm the active role and legal entity. Choose **Load approval policy configuration** to check saved routing before drafting. Reloading clears unsaved configuration edits. Counts cover loaded pages only. Review each effective date and worker selection. Listing a stage account grants no decision rights.
+
+Choose **Load governed work approvals** to read routed submissions, including retained history. An empty result applies only to this scope. Check ordinary worklog approvals separately. Opening one reference replaces the list with the current record. Reload the list to return.
+
+If access or a source cannot be confirmed, check the account and scope and repeat the read. After an uncertain write, inspect the saved versions or reload the instance and verify its history before considering another action. Rolling back the frontend leaves policies, decisions and audit history intact.
+
 ## Catalog review and recovery
 
 In **Work capture policy**, confirm the selected legal entity and read **Saved catalogs**. A scheduled version may start after the current week. Under **New catalog version**, choose an action and an open weekly start. Copy the latest enabled definitions or enter the complete replacement. Check each code, work context, eligibility rule and utilization choice. Supply a reason and choose **Review catalog**. Check the date and the full list, including inactive definitions. Turning categories off saves an empty catalog. **Edit draft** returns without writing. Reloading or paging history clears the draft.
