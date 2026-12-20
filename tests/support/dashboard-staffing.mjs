@@ -34,9 +34,26 @@ export async function verifyDashboardStaffing({pool, page, request, browserUrl, 
   const projects = [1,2,3].map(n => ({id: 'synthetic-gap-' + n, name: 'Synthetic gap ' + n}));
   assert.deepEqual(await read(), {sourceDate: day, unassignedCount: 4, projects});
   assert.deepEqual(await read(otherScope), {sourceDate: day, unassignedCount: 0, projects: []});
-  await page.goto(browserUrl + '/');
   const region = page.getByRole('region', {name: 'Staffing gaps'});
-  await region.getByText('Showing 3 of 4 in your portfolio', {exact:true}).waitFor();
+  // The only eligible employee has 60% on the imported project and a 10%
+  // assignment covering the report date only. The browser may disagree on today.
+  const totals = page.getByRole('region', {name: 'Portfolio totals'});
+  const portfolio = page.getByRole('region', {name: 'Portfolio review'});
+  const checkPlan = async () => {
+    assert.equal(await totals.getByText('70.0%', {exact:true}).count(), 1, 'planned load follows the report date');
+    const link = portfolio.getByRole('link', {name:'Projects 2', exact:true});
+    assert.equal(await link.count(), 1, 'regional projects use the same inclusive assignment bounds');
+    assert.equal(await link.getAttribute('href'), '/projects?countryDirectorId=director-journey');
+  };
+  for (const offset of [-45, 45]) {
+    const device = new Date(day + 'T12:00:00Z');
+    device.setUTCDate(device.getUTCDate() + offset);
+    await page.clock.setFixedTime(device);
+    await page.goto(browserUrl + '/');
+    await region.getByText('Showing 3 of 4 in your portfolio', {exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => new Date().toISOString()), device.toISOString());
+    await checkPlan();
+  }
   assert.deepEqual(await region.getByRole('link').allTextContents(), projects.map(project => project.name));
   for (const project of projects) {
     const link = region.getByRole('link', {name:project.name, exact:true});
@@ -46,6 +63,25 @@ export async function verifyDashboardStaffing({pool, page, request, browserUrl, 
   assert.equal(await region.getByRole('link').count(), 3, 'regional controls leave the portfolio summary unchanged');
   await page.setViewportSize({width:320, height:844});
   assert(await region.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  // Simulate older report shapes while the device is still 45 days ahead.
+  // A usable planning date must never recreate an unavailable staffing sample.
+  for (const keepWeekly of [true, false]) {
+    await page.route('**' + path, async route => {
+      const response = await route.fetch();
+      const snapshot = await response.json();
+      delete snapshot.staffing;
+      if (keepWeekly) snapshot.generatedAt = '2000-01-01T00:00:00Z';
+      else delete snapshot.weeklyActuals;
+      await route.fulfill({response, json:snapshot});
+    }, {times:1});
+    await page.goto(browserUrl + '/');
+    await region.getByText('Staffing details are unavailable for this view.', {exact:true}).waitFor();
+    assert.equal(await region.getByRole('link').count(), 0);
+    await checkPlan();
+  }
+  await page.clock.setSystemTime(new Date());
+  await page.goto(browserUrl + '/');
+  await region.getByText('Showing 3 of 4 in your portfolio', {exact:true}).waitFor();
   // The same session must lose the sample immediately after a permission change.
   const disable = await pool.query(`update role_permissions set enabled=false
     where role_name='Admin' and permission_key='allocations.view' and enabled`);
@@ -58,5 +94,5 @@ export async function verifyDashboardStaffing({pool, page, request, browserUrl, 
   } finally {
     await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key='allocations.view'");
   }
-  console.log('Dashboard staffing passed dated assignments, project states, legal scope, revoked permission, bounded samples and narrow links.');
+  console.log('Dashboard staffing passed early and late device clocks, older snapshots, dated assignments, project states, legal scope, revoked permission, bounded samples and narrow links.');
 }

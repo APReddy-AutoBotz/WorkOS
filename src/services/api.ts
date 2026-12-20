@@ -3275,7 +3275,7 @@ export const dashboardService = {
     if (!connected) {
       const [employees, projects, directors, settings] = await common;
       const timesheets = DataStorage.get<TimesheetSummary[]>(STORAGE_KEYS.TIMESHEETS, []);
-      return {employees, projects, directors, settings, dashboardReport: null,
+      return {employees, projects, directors, settings, dashboardReport: null, planningDate: todayIso(),
         allocations: DataStorage.get<Allocation[]>(STORAGE_KEYS.ALLOCATIONS, []),
         pendingTimesheets: timesheets.filter(sheet => sheet.status === 'Submitted').length};
     }
@@ -3288,11 +3288,13 @@ export const dashboardService = {
     if (!dashboardReport) throw new Error('Dashboard report unavailable');
     const projectsById = new Map(projects.map(project => [project.id, project]));
     const allocations = rawAllocations.map(row => normalizeAllocation(row, projectsById));
-    const today = todayIso();
+    // Keep planning on the report's UTC day even when a device clock differs.
+    const planningDate = dashboardReport.staffing?.sourceDate ?? dashboardReport.weeklyActuals?.sourceDate
+      ?? dashboardReport.generatedAt.slice(0, 10);
     return {employees: employees.map(employee => ({
-        ...employee, plannedUtilization: getAllocationLoad(employee.id, allocations, projects, today, today),
+        ...employee, plannedUtilization: getAllocationLoad(employee.id, allocations, projects, planningDate, planningDate),
       })),
-      projects, allocations, directors, settings, dashboardReport,
+      projects, allocations, directors, settings, dashboardReport, planningDate,
       pendingTimesheets: dashboardReport.pendingTimesheets};
   },
 };
