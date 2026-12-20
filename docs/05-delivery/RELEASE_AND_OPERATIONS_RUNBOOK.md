@@ -1194,6 +1194,8 @@ For commercial permissions, confirm the expected action appears in the role matr
 
 In Permission Settings, select the legal entity, the account and an active role under **Access Preview**. Compare the listed permission keys with the role template and extra grants. For an account whose roles come solely from Entra groups, review its configured group-role mappings and confirm the active role in a named sign-in. After an account or role change, refresh Permission Settings and review the updated keys. Application rollback requires no migration.
 
+Before adding a billing view, check **T&M reconciliation** for each directly assigned role. Expand **Missing view permissions** and compare the missing keys with the proposed change. If **Report export** is included, completing the six views could enable scoped CSV downloads. If downloads are outside the approved duties, cancel the change and review the combination with the access owner. Removing one grant can leave the same key available through the role. Refresh and verify the result, then test allowed and denied records with the intended identity. Reverting the frontend removes this guidance and leaves any saved access unchanged.
+
 If the permission change response is interrupted, use the refreshed role matrix and account preview to review the current state. If Permission Settings cannot load current access, use **Reload Permission Settings** before making changes.
 
 ## Verify restored delivery monitoring

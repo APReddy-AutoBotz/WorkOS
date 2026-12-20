@@ -27,6 +27,7 @@ async function verifyCommercialPermissionReview(page, target, panel) {
     await review.getByText(key,{exact:true}).waitFor();
     await review.getByText(principal,{exact:true}).waitFor();
     await review.getByText('Send an approved invoice payload to the configured finance provider.',{exact:true}).waitFor();
+    assert.equal(await review.getByText(/Check report downloads/).count(),0);
     assert.ok((await review.innerText()).includes('across the deployment'));
     assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth));
   };
@@ -69,13 +70,67 @@ async function verifyCommercialPermissionReview(page, target, panel) {
   console.log('Commercial permission review verified on mobile and desktop, including cancellation, defaults, extra access, removal and an unavailable opt-in.');
 }
 
+async function verifyReconciliationPreview(page, pool, target, panel, role, report) {
+  const review=page.getByRole('dialog');
+  const writes=[];
+  const record=req=>{
+    if(req.url().includes('/api/permissions/') && ['PATCH','POST','DELETE'].includes(req.method())) writes.push(req.method());
+  };
+  page.on('request',record);
+  await role.selectOption('ProjectManager');
+  await report.getByText('Included',{exact:true}).waitFor();
+  await report.getByText('2 of 6',{exact:true}).waitFor();
+  await report.getByText(/Adding the remaining views/).waitFor();
+  await page.setViewportSize({width:375,height:812});
+  await report.getByText('Missing view permissions').press('Enter');
+  await report.getByText('Missing · commercial.invoice_export.view').waitFor();
+  assert.ok(await report.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+  const dismiss=async()=>{
+    await review.getByText(/Check report downloads/).waitFor();
+    assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.keyboard.press('Escape');
+    await review.waitFor({state:'hidden'});
+  };
+  await page.getByLabel('Extra permission to grant').selectOption('commercial.invoice_export.view');
+  await page.getByRole('button',{name:'Grant',exact:true}).click();
+  await dismiss();
+  await page.getByLabel('Role to review').selectOption('ProjectManager');
+  await page.getByRole('button',{name:'ProjectManager: reports.export',exact:true}).click();
+  await dismiss();
+  await page.getByLabel('Role to review').selectOption('TeamLead');
+  assert.deepEqual(writes,[]);
+  // Only the disposable account receives these views. Export still depends on the selected role.
+  const {rows}=await pool.query(
+    'insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) returning id',
+    [target.id,['commercial.contracts.view','commercial.tm_billing.view','commercial.invoice_drafts.view','commercial.invoice_export.view']],
+  );
+  try {
+    await panel.getByRole('button',{name:'Refresh preview'}).click();
+    await report.getByText('6 of 6',{exact:true}).waitFor();
+    await report.getByText(/together have the permissions for CSV downloads/).waitFor();
+    assert.equal(await report.getByText('Missing view permissions').count(),0);
+    await role.selectOption('Employee');
+    await report.getByText('Absent',{exact:true}).waitFor();
+    await report.getByText('6 of 6',{exact:true}).waitFor();
+    await report.getByText(/CSV downloads require report export/).waitFor();
+  } finally {
+    await pool.query('delete from user_permission_grants where user_id=$1 and id=any($2::text[])',[target.id,rows.map(row=>row.id)]);
+  }
+  await page.setViewportSize({width:1280,height:860});
+  await role.selectOption('Admin');
+  await panel.getByText('permissions.manage',{exact:true}).waitFor();
+  page.off('request',record);
+  assert.deepEqual(writes,[]);
+  console.log('Reconciliation preview verified role and individual permission combinations, mobile disclosure and cancellation without writes.');
+}
+
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await migrateCommercialDatabase(pool);
   await seedCommercialReferences(pool);
   const identities=await seedCommercialIdentities(pool);
   const target={id:randomUUID(),name:'synthetic-role-preview-target'};
   await pool.query("insert into users(id,username,email,status) values($1,$2,'role-preview@example.test','Active')",[target.id,target.name]);
-  await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name in ('Admin','Employee')",[target.id]);
+  await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name in ('Admin','Employee','ProjectManager')",[target.id]);
   await pool.query("insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)",[target.id,scope.organizationId,scope.legalEntityId]);
   const {rows:[grant]}=await pool.query(
     "insert into user_permission_grants(user_id,permission_key) values ($1,'commercial.clients.view') returning id",[target.id],
@@ -246,6 +301,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await Promise.race([started.promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Admin preview was not issued.')),8000).unref())]);
         const panel=page.getByRole('region',{name:'Access Preview'});
         const role=panel.getByLabel('Active role to preview');
+        const report=panel.getByRole('region',{name:'T&M reconciliation permissions'});
         await role.selectOption('Employee');
         const adminOnly=panel.getByText('permissions.manage',{exact:true});
         await panel.getByText('commercial.clients.view',{exact:true}).waitFor({timeout:8000});
@@ -260,6 +316,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assert.equal((await stale).status(),200);
         await page.waitForLoadState('networkidle');
         assert.equal(await role.inputValue(),'Employee');
+        await report.getByText('Absent',{exact:true}).waitFor();
         assert.equal(await adminOnly.count(),0);
         // A valid result for another account, role or scope must never appear
         // under the currently selected heading, even after a successful read.
@@ -282,6 +339,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           else await retryPreview.click();
           await adminOnly.or(retryPreview).first().waitFor();
           assert.equal(await adminOnly.count(),0,'Access preview must reject inconsistent result '+index);
+          assert.equal(await report.count(),0);
           assert.equal(await panel.getByRole('listitem').count(),0);
           await panel.getByRole('alert').waitFor();
         }
@@ -301,15 +359,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           await Promise.race([previewStarted.promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Preview refresh missing')),8000).unref())]);
           assert.equal(await panel.getByRole('listitem').count(),0);
           await panel.getByText('Loading effective permissions…').waitFor();
+          assert.equal(await report.count(),0);
         } finally {finishPreview.resolve();}
         await retryPreview.waitFor();
         assert.equal(await adminOnly.count(),0);
+        assert.equal(await report.count(),0);
         await retryPreview.click();
         await adminOnly.waitFor();
         assert.equal(await threshold.inputValue(),'117');
         console.log('Access preview rejected wrong account, role, organization, legal entity and invalid keys. Interrupted refresh hid prior access and recovered by read only.');
 
         await verifyCommercialPermissionReview(page,target,panel);
+        await verifyReconciliationPreview(page,pool,target,panel,role,report);
         const roleToggle=page.getByRole('button',{name:'TeamLead: commercial.clients.view',exact:true});
         assert.equal(await roleToggle.getAttribute('aria-pressed'),'false');
         let writes=0;

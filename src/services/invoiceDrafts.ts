@@ -5,6 +5,7 @@ import { canonicalHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
 import { captureRateContext } from './rateCandidates';
 import { billingControlFailures } from './billingControlFailures';
+import { invoiceDraftViewKeys, reconciliationViewKeys } from './invoiceWorkspacePermissions';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from './rateCandidates';
 const uuid = z.string().uuid(),
   id = z.string().trim().min(1).max(200),
@@ -284,15 +285,9 @@ const bad = (): never => {
   });
 };
 export function canViewInvoiceWorkspace(section: 'drafts' | 'export' | 'confirmation') {
-  return [
-    'commercial.contracts.view',
-    'commercial.tm_billing.view',
-    'commercial.invoice_drafts.view',
-    'employees.view',
-    'notifications.view',
-    ...(section === 'drafts' ? [] : ['commercial.invoice_export.view']),
-    ...(section === 'confirmation' ? ['commercial.invoice_batch.confirm'] : []),
-  ].every(hasRatePermission);
+  const required = section === 'drafts' ? invoiceDraftViewKeys : reconciliationViewKeys;
+  return required.every(hasRatePermission) &&
+    (section !== 'confirmation' || hasRatePermission('commercial.invoice_batch.confirm'));
 }
 const current = (c: RateContext | null, mode: 'view' | 'prepare' | 'cancel') => {
   if (!c || !isRateContextCurrent(c) || !canViewInvoiceWorkspace('drafts') ||

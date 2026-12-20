@@ -8,7 +8,7 @@ import { OrganizationAuditGrant, OrganizationAuditGrantConfig, PermissionConfig,
 import { authService } from '../../services/authService';
 import { ApiClientError } from '../../services/apiClient';
 import { capturePermissionContext } from '../../services/permissionContext';
-import { PermissionReview, type PermissionChange } from './PermissionReview';
+import { PermissionReview, ReconciliationAccess, type PermissionChange } from './PermissionReview';
 
 type NoticeState = { type: 'success' | 'warning' | 'danger' | 'info'; message: string };
 
@@ -625,6 +625,7 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                           {selectedUser.roles.map(role => <option key={role} value={role}>{role}</option>)}
                         </select>
                       </label>
+                      {currentPreview?.keys && <div className="mb-3"><ReconciliationAccess keys={currentPreview.keys} /></div>}
                       {currentPreview?.error ? (
                         <div className="space-y-2">
                           <p role="alert" className="text-xs text-danger">{currentPreview.error}</p>

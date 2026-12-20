@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { OrganizationScope } from '../../services/apiClient';
 import type { PermissionDefinition, PermissionKey } from '../../types';
+import { reconciliationViewKeys, reportExportKey } from '../../services/invoiceWorkspacePermissions';
 
 export type PermissionChange = {
   action: string;
@@ -10,6 +11,38 @@ export type PermissionChange = {
   permissionKey: PermissionKey;
   commit: () => Promise<void>;
 };
+
+export function ReconciliationAccess({keys}: {keys: readonly PermissionKey[]}) {
+  const missing = reconciliationViewKeys.filter(key => !keys.includes(key));
+  const hasExport = keys.includes(reportExportKey);
+  return (
+    <section aria-label="T&M reconciliation permissions" className="rounded-xl border border-border-light bg-bg-secondary p-4 text-sm">
+      <h6 className="font-semibold text-primary-strong">T&amp;M reconciliation</h6>
+      <dl className="my-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-heading">
+        <dt>View permissions</dt>
+        <dd className="text-right font-semibold tabular-nums">{reconciliationViewKeys.length - missing.length} of {reconciliationViewKeys.length}</dd>
+        <dt>Report export</dt>
+        <dd className="text-right font-semibold">{hasExport ? 'Included' : 'Absent'}</dd>
+      </dl>
+      <p className="text-slate-700">
+        {missing.length
+          ? hasExport
+            ? 'Adding the remaining views could also enable CSV downloads.'
+            : 'The view and CSV download requirements are incomplete.'
+          : hasExport
+            ? 'This role and account together have the permissions for CSV downloads.'
+            : 'The view permissions are present. CSV downloads require report export.'}
+        {' '}The server still checks scope and records.
+      </p>
+      {missing.length > 0 && (
+        <details className="mt-2">
+          <summary className="cursor-pointer py-2 font-semibold text-heading">Missing view permissions</summary>
+          {missing.map(key => <code className="block py-1 text-xs text-slate-700" key={key}>Missing · {key}</code>)}
+        </details>
+      )}
+    </section>
+  );
+}
 
 function impact({permissionKey, userId}: PermissionChange) {
   if (permissionKey === 'audit.organization.view') {
@@ -66,7 +99,15 @@ export function PermissionReview({change, permission, actor, scope, dismiss, con
             <dd className="font-mono text-xs text-slate-600">{change.permissionKey}</dd>
           </div>
         </dl>
-        <p id={description} className="text-sm leading-relaxed">{impact(change)}</p>
+        <div id={description} className="space-y-2 text-sm leading-relaxed">
+          <p>{impact(change)}</p>
+          {(change.permissionKey === reportExportKey || reconciliationViewKeys.some(key => key === change.permissionKey)) && (
+            <p className="rounded-lg bg-primary-soft p-3 text-primary-strong">
+              Check report downloads before confirming. Report export combines with T&amp;M reconciliation views
+              to allow scoped CSV downloads. Review role defaults and individual grants together.
+            </p>
+          )}
+        </div>
         <div className="space-y-1 text-xs text-slate-600">
           <p>Acting as <strong>{actor}</strong></p>
           {scope && <>
