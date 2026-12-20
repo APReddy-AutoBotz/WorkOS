@@ -1,6 +1,7 @@
 import {reviewId} from './services/teamsReturn';
 import React, { Suspense } from 'react';
 import {lazyPage} from './config/lazyPage';
+import {CommercialWorkspace} from './pages/CommercialWorkspace';
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
 import { authService } from './services/authService';
@@ -23,8 +24,6 @@ const PlanningWorkspace = lazyPage('PlanningWorkspace', () => import('./pages/Pl
 const ActionCenterHub = lazyPage('ActionCenterHub', () => import('./pages/ActionCenterHub').then(module => ({ default: module.ActionCenterHub })));
 const ClientPortfolio = lazyPage('ClientPortfolio', () => import('./pages/ClientPortfolio').then(module => ({ default: module.ClientPortfolio })));
 const ClientProfilesWorkspace = lazyPage('ClientProfilesWorkspace', () => import('./pages/ClientProfilesWorkspace').then(module => ({default: module.ClientProfilesWorkspace})));
-const CommercialDraftingWorkspace = lazyPage('CommercialDraftingWorkspace', () => import('./pages/CommercialDraftingWorkspace').then(module => ({ default: module.CommercialDraftingWorkspace })));
-const CommercialLifecycleWorkspace = lazyPage('CommercialLifecycleWorkspace', () => import('./components/CommercialLifecycleWorkspace').then(module => ({default:module.CommercialLifecycleWorkspace})));
 const WorkCaptureModesEditor = lazyPage('WorkCaptureModesEditor', () => import('./pages/WorkCaptureModesEditor').then(module => ({default: module.WorkCaptureModesEditor})));
 const WorkCapturePolicyEditor = lazyPage('WorkCapturePolicyEditor', () => import('./pages/WorkCapturePolicyEditor').then(module => ({default: module.WorkCapturePolicyEditor})));
 const MyTimesheet = lazyPage('MyTimesheet', () => import('./pages/MyTimesheet').then(module => ({ default: module.MyTimesheet })));
@@ -218,7 +217,7 @@ function ApplicationRoutes() {
                 <Route path="/client-profiles" element={<RoleRoute roles={ROUTE_ROLES.clientProfiles}><ClientProfilesWorkspace /></RoleRoute>} />
                 <Route path="/commercial-drafting" element={
                   <RoleRoute roles={ROUTE_ROLES.commercialDrafting}>
-                    <><CommercialDraftingWorkspace /><CommercialLifecycleWorkspace /></>
+                    <CommercialWorkspace />
                   </RoleRoute>
                 } />
 

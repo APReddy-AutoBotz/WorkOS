@@ -59,3 +59,7 @@ For a fixed-fee, retainer or managed-service engagement or project, closure insp
 ## Migration and rollback
 
 Existing clients/projects migrate to neutral default engagements with preserved IDs/mappings where practical. The migration reconciles counts and dates. Rollback retains compatibility views until migrated records are proven; destructive removal waits for a later release.
+
+## Draft and lifecycle views
+
+After a confirmed contract creation, direct version append or engagement creation, an idle lifecycle panel reads a new scoped snapshot. Activation and version choices must come from that response. A proposal awaiting approval leaves the lifecycle unchanged. Preserve an open editor, inspection, pending command or uncertain outcome and indicate when a refresh is due. Refreshing must never replay a write.

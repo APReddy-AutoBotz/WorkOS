@@ -5,6 +5,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {createBrowserRouter, Link, RouterProvider} from 'react-router-dom';
 import {CommercialDraftingWorkspace} from '../../src/pages/CommercialDraftingWorkspace';
+import {CommercialWorkspace} from '../../src/pages/CommercialWorkspace';
 import {verifyServiceInvoiceCsv,verifyPeriodInvoiceCsv,verifyFixedFeeInvoiceCsv} from '../../src/services/milestoneInvoiceCsv';
 import '../../src/index.css';
 
@@ -16,6 +17,7 @@ const pending: any[] = [], calls: any[] = [], unexpectedFetches: any[] = [];
 const captured = new Map<string, (...args: any[]) => unknown>();
 let sequence = 0;
 const permissions = (access = 'manage') => access === 'none' ? [] : access === 'read' ? ['commercial.contracts.view'] : [
+  ...(access === 'lifecycle' ? ['commercial.lifecycle.manage'] : []),
   'commercial.contracts.view', 'commercial.contracts.manage', ...(access === 'release' ? ['commercial.purchase_orders.release'] : []),
   ...(access === 'retainer' ? ['employees.view', 'reports.view_utilization'] : []),
   ...(access.startsWith('invoice-') ? ['employees.view','commercial.tm_billing.view','commercial.invoice_drafts.view'] : []),
@@ -33,6 +35,7 @@ if (params.get('live') !== '1') {
     const method = String(init.method || 'GET').toUpperCase();
     const prefix = '/api/v1/commercial-drafting';
     const kind = method === 'GET' && url.pathname === `${prefix}/workspace` ? 'workspace'
+      : method === 'GET' && url.pathname === `${prefix}/lifecycle/workspace` ? 'lifecycle'
       : method === 'GET' && url.pathname === `${prefix}/purchase-order-risks` ? 'po-risks'
       : method === 'GET' && url.pathname === `${prefix}/retainer-capacity-risks` ? 'retainer-risks'
       : method === 'GET' && new RegExp(`^${prefix}/contracts/[^/]+$`).test(url.pathname) ? 'contract'
@@ -71,7 +74,9 @@ const router = createBrowserRouter([
       <Link to="/draft-preview">Leave editor</Link>
       <Link to="#history">Jump to history</Link>
     </nav>
-    <CommercialDraftingWorkspace/>
+    {params.get('access') === 'lifecycle'
+      ? <React.Suspense fallback={null}><CommercialWorkspace/></React.Suspense>
+      : <CommercialDraftingWorkspace/>}
   </>},
 ]);
 const render = () => root.render(React.createElement(params.get('strict') === '1' ? React.StrictMode : React.Fragment, null,

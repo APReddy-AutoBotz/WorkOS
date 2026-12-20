@@ -104,14 +104,15 @@ const Field = ({label, children}: {label: string; children: ReactNode; key?: str
     {isValidElement<{id?: string}>(children) ? cloneElement(children, {id}) : children}</div>;
 };
 
-export const CommercialDraftingWorkspace = () => {
+type DraftingProps = {onLifecycleChange?: () => void};
+export const CommercialDraftingWorkspace = ({onLifecycleChange}: DraftingProps) => {
   // An immediate history change can keep this route mounted across a confirmed exit.
   const [visit, setVisit] = useState(0);
   const discard = () => startTransition(() => setVisit(value => value + 1));
-  return <Fragment key={visit}><DraftingEditor onDeparture={discard}/></Fragment>;
+  return <Fragment key={visit}><DraftingEditor onDeparture={discard} onLifecycleChange={onLifecycleChange}/></Fragment>;
 };
 
-const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
+const DraftingEditor = ({onDeparture, onLifecycleChange}: DraftingProps & {onDeparture: () => void}) => {
   const indexId = useId();
   const sectionId = (section: CommercialSection) => commercialSectionId(indexId, section);
   const generation = useRef(0);
@@ -321,6 +322,7 @@ const DraftingEditor = ({onDeparture}: {onDeparture: () => void}) => {
         detail: savedContract ? {id: savedContract.id, sequence, status: 'ready', value: savedContract} : owner.detail};
       // A confirmed save is never retried implicitly, even if the refresh fails.
       publish({...success, status: 'loading', workspace: undefined});
+      if (savedContract || draft.kind === 'engagement') onLifecycleChange?.();
       try {
         const workspace = await commercialDraftingService.getWorkspace(owner.context);
         if (!discardStale(owner)) publish({...success, status: 'ready', workspace, message: 'Draft saved. Server records refreshed.'});

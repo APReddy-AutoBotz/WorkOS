@@ -2985,3 +2985,9 @@ Select precision and rounding, enter a reason and retain the base-currency margi
 To suspend new conversion writes while preserving reading access, withdraw the managed-service margin recording grant from the affected role. Retain migration 241, the native month versions, the dated rate settings, and the conversion and audit ledgers for historical inspection.
 
 In the managed-service margin portfolio, select the month and choose Show organization-base currency. Inspect the retained conversion and rate revision beside each engagement. The coverage figures span every visible engagement, including rows on later pages. Resolve missing native months, missing conversions or incomplete source evidence to see totals. Each retained base currency has its own total, and thresholds continue to use native margins.
+
+## Refreshing lifecycle records after drafting
+
+After saving a contract, version or engagement, check its status in the lifecycle panel. Activation still requires separate permission, valid dates and the correct parent version. Term proposals await a decision. Bounded lists may omit records.
+
+If the panel reports changed records, finish or cancel the open edit first. Reloading clears unsaved input and the current inspection. If a command outcome is uncertain, check server history before taking any further action. If a confirmed save is followed by a read failure, use **Reload lifecycle workspace** without resubmitting. For a rollback, restore the previous client and reload this panel manually after each save. Server records and permissions remain in place.
