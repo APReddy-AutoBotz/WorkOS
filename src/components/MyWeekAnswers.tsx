@@ -70,7 +70,10 @@ export function MyWeekAnswers({actual,plan,actions}: Props) {
         {selection === 'actions' && <NextAction actions={actions}/>}
         {selection === 'plan' && <p><strong>Planned load · {plan.value}</strong> · {plan.detail}</p>}
         {selection === 'actual' && <>
-          <p><strong>Latest approved week · {actual.value}</strong> · {actual.detail}</p>
+          <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <strong>Latest approved week · {actual.value}</strong>
+            <span>{actual.detail}</span>
+          </p>
           {actual.result && <EmployeeActualEvidence result={actual.result} />}
           <p>Draft, submitted and returned entries are excluded.</p>
         </>}

@@ -507,7 +507,7 @@ const AllocationLoad = ({summary,reload}: {summary: PlannedLoadSummary; reload: 
       <div className="h-full rounded-full bg-primary" style={{width:`${Math.min(summary.percentage,100)}%`}} />
     </div>}
     <p>{summary.detail}</p>
-    <button type="button" className="text-primary underline" onClick={()=>void reload()}>Refresh planned load</button>
+    <button type="button" className="min-h-11 text-left font-semibold text-primary-strong underline underline-offset-4" onClick={()=>void reload()}>Refresh planned load</button>
   </section>
 );
 
@@ -563,13 +563,13 @@ const EssOverview = ({
   <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.2fr_0.8fr]">
     <div className="space-y-6">
       <Card title="Today at a Glance" subtitle="Allocation, timesheet, and availability signals derived from the source records." headerVariant="secondary">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-            <div className="flex items-center justify-between">
-              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Utilization State</p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="col-span-full rounded-2xl border border-border-light bg-white p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-light pb-3">
+              <p className="text-sm font-semibold text-primary-strong">Utilization State</p>
               <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
             </div>
-            <div className="mt-5 space-y-4">
+            <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-5">
               <AllocationLoad summary={plannedLoad} reload={reloadPlannedLoad} />
               <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
             </div>

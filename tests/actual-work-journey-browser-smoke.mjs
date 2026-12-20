@@ -53,10 +53,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await employeeSummary.getByText(shiftCapacityDate(today,-6)+' to '+today,{exact:true}).waitFor();
  await answers.getByRole('button',{name:'My utilization'}).press('Enter');
  await verifyExplanation(answers);
- for(const width of [320,768,1440]){
+ for(const width of [320,768,1280,1440]){
    await worker.setViewportSize({width,height:900});
    for(const region of [answers,employeeSummary]){
      assert.ok(await region.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+   }
+   if(width>=768){
+     assert.ok(await employeeSummary.evaluate(el=>el.clientWidth>=272),'Keep room for the week and refresh action');
    }
  }
  await worker.setViewportSize({width:1800,height:1300});
