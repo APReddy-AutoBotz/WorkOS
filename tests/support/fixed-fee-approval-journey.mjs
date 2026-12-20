@@ -163,7 +163,7 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
       await csv.getByRole('button',{name:'Commit invoice line'}).click();
       const committed=await committedResponse;
       assert.equal(committed.status(),201,await committed.text());
-      await csv.getByText(/Order committed 12000.0000.*Available 300.6789.*Warning threshold reached/).waitFor();
+      await csv.getByText(/Order committed 12000\.00 · Gross consumed 0\.00 · Available 300\.6789 · Warning threshold reached/).waitFor();
       assert.equal(ok(await postOrder({...commitment,number}),200).replayed,true);
       await assertPoCommitmentAudit(pool,{scope,actor:reviewer,lineId:line.line.id,batchId:batch.id,orderId:covering.id,
         sourceType:'FIXED_FEE_INSTALLMENT',reason:commitment.reason,headers:new Headers(await committed.allHeaders()),

@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceBatchApprovalPolicy } from '../../shared/invoice-batch-approval.mjs';
 import { ApiClientError } from '../services/apiClient';
@@ -623,7 +624,7 @@ const InvoiceApprovalEngagement = ({
               {source && (
                 <section aria-label="Inspected invoice Draft source" className="min-w-0 space-y-3 rounded-lg bg-slate-50 p-3 text-sm">
                   <p className="flex flex-wrap items-baseline justify-between gap-2">
-                    <strong className="text-xl tabular-nums text-heading">{source.currency} {source.total}</strong>
+                    <strong className="text-xl tabular-nums text-heading">{source.currency} {formatNativeAmount(source.currency, source.total)}</strong>
                     <span>{source.lineCount} retained {source.lineCount === 1 ? 'line' : 'lines'} · {source.state}</span>
                   </p>
                   {(!source.current || source.state !== 'Draft') && (
@@ -654,7 +655,7 @@ const InvoiceApprovalEngagement = ({
                       <li key={x.id} className="space-y-1 py-2">
                         <div className="flex flex-wrap justify-between gap-2 font-semibold text-heading">
                           <span className="first-letter:uppercase">{invoiceReviewLineDescription(x)}</span>
-                          <span className="tabular-nums">{x.currency} {x.amount}</span>
+                          <span className="tabular-nums">{x.currency} {formatNativeAmount(x.currency, x.amount)}</span>
                         </div>
                         <p className="text-slate-600">Item {x.itemId} version {x.itemVersion} · event {x.eventId}</p>
                       </li>
@@ -768,14 +769,14 @@ const InvoiceApprovalEngagement = ({
             <section aria-label="Inspected invoice review" className="min-w-0 [overflow-wrap:anywhere]">
               <p>
                 Batch {inspected.batch.id} · {inspected.batch.lineCount} lines · {inspected.batch.currency}{' '}
-                {inspected.batch.total} · {inspected.batch.lineageHash}.
+                {formatNativeAmount(inspected.batch.currency, inspected.batch.total)} · {inspected.batch.lineageHash}.
               </p>
               <ul>
                 {inspected.batch.lines.map((x) => (
                   <li key={x.id}>
                     Item {x.itemId} · event {x.eventId} ·{' '}
                     {invoiceReviewLineDescription(x)} ·{' '}
-                    {x.currency} {x.amount}
+                    {x.currency} {formatNativeAmount(x.currency, x.amount)}
                   </li>
                 ))}
               </ul>

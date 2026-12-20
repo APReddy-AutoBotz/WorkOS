@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
 import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -218,7 +219,7 @@ const InvoiceCsvEngagement = ({
     const result=await invoiceCsv.issuedCredits(engagementId,null,c);
     setCredits(result.credits);
     setCreditCursor(result.nextAfter);
-    setNotice('Correction batch '+receipt.batchId+' · '+receipt.state+' · '+receipt.currency+' '+receipt.total);
+    setNotice('Correction batch '+receipt.batchId+' · '+receipt.state+' · '+receipt.currency+' '+formatNativeAmount(receipt.currency, receipt.total));
   });
   const load = () =>
     void run(async (c) => {
@@ -454,7 +455,7 @@ const InvoiceCsvEngagement = ({
         <table className="w-full text-left text-sm [&_td]:p-3 [&_td]:align-top [&_th]:p-3 [&_tr]:border-b [&_tr]:border-border-light">
           <caption>Issued credits for this engagement</caption>
           <thead><tr><th>Eligibility date</th><th>Credit</th><th>Original batch</th><th>Original line</th><th>Register item</th><th>Correction batch</th></tr></thead>
-          <tbody>{credits.map(row=><tr key={row.itemId}><td>{row.eligibleOn}</td><td>{row.kind} {row.currency} {row.amount}</td>
+          <tbody>{credits.map(row=><tr key={row.itemId}><td>{row.eligibleOn}</td><td>{row.kind} {row.currency} {formatNativeAmount(row.currency, row.amount)}</td>
             <td>{row.batchId}</td><td>{row.lineId}</td><td><span>{row.itemId}</span>
               <details><summary>Credit evidence</summary><dl>
                 <dt>Eligibility event</dt><dd>{row.eventId}</dd>
@@ -477,11 +478,11 @@ const InvoiceCsvEngagement = ({
         </table></div> : <p>No issued credits on this page.</p>)}
         {evidence && <section aria-label="Correction draft evidence" className="space-y-3 [overflow-wrap:anywhere]">
           <h3>Correction draft {evidence.header.batchId}</h3>
-          <p>{evidence.header.state} · {evidence.header.currency} {evidence.header.total} · eligible {evidence.header.periodStart} to {evidence.header.periodEnd}</p>
+          <p>{evidence.header.state} · {evidence.header.currency} {formatNativeAmount(evidence.header.currency, evidence.header.total)} · eligible {evidence.header.periodStart} to {evidence.header.periodEnd}</p>
           <p>{evidence.header.ownerCurrent ? 'Current owner' : 'Owner unavailable'} · {evidence.header.ownerRole} · {evidence.header.ownerId}</p>
           <p>Original export {evidence.originalId} · CSV checksum {evidence.lines[0].artifactSha256}</p>
           <p>Correction line checksum {evidence.header.lineageHash}</p>
-          <ol>{evidence.lines.map(x=><li key={x.lineId}>{x.currency} {x.amount} · {x.reserved?'Reserved':'Released'} · original line {x.originalLineId}
+          <ol>{evidence.lines.map(x=><li key={x.lineId}>{x.currency} {formatNativeAmount(x.currency, x.amount)} · {x.reserved?'Reserved':'Released'} · original line {x.originalLineId}
             {' · credit item '}{x.itemId} v{x.itemVersion} · eligibility event {x.eventId} v{x.eventVersion} · decision {x.decisionId}</li>)}</ol>
           {inspectedCredit && hasRatePermission('commercial.invoice_drafts.cancel') &&
             <CancelCorrectionBatch key={evidence.header.batchId} row={inspectedCredit} evidence={evidence}
@@ -503,7 +504,7 @@ const InvoiceCsvEngagement = ({
       {reservationCheck && (
         <section aria-label="Verify provider reservation" className="rounded-xl border border-border-light p-4 space-y-3 [overflow-wrap:anywhere]">
           <h3 className="font-semibold">Verify provider reservation</h3>
-          <p>Batch {reservationCheck.batch.id} · {reservationCheck.batch.currency} {reservationCheck.batch.control?.total}</p>
+          <p>Batch {reservationCheck.batch.id} · {reservationCheck.batch.currency} {reservationCheck.batch.control ? formatNativeAmount(reservationCheck.batch.currency, reservationCheck.batch.control.total) : 'Unavailable'}</p>
           <p className="text-sm">Request {reservationCheck.requestId}. Checking reads the batch without reserving or sending it.
             If the reservation stays unavailable, reconcile this request with Finance before starting again.</p>
           <div className="flex flex-wrap gap-2">
@@ -670,7 +671,7 @@ function LinePricing({disabled,run,load}:{disabled:boolean;run:(f:(c:RateContext
     <button type="button" disabled={disabled} onClick={()=>void run(async c=>{setPricing(null);setPricing(await load(c));})}>Inspect line pricing</button>
     {pricing && <section aria-label="Retained invoice line pricing">
       <p>{pricing.hours} hours × {pricing.currency} {pricing.rate} = {pricing.rawAmount}.</p>
-      <p>{pricing.ceiling===null?'Uncapped':`Per-entry ceiling ${pricing.currency} ${pricing.ceiling}`} · rounding basis {pricing.roundingBasis} · {pricing.rounding} at {pricing.precision} decimal places · invoice amount {pricing.currency} {pricing.amount}.</p>
+      <p>{pricing.ceiling===null?'Uncapped':`Per-entry ceiling ${pricing.currency} ${pricing.ceiling}`} · rounding basis {pricing.roundingBasis} · {pricing.rounding} at {pricing.precision} decimal places · invoice amount {pricing.currency} {formatNativeAmount(pricing.currency, pricing.amount)}.</p>
       <p>Work date {pricing.workDate} · valuation policy {pricing.policyId} effective {pricing.policyEffectiveFrom}.</p>
       <p>Billing rate {pricing.rateCandidateId} effective {pricing.rateFrom} through {pricing.rateTo} · adoption {pricing.billingAdoptionId}.</p>
     </section>}
@@ -686,7 +687,7 @@ function ExportedCredits({original,run,disabled}:{key?:string;original:InvoiceCs
   });
   return <section aria-label="Exported credits against original lines">
     <button type="button" disabled={disabled} onClick={()=>load(null)}>Check exported credits</button>
-    {links && (links.length ? <ul>{links.map(l=><li key={l.lineId}>{l.kind && l.kind+' '}{l.currency} {l.amount} · original line {l.originalLineId}
+    {links && (links.length ? <ul>{links.map(l=><li key={l.lineId}>{l.kind && l.kind+' '}{l.currency} {formatNativeAmount(l.currency, l.amount)} · original line {l.originalLineId}
       {' · credit batch '}{l.batchId} · credit artifact {l.artifactId} · SHA-256 {l.sha256} · {l.applicationAttested ? 'Downstream application attested' : 'Awaiting downstream attestation'}</li>)}</ul> : <p>No exported credits on this page.</p>)}
     {next && <button type="button" disabled={disabled} onClick={()=>load(next)}>Next exported credits</button>}
   </section>;
@@ -699,7 +700,7 @@ function LinePurchaseOrder({batchId,lineId,approved,disabled,run}:{batchId:strin
   const [reason,setReason]=useState('');
   return <fieldset disabled={disabled} className="min-w-0 space-y-2"><legend className="mb-2 text-sm font-semibold text-heading">Purchase order</legend>
     <button type="button" onClick={()=>void run(async c=>{setItem(undefined);setItem(await invoiceCsv.purchaseOrder(batchId,lineId,c));})}>Inspect order allocation</button>
-    {item && <p>{item.number} · {item.currency} {item.amount} assigned · Order committed {item.committed} · Gross consumed {item.consumed} · Available {item.remaining}
+    {item && <p>{item.number} · {item.currency} {formatNativeAmount(item.currency, item.amount)} assigned · Order committed {formatNativeAmount(item.currency, item.committed)} · Gross consumed {formatNativeAmount(item.currency, item.consumed)} · Available {formatNativeAmount(item.currency, item.remaining)}
       {item.warning && <> · Warning threshold reached ({item.warningPercent}%)</>}</p>}
     {item===null && <p>No order assigned</p>}
     {item===null && approved && <>

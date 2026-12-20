@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { CircleCheck, FileSearch } from 'lucide-react';
 import type { InvoiceConfirmation, InvoiceConfirmationOperation } from '../services/invoiceCsv';
 
@@ -42,7 +43,7 @@ export function BillingAttestationReceipt({receipt}: {receipt: InvoiceConfirmati
           <CircleCheck size={18} aria-hidden className="shrink-0 text-emerald-700" />
           {credit ? 'Credit application recorded' : 'Invoice billing recorded'}
         </h3>
-        <span className="text-xl font-bold tabular-nums text-heading">{receipt.currency} {receipt.total}</span>
+        <span className="text-xl font-bold tabular-nums text-heading">{receipt.currency} {formatNativeAmount(receipt.currency, receipt.total)}</span>
       </div>
       <dl className="grid min-w-0 gap-3 rounded-lg bg-bg-secondary p-3 sm:grid-cols-2">
         <div><dt>Downstream reference</dt><dd className="font-semibold text-heading">{receipt.reference}</dd></div>

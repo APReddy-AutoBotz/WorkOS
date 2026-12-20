@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { InvoiceDraftDetail, InvoiceDraftOperation } from '../services/invoiceDrafts';
 
@@ -77,7 +78,7 @@ export function InvoiceCancellationReview({ detail, disabled, perform }: Props) 
             <h3 ref={heading} tabIndex={-1} id={title} className="text-xl font-semibold">Review invoice cancellation</h3>
             <div className="rounded-xl bg-slate-100 p-4">
               <p className="font-medium">{state} → Cancelled</p>
-              <p className="text-2xl font-semibold tabular-nums">{batch.currency} {total.amount}</p>
+              <p className="text-2xl font-semibold tabular-nums">{batch.currency} {formatNativeAmount(batch.currency, total.amount)}</p>
               <p className="text-sm">{batch.periodStart} to {batch.periodEnd}</p>
             </div>
             <div className="space-y-1 text-sm">
@@ -103,7 +104,7 @@ export function InvoiceCancellationReview({ detail, disabled, perform }: Props) 
                 <ul className="divide-y text-sm">
                   {detail.lines.map(line => (
                     <li key={line.id} className="py-2">
-                      {line.currency} {line.amount} · Item {line.itemId} version {line.itemVersion} · Event {line.eventId}
+                      {line.currency} {formatNativeAmount(line.currency, line.amount)} · Item {line.itemId} version {line.itemVersion} · Event {line.eventId}
                     </li>
                   ))}
                 </ul>

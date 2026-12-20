@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { hasRatePermission } from '../services/rateCandidates';
 import { useState } from 'react';
 import { invoiceCsv, type SubmittedReversalReview, type InvoiceReversalRoute, type ReversalCredit, type InvoiceCsvArtifact, type InvoiceCsvSource, type InvoiceLineReversalRequest } from '../services/invoiceCsv';
@@ -110,19 +111,19 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
         setReviewingAdjustment(false); setKind('Discount');
       }}>
         <option value="">Choose an exported line</option>
-        {source.lines.map(l => <option key={l.lineId} value={l.lineId}>Line {l.sequence} · {l.currency} {l.amount} · {l.lineId}</option>)}
+        {source.lines.map(l => <option key={l.lineId} value={l.lineId}>Line {l.sequence} · {l.currency} {formatNativeAmount(l.currency, l.amount)} · {l.lineId}</option>)}
       </select>
     </label>
     <button type="button" disabled={!line} onClick={inspect}>Check reversal request</button>
-    {balance && <p>Remaining on original charge at inspection: {balance.currency} {balance.remaining}</p>}
+    {balance && <p>Remaining on original charge at inspection: {balance.currency} {formatNativeAmount(balance.currency, balance.remaining)}</p>}
     {balance && charge && balance.currency !== charge.currency && <p role="alert">The balance currency differs from the original charge. Check the line again.</p>}
     {balance && charge && balance.currency === charge.currency && /[1-9]/.test(balance.remaining) && <fieldset className="min-w-0 space-y-3 rounded-xl border border-border-light bg-white p-4">
       <legend className="px-1 font-semibold text-heading">Adjust original charge</legend>
       {reviewingAdjustment ? <section aria-label="Review charge adjustment" className="space-y-3">
         <div role="status" className="rounded-lg bg-slate-50 p-3">
           <p className="text-sm font-semibold">{kind} · Line {charge.sequence}</p>
-          <p className="break-words text-xl font-semibold tabular-nums">{charge.currency} {canonicalAmount}</p>
-          <p className="text-sm">Original charge {charge.currency} {charge.amount} · {state}</p>
+          <p className="break-words text-xl font-semibold tabular-nums">{charge.currency} {formatNativeAmount(charge.currency, canonicalAmount)}</p>
+          <p className="text-sm">Original charge {charge.currency} {formatNativeAmount(charge.currency, charge.amount)} · {state}</p>
           <p className="break-all text-xs">{charge.lineId}</p>
         </div>
         <p className="whitespace-pre-wrap break-words">{adjustmentReason.trim()}</p>
@@ -141,7 +142,7 @@ export function InvoiceLineReversal({ source, state, artifact, run, disabled }: 
         <button type="button" disabled={!validAdjustment} onClick={() => setReviewingAdjustment(true)}>Review adjustment</button>
       </>}
     </fieldset>}
-    {adjustments.map(item => <button type="button" key={item.id} onClick={() => choose(item)}>{item.kind} {balance?.currency} {item.amount} · {item.reason}</button>)}
+    {adjustments.map(item => <button type="button" key={item.id} onClick={() => choose(item)}>{item.kind} {balance?.currency} {balance ? formatNativeAmount(balance.currency, item.amount) : item.amount} · {item.reason}</button>)}
     {receipt === null && charge && <>
       <label>Full reversal reason <input value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} /></label>
       <InvoiceCorrectionReview title="Review full line reversal" action="Request full line reversal"
@@ -226,7 +227,7 @@ function CorrectiveEligibility({batch,lineId,requestId,reviewId,run,adjustmentAm
   return <section aria-label="Corrective billing eligibility">
     <button type="button" onClick={inspect}>Inspect corrective billing eligibility</button>
     {credit && <div>
-      <p>{adjustmentAmount ? 'Approved adjustment' : 'Full reversal'} · {credit.source.currency} {credit.source.amount} · original event {credit.source.originalEventId}</p>
+      <p>{adjustmentAmount ? 'Approved adjustment' : 'Full reversal'} · {credit.source.currency} {formatNativeAmount(credit.source.currency, credit.source.amount)} · original event {credit.source.originalEventId}</p>
       {credit.receipt ? <p role="status">Approved-unbilled credit {credit.receipt.itemId} · eligibility date {credit.receipt.eligibleOn} · {credit.receipt.reason}</p>
         : <><p>UTC eligibility date {credit.eligibleOn}</p>
           {hasRatePermission('commercial.reversal_eligibility.create') && <>

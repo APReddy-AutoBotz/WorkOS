@@ -244,7 +244,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 .adoption
             : adoptionCommand;
         };
-      const billing = await makeRate('billing', '100.1234'),
+      // 1.25 hours rounds to USD 125.10. Keep the API's decimal and the displayed amount distinct.
+      const billing = await makeRate('billing', '100.0834'),
         cost = await makeRate('cost', '40.0020'),
         policies = ok(await request(base + '/policies?engagementId=' + roots.engagement.id)),
         definition = {
@@ -1274,6 +1275,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await inspectBatch.click();
           await confirmUi.getByText(artifact.sha256, {exact:true}).waitFor();
           await confirmUi.getByText(draft.batch.id, {exact:true}).waitFor();
+          await confirmUi.getByText('USD 125.10', {exact:true}).waitFor();
           assert.equal(await referenceInput.inputValue(), '');
           await referenceInput.fill('R'.repeat(201));
           await reasonInput.fill('OK');
@@ -1321,6 +1323,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await inspectBatch.isDisabled(), true);
           assert.equal(await record.isDisabled(), true);
           const original = confirmation.confirmation;
+          assert.equal(original.total, '125.1');
           const receiptPath = '/api/v1/invoice-csv/confirmation-receipts/' + original.requestId;
           const statusPath = '/api/v1/invoice-csv/confirmation-notification-status/' + original.requestId;
           const recovery = confirmUi.getByRole('region',{name:'Attestation recovery'});
@@ -1344,6 +1347,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal((await body(confirmWait)).confirmation.id,original.id);
           const retained = confirmUi.getByRole('region',{name:'Billing attestation receipt'});
           await retained.getByText(original.reference,{exact:true}).waitFor();
+          await retained.getByText('USD 125.10', {exact:true}).waitFor();
           await retained.getByText('Request and artifact details').click();
           for(const value of [original.artifactSha256,original.requestId,original.operationId,original.reason])
             await retained.getByText(value,{exact:true}).waitFor();
@@ -1412,6 +1416,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await reinspect.click();
           const reopenedReceipt=recheck.getByRole('region',{name:'Billing attestation receipt'});
           await reopenedReceipt.getByText(original.reference,{exact:true}).waitFor();
+          await reopenedReceipt.getByText('USD 125.10', {exact:true}).waitFor();
           assert.equal(await recheck.getByRole('checkbox').count(),0);
           const recheckStatus=recheck.getByRole('button',{name:'Check billing confirmation notification status'});
           await recheckStatus.click();

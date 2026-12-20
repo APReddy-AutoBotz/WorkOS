@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { useId, useRef } from 'react';
 
 type CorrectionReviewProps = {
@@ -36,7 +37,7 @@ export function InvoiceCorrectionReview({
       <p id={id + '-impact'} className="mt-2 leading-5">{impact}</p>
       <div className="my-4 rounded-xl bg-primary-soft px-4 py-3">
         <p className="font-semibold text-primary-strong">{amountLabel}</p>
-        <p className="text-2xl font-semibold tabular-nums text-heading">{currency} {amount}</p>
+        <p className="text-2xl font-semibold tabular-nums text-heading">{currency} {formatNativeAmount(currency, amount)}</p>
       </div>
       <dl className="space-y-3">
         {details.map(([label, value]) => (
@@ -50,7 +51,7 @@ export function InvoiceCorrectionReview({
             <ol className="mt-1 divide-y divide-border-light">
               {items.map(item => <li key={item.itemId} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2">
                 <span className="min-w-0 text-xs">{item.itemId}</span>
-                <span className="font-semibold tabular-nums">{item.currency} {item.amount}</span>
+                <span className="font-semibold tabular-nums">{item.currency} {formatNativeAmount(item.currency, item.amount)}</span>
               </li>)}
             </ol>
           </dd>
