@@ -35,7 +35,38 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }
             await a.goto(url);
             const config = a.getByRole('region', { name: 'Staged work approval policy', exact: true });
-            await config.getByRole('button', { name: 'Load approval policy configuration', exact: true }).click();
+            const workInbox = a.getByRole('region', { name: 'Governed work approval inbox', exact: true });
+            const list = workInbox.getByRole('button', { name: 'Load governed work approvals', exact: true });
+            const emptyList = workInbox.getByText('No governed work approvals in this scope.', { exact: true });
+            const emptyPolicy = config.getByText('No saved work approval policies in this scope.', { exact: true });
+            const reload = config.getByRole('button', { name: 'Load approval policy configuration', exact: true });
+            const policyRoute = url => url.pathname === api + '/policies';
+            const listRoute = url => url.pathname === api + '/instances';
+            const writes = [];
+            a.on('request', r => {
+                if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith(api + '/')) writes.push(r.method());
+            });
+            await list.waitFor();
+            assert.equal(await emptyList.count(), 0);
+            assert.equal(await emptyPolicy.count(), 0);
+            let hold;
+            const pending = new Promise(resolve => { hold = resolve; });
+            await a.route(listRoute, route => hold(route), { times: 1 });
+            await list.click();
+            const held = await pending;
+            await workInbox.getByText('Loading retained work approval…').waitFor();
+            assert.equal(await emptyList.count(), 0);
+            assert(await list.isDisabled());
+            await held.continue();
+            await emptyList.waitFor();
+            await reload.click();
+            await emptyPolicy.waitFor();
+            await a.setViewportSize({ width: 320, height: 850 });
+            for (const region of [config, workInbox]) {
+                assert(await region.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            }
+            await a.setViewportSize({ width: 1600, height: 1200 });
+            assert.deepEqual(writes, []);
             await config.getByLabel('Policy workers', { exact: true }).locator('option').first().waitFor();
             assert.equal(await config.getByLabel('Template locale', { exact: true }).inputValue(), '');
             assert.equal(await config.getByLabel('Informational completion in-app', { exact: true }).inputValue(), '');
@@ -67,6 +98,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.equal(adopted.status(),201,await adopted.text());
             assert.equal((await adopted.json()).policy.definition.escalationUserId,identities.second.id);
             await config.getByRole('article', { name: 'Work approval policy 1', exact: true }).waitFor();
+            assert.equal(await emptyPolicy.count(), 0);
+            await a.route(policyRoute, route => route.fulfill({ status: 403, json: {} }), { times: 1 });
+            await reload.click();
+            await config.getByText('Current access could not be confirmed. Reload explicitly.').waitFor();
+            assert.equal(await config.getByRole('article').count(), 0);
+            assert.equal(await config.getByLabel('Policy workers', { exact: true }).count(), 0);
+            assert.equal(await emptyPolicy.count(), 0);
+            await reload.click();
+            await config.getByText('1 policy version loaded').waitFor();
+            assert.deepEqual(writes, ['POST']);
             // Named Employee enters past work in daily capture, submits the same header from weekly capture.
             await w.goto(url);
             await w.getByRole('button', { name: 'Enter submitted work', exact: true }).click();
@@ -188,8 +229,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }
             assert(instance);
             assert.equal(instance.requester_user_id, identities.first.id);
+            await list.click();
+            const source = workInbox.getByRole('article', { name: 'Approval source ' + instance.id });
+            await source.waitFor();
+            await workInbox.getByText('1 work approval loaded').waitFor();
+            await a.route(listRoute, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+            await list.click();
+            await workInbox.getByText('Current source, policy or stage could not be confirmed. Reload explicitly.').waitFor();
+            assert.equal(await source.count(), 0);
+            assert.equal(await emptyList.count(), 0);
+            await list.click();
+            await source.waitFor();
             const panel = p => p.getByRole('region', { name: 'Governed work approval inbox', exact: true }), load = async (p) => { const q = panel(p); await q.getByLabel('Approval instance reference', { exact: true }).fill(instance.id); await q.getByRole('button', { name: 'Load current work approval', exact: true }).click(); await q.getByRole('article', { name: 'Current governed work approval', exact: true }).waitFor(); return q; }, decide = async (p, reason, decision = 'Approve') => { const q = panel(p); await q.getByLabel('Work approval decision reason', { exact: true }).fill(reason); const r = p.waitForResponse(r => new URL(r.url()).pathname === api + '/instances/' + instance.id + '/decisions' && r.request().method() === 'POST'); await q.getByRole('button', { name: decision + ' current work stage', exact: true }).click(); return r; };
             const ap = await load(a);
+            assert.equal(await emptyList.count(), 0);
+            assert.equal(await source.count(), 0);
             await ap.getByRole('region', { name: 'Retained work for this approval', exact: true }).getByText('Synthetic staged daily work for inspection', { exact: true }).waitFor();
             await stale.goto(url);
             await load(stale);
@@ -364,6 +418,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 open = false;
                 assert.equal((await late).status(), 201);
                 assert.equal(await config.getByRole('article').count(), 0);
+                assert.equal(await config.getByRole('group').count(), 0);
+                assert.equal(await config.getByLabel('Policy adoption reason', { exact: true }).count(), 0);
+                assert.equal(await emptyPolicy.count(), 0);
+                await reload.click();
+                await config.getByText('2 policy versions loaded').waitFor();
                 assert.equal(await config.getByLabel('Policy adoption reason', { exact: true }).inputValue(), '');
             }
             finally {

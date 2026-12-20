@@ -43,13 +43,17 @@ export const WorkApprovalPolicyEditor = () => {
     const [reminderLeadMinutes, setReminderLeadMinutes] = useState('');
     const [stageDueMinutes, setStageDueMinutes] = useState('');
     const [choices, setChoices] = useState<Choices | null>(null), [policies, setPolicies] = useState<WorkPolicy[]>([]), [latestId, setLatestId] = useState<string | null>(null), [nextBefore, setNextBefore] = useState<number | null>(null), [workerIds, setWorkerIds] = useState<string[]>([]), [stages, setStages] = useState([{ userId: '', role: '' }]), [locale, setLocale] = useState(''), [templates, setTemplates] = useState(blankTemplates), [completion, setCompletion] = useState(''), [effective, setEffective] = useState(''), [reason, setReason] = useState(''), [emptyConfirmed, setEmptyConfirmed] = useState(false);
-    const lease = useApprovalLease(() => { setChoices(null); setPolicies([]); setLatestId(null); setNextBefore(null); setWorkerIds([]); setStages([{ userId: '', role: '' }]); setStageDueMinutes(''); setReminderLeadMinutes(''); setEscalationUserId(''); setDueSubject(''); setDueBody(''); setLocale(''); setTemplates(blankTemplates()); setCompletion(''); setEffective(''); setReason(''); setEmptyConfirmed(false); });
-    const load = () => lease.run('configure', false, async (c, live) => { const [a, b] = await Promise.all([workApprovals.choices(null, null, c), workApprovals.policies(null, c)]); if (live()) {
+    const resetPolicy = () => { setChoices(null); setPolicies([]); setLatestId(null); setNextBefore(null); setWorkerIds([]); setStages([{ userId: '', role: '' }]); setStageDueMinutes(''); setReminderLeadMinutes(''); setEscalationUserId(''); setDueSubject(''); setDueBody(''); setLocale(''); setTemplates(blankTemplates()); setCompletion(''); setEffective(''); setReason(''); setEmptyConfirmed(false); };
+    const lease = useApprovalLease(resetPolicy);
+    const load = () => lease.run('configure', false, async (c, live) => {
+        resetPolicy();
+        const [a, b] = await Promise.all([workApprovals.choices(null, null, c), workApprovals.policies(null, c)]);
+        if (!live()) return;
         setChoices(a);
         setPolicies(b.policies);
         setLatestId(b.policies[0]?.id ?? null);
         setNextBefore(b.nextBefore);
-    } });
+    });
     const moreChoices = (kind: 'worker' | 'user') => lease.run('configure', false, async (c, live) => { if (!choices)
         return; const out = await workApprovals.choices(kind === 'worker' ? choices.nextWorker : null, kind === 'user' ? choices.nextUser : null, c); if (live())
         setChoices({ ...out, workers: kind === 'worker' ? [...choices.workers, ...out.workers] : choices.workers, users: kind === 'user' ? [...choices.users, ...out.users] : choices.users, nextWorker: kind === 'worker' ? out.nextWorker : choices.nextWorker, nextUser: kind === 'user' ? out.nextUser : choices.nextUser }); });
@@ -67,17 +71,46 @@ export const WorkApprovalPolicyEditor = () => {
     const copy = (p: WorkPolicy) => { setWorkerIds(p.definition.workerIds); setStages(p.definition.stages.map(s => ({ ...s }))); setReminderLeadMinutes(String(p.definition.reminderLeadMinutes ?? '')); setStageDueMinutes(String(p.definition.stageDueMinutes ?? '')); setEscalationUserId(p.definition.escalationUserId ?? ''); setDueSubject(p.definition.overdueTemplate?.subject ?? ''); setDueBody(p.definition.overdueTemplate?.body ?? ''); setLocale(p.definition.locale); setTemplates(p.definition.templates.map(t => ({ ...t }))); setCompletion(p.definition.completionInApp ? 'enabled' : 'disabled'); setEffective(''); setEmptyConfirmed(false); };
     if (!captureWorkApprovalContext('configure'))
         return null;
-    return <section aria-label="Staged work approval policy" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Explicit work approval routing</h2><p>No routing is adopted until an authorized configuration is saved. Each stage names one existing account and role; it grants no decision rights. Empty future worker selection matches no new submissions. Existing instances keep their stages.</p><button disabled={lease.waiting} onClick={() => void load()}>Load approval policy configuration</button>{choices?.nextWorker && <button disabled={lease.waiting} onClick={() => void moreChoices('worker')}>More policy workers</button>}{choices?.nextUser && <button disabled={lease.waiting} onClick={() => void moreChoices('user')}>More stage accounts</button>}{lease.notice && <p role="status">{lease.notice}</p>}{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording explicit approval policy…' : 'Loading scoped approval configuration…'}</p>}
- <form onSubmit={e => { e.preventDefault(); if (valid)
-        void save(); }}><fieldset disabled={lease.waiting || !choices} className="space-y-3"><label className="block">Policy effective date<input aria-label="Policy effective date" type="date" value={effective} onChange={e => setEffective(e.target.value)}/></label><label className="block">Policy workers<select aria-label="Policy workers" multiple value={workerIds} onChange={e => { setWorkerIds(Array.from(e.currentTarget.selectedOptions, (o: HTMLOptionElement) => o.value)); setEmptyConfirmed(false); }}>{choices?.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>{workerIds.length === 0 && <label><input type="checkbox" checked={emptyConfirmed} onChange={e => setEmptyConfirmed(e.target.checked)}/>Confirm no future workers match this version</label>}
+    const ready = lease.phase === 'ready' && Boolean(choices);
+    const showConfiguration = choices && lease.phase !== 'blocked' && lease.phase !== 'uncertain';
+    return <section aria-label="Staged work approval policy" className="my-4 rounded-xl border p-4 space-y-3">
+        <h2>Explicit work approval routing</h2>
+        <p>Each stage names an existing account and role. Routing grants no decision rights. A saved version applies to new submissions from the selected workers. Existing approvals keep their stages.</p>
+        <button disabled={lease.waiting} onClick={() => void load()}>Load approval policy configuration</button>
+        {showConfiguration && <p>Reloading the configuration clears unsaved edits.</p>}
+        <div role="status" className="empty:hidden">
+            {lease.waiting ? (lease.phase === 'saving' ? 'Recording explicit approval policy…' : 'Loading scoped approval configuration…')
+                : lease.notice || (lease.phase === 'idle' && 'Load the configuration to review saved policies and available accounts.')}
+        </div>
+        {showConfiguration && <section aria-label="Retained work approval policies" className="space-y-2">
+            <h3 className="text-primary-strong">Saved routing</h3>
+            <div role="status" className="rounded-lg bg-primary-soft px-3 py-2 text-primary-strong">
+                <p className="font-semibold">{policies.length
+                    ? `${policies.length} policy ${policies.length === 1 ? 'version' : 'versions'} loaded`
+                    : 'No saved work approval policies in this scope.'}</p>
+                <p className="flex flex-wrap gap-x-5">
+                    <span>Workers loaded · {choices.workers.length}</span>
+                    <span>Stage accounts loaded · {choices.users.filter(u => u.roles.length > 0).length}</span>
+                </p>
+            </div>
+            {policies.map(p => <article key={p.id} aria-label={`Work approval policy ${p.sequence}`} className="my-2 rounded border p-3"><p>Policy version {p.sequence} · From {p.effectiveFrom} · {p.definition.workerIds.length} selected workers · {p.definition.stages.length} stages · {p.definition.locale}{p.definition.stageDueMinutes != null && ' · ' + p.definition.stageDueMinutes + ' minutes per stage'}</p><p>{p.reason} · {p.activeRole} · {p.createdAt}</p><button disabled={!ready} onClick={() => copy(p)}>Use policy {p.sequence} as draft</button></article>)}{nextBefore !== null && <button disabled={!ready} onClick={() => void older()}>Older work approval policies</button>}
+        </section>}
+        {showConfiguration && <>
+        <h3>New routing version</h3>
+        <p>Selecting no workers excludes all future submissions from this version.</p>
+        {choices.nextWorker && <button disabled={!ready} onClick={() => void moreChoices('worker')}>More policy workers</button>}
+        {choices.nextUser && <button disabled={!ready} onClick={() => void moreChoices('user')}>More stage accounts</button>}
+ <form onSubmit={e => { e.preventDefault(); if (ready && valid)
+        void save(); }}><fieldset disabled={!ready} className="space-y-3"><label className="block">Policy effective date<input aria-label="Policy effective date" type="date" value={effective} onChange={e => setEffective(e.target.value)}/></label><label className="block">Policy workers<select aria-label="Policy workers" multiple value={workerIds} onChange={e => { setWorkerIds(Array.from(e.currentTarget.selectedOptions, (o: HTMLOptionElement) => o.value)); setEmptyConfirmed(false); }}>{choices?.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>{workerIds.length === 0 && <label><input type="checkbox" checked={emptyConfirmed} onChange={e => setEmptyConfirmed(e.target.checked)}/>Confirm no future workers match this version</label>}
  {stages.map((stage, i) => <fieldset key={i} className="rounded border p-2"><legend>Stage {i + 1}</legend><label>Stage {i + 1} account<select aria-label={`Stage ${i + 1} account`} value={stage.userId} onChange={e => setStages(v => v.map((s, n) => n === i ? { userId: e.target.value, role: '' } : s))}><option value="">Select existing account</option>{choices?.users.filter(u => u.roles.length > 0).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label><label>Stage {i + 1} role<select aria-label={`Stage ${i + 1} role`} value={stage.role} onChange={e => setStages(v => v.map((s, n) => n === i ? { ...s, role: e.target.value } : s))}><option value="">Select held decision role</option>{choices?.users.find(u => u.id === stage.userId)?.roles.map(role => <option key={role}>{role}</option>)}</select></label>{stages.length > 1 && <button type="button" onClick={() => setStages(v => v.filter((_, n) => n !== i))}>Remove stage {i + 1}</button>}</fieldset>)}<button type="button" disabled={stages.length >= 10} onClick={() => setStages(v => [...v, { userId: '', role: '' }])}>Add approval stage</button>
  <label className="block">Time allowed per approval stage (minutes, optional)<input type="number" min="1" step="1" value={stageDueMinutes} onChange={e => setStageDueMinutes(e.target.value)}/></label>
  {stageDueMinutes && <label className="block">Remind approver before deadline (minutes, optional)<input type="number" min="1" step="1" value={reminderLeadMinutes} onChange={e=>setReminderLeadMinutes(e.target.value)}/></label>}
  {stageDueMinutes && <label className="block">Escalation recipient (optional)<select value={escalationUserId} onChange={e=>setEscalationUserId(e.target.value)}><option value="">Choose a recipient</option>{choices?.users.map(u=><option key={u.id} value={u.id}>{u.username}</option>)}</select></label>}
  {stageDueMinutes && <fieldset><legend>Overdue notice</legend><p>Leave both fields blank to use the English system template.</p><label>Overdue title<input value={dueSubject} maxLength={200} onChange={e=>setDueSubject(e.target.value)}/></label><label>Overdue body<textarea value={dueBody} maxLength={8000} onChange={e=>setDueBody(e.target.value)}/></label></fieldset>}
  <label className="block">Template locale<input aria-label="Template locale" placeholder="e.g. en-GB" value={locale} onChange={e => setLocale(e.target.value)}/></label><p>Approved template variables: workerCode, sourceRef, stageNumber and decisionReason in double braces. Templates are plain in-app text and receive no financial fields or external address.</p>{templates.map((t, i) => <fieldset key={t.key} className="rounded border p-2"><legend>{labels[t.key]} template</legend><label>{labels[t.key]} title<input aria-label={`${labels[t.key]} title`} maxLength={200} value={t.subject} onChange={e => setTemplates(v => v.map((s, n) => n === i ? { ...s, subject: e.target.value } : s))}/></label><label>{labels[t.key]} body<textarea aria-label={`${labels[t.key]} body`} maxLength={8000} value={t.body} onChange={e => setTemplates(v => v.map((s, n) => n === i ? { ...s, body: e.target.value } : s))}/></label></fieldset>)}
- <label className="block">Informational completion in-app<select aria-label="Informational completion in-app" value={completion} onChange={e => setCompletion(e.target.value)}><option value="">Choose explicitly</option><option value="enabled">Enabled, subject to recipient preference</option><option value="disabled">Disabled by this policy</option></select></label><p>Action requests and correction notices are mandatory in-app and cannot be opted out. Email and collaboration delivery are not invoked.</p><label>Policy adoption reason<input aria-label="Policy adoption reason" required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!valid || lease.phase === 'uncertain'} type="submit">Record prospective work approval policy</button></fieldset></form>
- <section aria-label="Retained work approval policies">{policies.map(p => <article key={p.id} aria-label={`Work approval policy ${p.sequence}`} className="my-2 rounded border p-3"><p>Policy version {p.sequence} · From {p.effectiveFrom} · {p.definition.workerIds.length} selected workers · {p.definition.stages.length} stages · {p.definition.locale}{p.definition.stageDueMinutes != null && ' · ' + p.definition.stageDueMinutes + ' minutes per stage'}</p><p>{p.reason} · {p.activeRole} · {p.createdAt}</p><button disabled={lease.waiting} onClick={() => copy(p)}>Use policy {p.sequence} as draft</button></article>)}{nextBefore !== null && <button disabled={lease.waiting} onClick={() => void older()}>Older work approval policies</button>}</section></section>;
+ <label className="block">Informational completion in-app<select aria-label="Informational completion in-app" value={completion} onChange={e => setCompletion(e.target.value)}><option value="">Choose explicitly</option><option value="enabled">Enabled, subject to recipient preference</option><option value="disabled">Disabled by this policy</option></select></label><p>Action requests and correction notices are mandatory in-app and cannot be opted out. Email and collaboration delivery are not invoked.</p><label>Policy adoption reason<input aria-label="Policy adoption reason" required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!valid || !ready} type="submit">Record prospective work approval policy</button></fieldset></form>
+        </>}
+    </section>;
 };
 export const WorkSource = ({ instance: v }: {
     instance: WorkApprovalInstance;
@@ -225,7 +258,7 @@ function WorkStageReassignmentControl({page,reload}:{key?:string;page:WorkApprov
 }
 
 export const GovernedWorkApprovalInbox = () => {
-    const [rows, setRows] = useState<WorkApprovalInstance[]>([]), [next, setNext] = useState<string | null>(null), [selected, setSelected] = useState(''), [page, setPage] = useState<WorkApprovalPage | null>(null), [reason, setReason] = useState(''), [receipt, setReceipt] = useState<WorkDecisionReceipt | null>(null);
+    const [rows, setRows] = useState<WorkApprovalInstance[] | null>(null), [next, setNext] = useState<string | null>(null), [selected, setSelected] = useState(''), [page, setPage] = useState<WorkApprovalPage | null>(null), [reason, setReason] = useState(''), [receipt, setReceipt] = useState<WorkDecisionReceipt | null>(null);
     const [correctionEvidence, setCorrectionEvidence] = useState<ApprovedWorkCorrectionEvidence | null>(null);
     const [reopenReason,setReopenReason]=useState(''),[reopenReceipt,setReopenReceipt]=useState<WorkReopenReceipt|null>(null);
     const [pendingReopen,setPendingReopen]=useState<{id:string;basis:ApprovedWorkReopenBasis;requestId:string;reason:string}|null>(null);
@@ -233,15 +266,27 @@ export const GovernedWorkApprovalInbox = () => {
     const clearCorrection=()=>{
         setCorrectionEvidence(null);setReopenReason('');setReopenReceipt(null);setPendingReopen(null);setRetryReopen(false);
     };
-    const lease = useApprovalLease(() => { setRows([]); setNext(null); setSelected(''); setPage(null); setReason(''); setReceipt(null); clearCorrection(); });
-    const list = (after: string | null = null) => lease.run('read', false, async (c, live) => { setPage(null); setReceipt(null); clearCorrection(); const out = await workApprovals.list(after, c); if (live()) {
-        setRows(v => after ? [...v, ...out.instances] : out.instances);
-        setNext(out.nextAfter);
-    } });
-    const load = (id = selected) => lease.run('read', false, async (c, live) => { setPage(null); setReceipt(null); clearCorrection(); const out = await workApprovals.instance(id, c); if (live()) {
-        setSelected(id);
-        setPage(out);
-    } });
+    const clearList = () => { setRows(null); setNext(null); };
+    const clearInspection = () => { setPage(null); setReason(''); setReceipt(null); clearCorrection(); };
+    const lease = useApprovalLease(() => { clearList(); setSelected(''); clearInspection(); });
+    const list = (after: string | null = null) => lease.run('read', false, async (c, live) => {
+        clearInspection();
+        clearList();
+        const out = await workApprovals.list(after, c);
+        if (live()) {
+            setRows(after && rows ? [...rows, ...out.instances] : out.instances);
+            setNext(out.nextAfter);
+        }
+    });
+    const load = (id = selected) => lease.run('read', false, async (c, live) => {
+        clearInspection();
+        clearList();
+        const out = await workApprovals.instance(id, c);
+        if (live()) {
+            setSelected(id);
+            setPage(out);
+        }
+    });
     const inspectCorrection = () => {
         if (!page || !lease.isOwned()) return;
         const captured = page;
@@ -303,7 +348,7 @@ export const GovernedWorkApprovalInbox = () => {
             const result = await workApprovals.withdraw(captured,reason,crypto.randomUUID(),c);
             if (live()) {
                 setPage(result);
-                setRows(rows=>rows.map(row=>row.id===result.instance.id ? {...result.instance,source:null} : row));
+                setReason('');
             }
         });
     };
@@ -315,8 +360,35 @@ export const GovernedWorkApprovalInbox = () => {
         canActAtStage(v.policy.stages,v.delegations,v.state.currentStage,page?.actorUserId,heldRole));
     const canDecide=Boolean(v?.state.status==='Pending' && v.source?.isCurrentSubmission &&
         v.source.currentHeaderStatus==='Submitted' && stageAuthority && captureWorkApprovalContext('decide'));
-    return <section aria-label="Governed work approval inbox" className="my-4 rounded-xl border p-4 space-y-3"><h2 className="font-semibold">Governed submitted-work approvals</h2><p>Only explicitly adopted new submissions appear here. Inspect the retained work before deciding. Each stage preserves existing permission, direct relationship, source and period checks; intermediate approval leaves work Submitted.</p><button disabled={lease.waiting} onClick={() => void list()}>Load governed work approvals</button>{next && <button disabled={lease.waiting} onClick={() => void list(next)}>More governed work approvals</button>}<label className="block">Approval instance reference<input aria-label="Approval instance reference" disabled={lease.waiting} value={selected} onChange={e => { setSelected(e.target.value); setPage(null); setReceipt(null); clearCorrection(); }}/></label><button disabled={lease.waiting || !approvalUuid(selected)} onClick={() => void load()}>Load current work approval</button>{lease.waiting && <p role="status">{lease.phase === 'saving' ? 'Recording current-stage decision…' : 'Loading retained work approval…'}</p>}{lease.notice && <p role="status">{lease.notice}</p>}
- <div>{rows.map(r => <article key={r.id} aria-label={`Approval source ${r.id}`} className="border-t p-2"><p>{r.worker.name} · {r.worker.code} · Submission {r.submissionSequence} · {r.state.status}{r.state.currentStage !== null && ` · Stage ${r.state.currentStage + 1} of ${r.policy.stages.length}`}</p><button disabled={lease.waiting} onClick={() => void load(r.id)}>Inspect work approval {r.id}</button></article>)}</div>
+    return <section aria-label="Governed work approval inbox" className="my-4 rounded-xl border p-4 space-y-3">
+        <h2>Governed submitted-work approvals</h2>
+        <p>Review work routed under a saved policy. Each stage checks permission, reporting relationship, source and period. Work stays submitted until the final decision.</p>
+        <button disabled={lease.waiting} onClick={() => void list()}>Load governed work approvals</button>
+        <div role="status" className="empty:hidden">
+            {lease.waiting ? (lease.phase === 'saving' ? 'Recording approval change…' : 'Loading retained work approval…')
+                : lease.notice || (rows
+                    ? <p className="rounded-lg bg-primary-soft px-3 py-2 font-semibold text-primary-strong">
+                        {rows.length ? `${rows.length} work ${rows.length === 1 ? 'approval' : 'approvals'} loaded`
+                            : 'No governed work approvals in this scope.'}
+                    </p>
+                    : !page && 'Load approvals for this scope or enter an approval reference below.')}
+        </div>
+        {rows?.map(r => <article key={r.id} aria-label={`Approval source ${r.id}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-3">
+            <div className="min-w-0">
+                <h3>{r.worker.name} · {r.worker.code}</h3>
+                <p>Submission {r.submissionSequence} · {r.state.status}{r.state.currentStage !== null && ` · Stage ${r.state.currentStage + 1} of ${r.policy.stages.length}`}</p>
+                <p className="text-xs">Reference · {r.id}</p>
+            </div>
+            <button disabled={lease.waiting} onClick={() => void load(r.id)}>Inspect work approval<span className="sr-only"> {r.id}</span></button>
+        </article>)}
+        {next && <button disabled={lease.waiting} onClick={() => void list(next)}>More governed work approvals</button>}
+        <div className="flex flex-wrap items-end gap-2 border-t border-border-light pt-3">
+            <label className="block flex-[1_1_20rem]">Approval instance reference
+                <input aria-label="Approval instance reference" disabled={lease.waiting} value={selected}
+                    onChange={e => { setSelected(e.target.value); clearInspection(); }}/>
+            </label>
+            <button disabled={lease.waiting || !approvalUuid(selected)} onClick={() => void load()}>Load current work approval</button>
+        </div>
  {page && v && <article aria-label="Current governed work approval" className="rounded border p-3 space-y-3"><h3>{v.worker.name} · Submission {v.submissionSequence} · {v.state.status}</h3><p>Policy version {v.policy.sequence} from {v.policy.effectiveFrom}. {stage ? `Current stage ${v.state.currentStage! + 1} of ${v.policy.stages.length}, configured role ${stage.role}.` : 'The retained instance is terminal.'}</p><WorkSource instance={v}/>
  {v.state.status==='Pending' && v.source?.isCurrentSubmission && v.source.currentHeaderStatus==='Submitted' &&
     <WorkStageReassignmentControl key={v.id+':'+v.state.sequence+':'+(change?.id??'original')} page={page} reload={()=>void load(v.id)}/>}
@@ -347,7 +419,7 @@ export const GovernedWorkApprovalInbox = () => {
             <p>Operation {reopenReceipt.operationId}</p>
         </article>}
     </section>}
- <TimesheetWithdrawalControl key={v.id+':'+v.state.sequence} page={page} disabled={lease.waiting} onWithdraw={withdraw}/>{v.stageReminders?.map(r=><p key={r.stage}>Stage {r.stage+1} reminder delivered {r.deliveredAt}{r.readAt ? ` � Read ${r.readAt}` : ''}</p>)}{v.overdueDeliveries?.map(d=><p key={d.stage}>Overdue stage {d.stage+1} · Due {d.dueAt} · {d.status} · Delivery attempts {d.attempts}</p>)}{canDecide && <fieldset disabled={lease.waiting || lease.phase === 'uncertain'}><legend>Decision for your named current stage</legend><label>Work approval decision reason<input aria-label="Work approval decision reason" maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!reason.trim()} onClick={() => decide('Approved')}>Approve current work stage</button><button disabled={!reason.trim()} onClick={() => decide('Rejected')}>Reject current work stage</button></fieldset>}<CanonicalDelegationEvidence bindings={v.delegations} transitions={v.transitions}/><section aria-label="Immutable work stage history">{v.transitions.map(t => <article key={t.id} aria-label={`Work stage decision ${t.sequence}`}><p>Stage {t.stage + 1} · {t.decision} · {t.activeRole} · {t.createdAt}</p><p>{t.reason} · Recorded outcome {t.outcome.status}</p></article>)}</section>{v.notificationFailures.map(f => <p key={f.sequence} role="status">Informational notification unavailable for decision {f.sequence}; the valid work outcome remains recorded. {f.code}</p>)}<details><summary>Audit references</summary><p>Instance {v.id} · Work {v.timesheetId} · Submission {v.submissionId} · Source {v.sourceToken} · Policy {v.policy.id}</p>{v.policy.stages.map((s, i) => <p key={i}>Stage {i + 1} · Named account {s.userId} · Role {s.role}</p>)}</details></article>}
+ <TimesheetWithdrawalControl key={v.id+':'+v.state.sequence} page={page} disabled={lease.waiting} onWithdraw={withdraw}/>{v.stageReminders?.map(r=><p key={r.stage}>Stage {r.stage+1} reminder delivered {r.deliveredAt}{r.readAt ? ` · Read ${r.readAt}` : ''}</p>)}{v.overdueDeliveries?.map(d=><p key={d.stage}>Overdue stage {d.stage+1} · Due {d.dueAt} · {d.status} · Delivery attempts {d.attempts}</p>)}{canDecide && <fieldset disabled={lease.waiting || lease.phase === 'uncertain'}><legend>Decision for your named current stage</legend><label>Work approval decision reason<input aria-label="Work approval decision reason" maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!reason.trim()} onClick={() => decide('Approved')}>Approve current work stage</button><button disabled={!reason.trim()} onClick={() => decide('Rejected')}>Reject current work stage</button></fieldset>}<CanonicalDelegationEvidence bindings={v.delegations} transitions={v.transitions}/><section aria-label="Immutable work stage history">{v.transitions.map(t => <article key={t.id} aria-label={`Work stage decision ${t.sequence}`}><p>Stage {t.stage + 1} · {t.decision} · {t.activeRole} · {t.createdAt}</p><p>{t.reason} · Recorded outcome {t.outcome.status}</p></article>)}</section>{v.notificationFailures.map(f => <p key={f.sequence} role="status">Informational notification unavailable for decision {f.sequence}; the valid work outcome remains recorded. {f.code}</p>)}<details><summary>Audit references</summary><p>Instance {v.id} · Work {v.timesheetId} · Submission {v.submissionId} · Source {v.sourceToken} · Policy {v.policy.id}</p>{v.policy.stages.map((s, i) => <p key={i}>Stage {i + 1} · Named account {s.userId} · Role {s.role}</p>)}</details></article>}
  {receipt && <article aria-label="Recorded work stage receipt" className="rounded border p-3"><p>Decision {receipt.sequence} · Stage {receipt.stage + 1} · {receipt.decision} · Recorded outcome {receipt.outcome.status}</p><p>{receipt.reason} · {receipt.createdAt}</p><p>This is a retained receipt; reload for current state.</p></article>}</section>;
 };
 export const GovernedWorkApprovals = () => <><WorkApprovalPolicyEditor /><WorkReopenPolicyEditor /><GovernedWorkApprovalInbox /></>;

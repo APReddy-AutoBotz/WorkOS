@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Scoped approval results
+
+WOS-APR-001, WOS-APR-002, WOS-APR-003, WOS-NFR-UX-001, WOS-NFR-UX-002, WOS-NFR-UX-003 and WOS-NFR-UX-005. The [routing editor and governed inbox](../../src/components/GovernedWorkApprovals.tsx) distinguish unread, loading, empty, populated and failed reads. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) checks narrow layouts, interrupted access, recovery, independent reference lookup and two ordered decisions. See [approval result checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#approval-result-checks).
+
 ## Review work category changes
 
 WOS-TIM-002, WOS-NFR-UX-001, WOS-NFR-UX-002, WOS-NFR-UX-003 and WOS-NFR-UX-005. The [category editor](../../src/components/WorkCategoryEditor.tsx) shows a read-only [catalog summary](../../src/components/WorkCategorySummary.tsx) before saving. The [browser journey](../../tests/work-category-journey-browser-smoke.mjs) checks duplicate codes, narrow layouts, keyboard focus, edit and review without writes, exact submitted definitions, history, explicit deactivation and a scope switch during save. See [catalog review and recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#catalog-review-and-recovery).
