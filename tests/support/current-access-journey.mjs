@@ -11,6 +11,16 @@ export async function verifyCurrentAccess({context, baseUrl, request, user}) {
     await account.click();
     await refresh.press('Enter');
   };
+  const verifyRefresh = async (action, granted) => {
+    // The old account button can still be visible while React starts navigation.
+    const [response] = await Promise.all([page.waitForResponse(me), action()]);
+    assert.equal(response.status(),200);
+    assert.equal((await response.json()).permissions.includes('commercial.clients.view'),granted);
+    await account.waitFor();
+    const saved = await page.evaluate(() =>
+      JSON.parse(sessionStorage.getItem('workos_session')).permissions.includes('commercial.clients.view'));
+    assert.equal(saved,granted);
+  };
   const snapshot = () => page.evaluate(() => {
     const {permissions, ...actor} = JSON.parse(sessionStorage.getItem('workos_session'));
     return JSON.stringify([actor,sessionStorage.getItem('workos_api_token'),sessionStorage.getItem('workos_organization_scope')]);
@@ -37,15 +47,13 @@ export async function verifyCurrentAccess({context, baseUrl, request, user}) {
     await page.setViewportSize({width:320,height:800});
     await account.click();
     assert.ok(await refresh.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
-    await refresh.press('Enter');
-    await account.waitFor();
+    await verifyRefresh(() => refresh.press('Enter'),true);
     await page.setViewportSize({width:1280,height:860});
     await profiles.waitFor();
     assert.ok(await snapshot()===original);
     assert.ok(!(await context.cookies(baseUrl)).some(cookie=>cookie.name==='workos_session'));
     assert.equal((await request('/api/permissions/user-grants/'+grant.body.id,{method:'DELETE'})).status,200);
-    await open();
-    await account.waitFor();
+    await verifyRefresh(open,false);
     assert.equal(await profiles.count(),0);
     assert.ok(await snapshot()===original);
     assert.deepEqual(calls,['GET /api/auth/me','GET /api/auth/me']);
@@ -54,8 +62,7 @@ export async function verifyCurrentAccess({context, baseUrl, request, user}) {
     await open();
     await page.getByText(/Your access could not be verified/).waitFor();
     assert.equal(await profiles.count(),0);
-    await page.getByRole('button',{name:'Try again'}).click();
-    await account.waitFor();
+    await verifyRefresh(() => page.getByRole('button',{name:'Try again'}).click(),false);
     assert.equal(await profiles.count(),0);
     assert.ok(await snapshot()===original);
     for (const fault of ['account','role','scope','replacement','expired']) {
