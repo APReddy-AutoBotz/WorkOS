@@ -86,13 +86,13 @@ export const WorkCapturePolicyEditor = () => {
         : 'Save could not be confirmed. Reload before trying again. Do not resubmit an uncertain save.'});
     }
   };
-  return <div className="mx-auto max-w-5xl space-y-6 p-6">
-    <PageHeader title="Work capture policy" subtitle="Append effective-dated increments, aggregate limits, standard-hour thresholds, required comments and evidence URLs for the selected legal entity." breadcrumb={['Admin', 'Work capture policy']} />
-    <Link to="/admin" className="underline">Back to governance settings</Link>
-    <p>Policies activate only at an authoritative Weekly reporting-period start. All recorded worker work counts across headers and states. Blank maximums add no capture cap. Existing worker, assignment, date, period-lock and approval controls still apply.</p>
-    <p>No policy is installed by default. This increment editor does not configure overtime approval exceptions, protected reopening or capture modes. Evidence requirements apply to every positive entry under the effective policy; zero entries are exempt.</p>
+  return <div className="mx-auto max-w-5xl space-y-5 p-3 sm:p-6 [overflow-wrap:anywhere]">
+    <PageHeader title="Work capture policy" subtitle="Manage work categories and entry rules for the selected legal entity." breadcrumb={['Admin', 'Work capture policy']} />
+    <Link to="/admin" className="inline-flex min-h-11 items-center font-semibold text-primary-strong underline underline-offset-4">Back to governance settings</Link>
     <WorkCategoryEditor/>
-    <p>Standard-hour thresholds are optional buyer rules. Select warning or blocking and enter daily and/or Weekly values explicitly. Existing hard maxima still apply; this does not calculate payroll, premium rates or financial value. Daily and Weekly conditions are separate, not additive payable hours.</p>
+    <h2 className="text-xl font-semibold text-heading">Hours and submission rules</h2>
+    <p>These rules start on a weekly reporting boundary. Limits count all recorded work across states. Blank maximums add no cap. Existing assignment, date, period and approval checks still apply. Required evidence applies to positive hours only.</p>
+    <p>Optional daily and weekly thresholds can warn or block independently. They do not calculate pay or financial value. Entry modes, overtime exceptions and reopening are managed separately.</p>
     <div aria-live="polite" role="status">{state.message || (state.status === 'loading' ? 'Loading capture policy…' : state.status === 'saving' ? 'Appending policy version…' : '')}</div>
     <button className={button} disabled={state.status === 'saving' || state.status === 'loading'} onClick={reload}>Reload capture policy</button>
     {state.workspace && <section aria-label="Capture policy history" className="space-y-2">
