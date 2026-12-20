@@ -1591,6 +1591,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .filter({has: requester.p.getByText(label, {exact: true})}).locator('dd').textContent();
           assert.equal(await referenceValue('SHA-256'), artifact.sha256);
           assert.equal(await referenceValue('Manual confirmation'), confirmation.confirmation.id);
+          const boundaries = reconUi.getByRole('list', {name: 'Reconciliation boundaries'});
+          const confirmedTotal = boundaries.getByRole('listitem').filter({hasText:/manually confirmed line/i});
+          assert.equal(await confirmedTotal.locator('strong').textContent(), 'USD 80.00');
+          assert.equal(await reconUi.locator('.billing-lineage strong').first().textContent(), 'USD 80.00');
           assert.equal(
             canonicalHours(reconciliation.controls.find((x) => x.boundary === 'EXPORTED_LINE').amount),
             canonicalHours(reconciliation.items[0].amount),
@@ -1637,11 +1641,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(portfolio.totals, reconciliation.totals);
           await reconUi.getByRole('rowheader', { name: 'manually confirmed line' }).waitFor();
           const desktop = requester.p.viewportSize();
-          for (const width of [1280, 768, 375]) {
+          for (const width of [1440, 1280, 768, 375]) {
             await requester.p.setViewportSize({width, height: 900});
             assert.ok(await reconUi.evaluate(el =>
               el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth
             ), 'Billing controls and evidence must fit at ' + width);
+            if (width === 1440 || width === 375) {
+              const cards = await boundaries.getByRole('listitem').evaluateAll(nodes =>
+                nodes.map(node => node.getBoundingClientRect().top));
+              assert.ok(cards.length >= 5);
+              assert.equal(new Set(cards.slice(0, 5)).size, width === 1440 ? 1 : 5);
+            }
           }
           const totalsPane = reconUi.getByRole('region', {name: 'Portfolio control table'});
           await loadPortfolio.focus();
@@ -2105,6 +2115,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert(creditRow.amount.startsWith('-'));
             assert.deepEqual(report.controls.find(row => row.boundary === 'MANUALLY_CONFIRMED_LINE'),
               {currency: creditRow.currency, boundary: 'MANUALLY_CONFIRMED_LINE', lineCount: 2, amount: '0'});
+            assert.equal(await confirmedTotal.locator('strong').textContent(), 'USD 0.00');
+            await reconUi.locator('.billing-lineage').getByText('USD -80.00', {exact:true}).waitFor();
             assert.deepEqual(ok(await request(pricingPath,{identity:ids.requester})).pricing,pricing);
             const consumed=ok(await request(poPath,{identity:ids.requester})).commitment;
             assert.deepEqual([consumed.committed,consumed.consumed,consumed.remaining,consumed.warning],['0','80.0000',`${orderRemaining.toFixed(4)}`,true]);

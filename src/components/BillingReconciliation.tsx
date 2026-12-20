@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
 import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
@@ -318,7 +319,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                               <td>{signal.engagementId} · {signal.sourceType}<br />Item {signal.itemId} v{signal.itemVersion}
                                 <br />Eligibility {signal.eventId} v{signal.eventVersion}</td>
                               <td>{signal.ageDays} days since {signal.eligibleOn}<br />Warning</td>
-                              <td>{signal.currency} {signal.amount}</td>
+                              <td>{signal.currency} {formatNativeAmount(signal.currency, signal.amount)}</td>
                               <td>{signal.owner}<br />{signal.reason} {signal.action}</td>
                             </tr>
                           ))}
@@ -362,7 +363,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                           <th scope="row">{stateLabel(x.boundary)}</th>
                           {'expected' in x ? <td>{x.expected}</td> : billingSource && <td>—</td>}
                           <td>{x.lineCount}</td>
-                          <td>{x.amount}</td>
+                          <td>{formatNativeAmount(x.currency, x.amount)}</td>
                           {baseCurrency?.available && <td>{baseCurrency.controls[index]}</td>}
                           {'exceptions' in x ? <td>{x.exceptions}</td> : billingSource && <td>—</td>}
                         </tr>;
@@ -374,7 +375,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                       {portfolio.totals.map((x, index) => {
                         const billingSource = 'billingSource' in x ? x.billingSource : null;
                         return <li key={`${billingSource}/${x.currency}/${x.status}`}>
-                          <strong>{x.currency} {x.amount}</strong>
+                          <strong>{x.currency} {formatNativeAmount(x.currency, x.amount)}</strong>
                           {billingSource && `${billingSourceLabel[billingSource]} · `}{stateLabel(x.status)} · {x.lineCount} {x.lineCount === 1 ? 'item' : 'items'}
                           {baseCurrency?.available && <span className="block">{baseCurrency.target} equivalent {baseCurrency.totals[index]}</span>}
                         </li>;
@@ -443,7 +444,9 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               <thead><tr>{['Currency','State',selected.source==='fixed-fee'?'Installments':'Charges','Credits','Gross charges','Credit amount','Net amount'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
               <tbody>{balances.balances.map(row=><tr key={row.currency+row.status}>
                 <td>{row.currency}</td><td>{row.status}</td><td>{row.charges}</td><td>{row.credits}</td>
-                <td>{row.gross}</td><td>{row.adjustments}</td><td>{row.net}</td>
+                <td>{formatNativeAmount(row.currency, row.gross)}</td>
+                <td>{formatNativeAmount(row.currency, row.adjustments)}</td>
+                <td>{formatNativeAmount(row.currency, row.net)}</td>
               </tr>)}</tbody>
             </ControlTable> : <p>No registered charges or credits for this engagement.</p>}
             {balances.controls.length>0 && <ControlTable label="Engagement control table">
@@ -451,7 +454,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               <thead><tr>{['Currency','Boundary','Expected records','Observed records','Net amount','Exceptions'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
               <tbody>{balances.controls.map(row=><tr key={row.currency+row.boundary}>
                 <td>{row.currency}</td><td>{row.boundary}</td><td>{row.expected}</td><td>{row.observed}</td>
-                <td>{row.amount}</td><td>{row.exceptions}</td>
+                <td>{formatNativeAmount(row.currency, row.amount)}</td><td>{row.exceptions}</td>
               </tr>)}</tbody>
             </ControlTable>}
           </section>}
@@ -461,21 +464,22 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                 As of {report.asOf}. Control exceptions: {report.exceptionCount}.
               </p>
               <h3>Visible control totals</h3>
-              <ul className="billing-totals">
+              <ul aria-label="Visible control totals" className="billing-totals">
                 {report.totals.map((t) => (
                   <li key={t.currency + ':' + t.status}>
-                    <strong>{t.currency} {t.amount}</strong>
+                    <strong>{t.currency} {formatNativeAmount(t.currency, t.amount)}</strong>
                     {stateLabel(t.status)} · {t.lineCount} {t.lineCount === 1 ? 'item' : 'items'}
                   </li>
                 ))}
               </ul>
               <h3>Reconciliation boundaries</h3>
               <p>Historical released lines are separate from current occupancy.</p>
-              <ul className="billing-totals">
+              <ul aria-label="Reconciliation boundaries" className="billing-totals billing-boundaries">
                 {report.controls.map((t) => (
                   <li key={t.currency + ':' + t.boundary}>
-                    <strong>{t.currency} {t.amount}</strong>
-                    {stateLabel(t.boundary)} · {t.lineCount} {t.lineCount === 1 ? 'line' : 'lines'}
+                    <span className="block font-semibold text-primary-strong">{stateLabel(t.boundary)}</span>
+                    <strong>{t.currency} {formatNativeAmount(t.currency, t.amount)}</strong>
+                    {t.lineCount} {t.lineCount === 1 ? 'line' : 'lines'}
                   </li>
                 ))}
               </ul>
@@ -509,7 +513,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               <ul className="billing-lineage">
                 {report.items.map((item) => (
                   <li key={item.itemId}>
-                    <p><strong>{item.currency} {item.amount}</strong> · {stateLabel(item.status)}</p>
+                    <p><strong>{item.currency} {formatNativeAmount(item.currency, item.amount)}</strong> · {stateLabel(item.status)}</p>
                     <dl>
                       <Evidence label="Register item">{item.itemId} v{item.itemVersion}</Evidence>
                       <Evidence label="Eligibility event">{item.eventId} v{item.eventVersion}</Evidence>
