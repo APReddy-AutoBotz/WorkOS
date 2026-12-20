@@ -4,6 +4,8 @@
 
 In employee self-service, compare “My utilization” with Overview and Work & Utilization. Verify the week, known hours and any explanation. A failed read or change of organization must clear the old figures and guidance. Refresh after confirming the current scope.
 
+Compare the same employee and seven dates in the governed actual work report. Included, excluded and unverified hours should account for all approved hours. With 40 eligible hours, 16 hours of included training and 24 hours of excluded client work, expect 40% employee utilization. If all 40 hours are non-billable and the employee has positive expected hours, their billable share is 0%. Check the individual row before comparing a portfolio average. Unverified hours must stay separate from category exclusions. If the source limit prevents reconciliation, expect no approved breakdown.
+
 If a week is unavailable, check the category retained with each approved entry, its approval evidence and the capacity profile and calendar covering all seven dates. Operations uses approved billable hours and expected weekly hours. Employee self-service uses approved hours included by category and eligible available capacity. The two percentages can legitimately differ.
 
 Keep existing approvals intact. Confirm the buyer’s inclusion rules before adopting a catalog on an open weekly boundary. Verify capacity coverage from the start of that week, then repeat the check after approval and the UTC week end. This display change needs no new grants or migration. Restore the previous frontend bundle to roll it back.

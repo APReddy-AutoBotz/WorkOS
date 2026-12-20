@@ -12,6 +12,8 @@ Employee self-service uses the latest currently approved week ending on or befor
 
 Overview, Work & Utilization and the answer to “My utilization” use the same employee-bound result. When the approved week has incomplete records, show known totals and explain verified gaps in plain language. Include both missing categories and incomplete capacity coverage when both apply. Direct the employee to ask an administrator to review the dates. Suppress period details and guidance when the read fails or the employee or scope changes.
 
+Show the server's approved total, hours included in utilization and hours excluded by category together. When approval evidence or classification is unresolved, label the included subtotal as confirmed and show hours needing verification separately. Leave the percentage unavailable. Omit the breakdown when the server supplies no reconciled totals. Show eligible capacity independently when known. A measured percentage uses included hours divided by eligible capacity. Billability is a separate decision.
+
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.
