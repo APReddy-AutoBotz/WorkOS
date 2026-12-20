@@ -905,7 +905,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           } finally {await firstCheck.query('rollback');firstCheck.release();}
           const committed=await committedResponse;
           assert.equal(committed.status(),201,await committed.text());
-          await orderUi.getByText(/Order committed 125.1500.*Gross consumed 0.*Available 24.8500.*Warning threshold reached/).waitFor();
+          await orderUi.getByText(/Order committed 125\.15 · Gross consumed 0\.00 · Available 24\.85 · Warning threshold reached/).waitFor();
           const replay=ok(await request(orderPath,{method:'POST',body:{expectedOwnerKey:inspection.ownerKey,
             number:poNumber,reason:'Reserve independently accepted charge'}}));
           assert.equal(replay.replayed,true);
