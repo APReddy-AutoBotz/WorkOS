@@ -1,23 +1,27 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { TerminologyRevision } from '../config/RuntimeTerminology';
 import { Link } from 'react-router-dom';
-import { Download, RefreshCcw } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, Download, RefreshCcw } from 'lucide-react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { KPIStrip } from '../components/ui/KPIStrip';
 import { Badge } from '../components/ui/Badge';
 import { adminService } from '../services/api';
 import type { DataQualityReport } from '../types';
 import { downloadCsv, downloadCsvText } from '../lib/csv';
-import { api, ApiClientError, checkBackend, isDemoFallbackAllowed, qualityPageSize as pageSize, readDataQualityPage } from '../services/apiClient';
+import { api, ApiClientError, checkBackend, isDemoFallbackAllowed, qualityPageSize, readDataQualityPage } from '../services/apiClient';
 import { captureRateContext, hasRatePermission, isRateContextCurrent } from '../services/rateCandidates';
 
 const title = 'Data Quality';
 const breadcrumb = ['Reports', title];
+// Each display page must fit entirely within one validated API response.
+const rowOptions = [25, 50, 100, 200].filter(size => qualityPageSize % size === 0);
+const serverPage = (page: number, size: number) => Math.floor((page - 1) * size / qualityPageSize) + 1;
 const canExport = () => hasRatePermission('reports.data_quality') && hasRatePermission('reports.export');
 
 export const DataQuality = () => {
   useContext(TerminologyRevision);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(rowOptions[0]);
   const [issueType, setIssueType] = useState('');
   const [localReport, setLocalReport] = useState(false);
   const [report, setReport] = useState<DataQualityReport | null>(null);
@@ -34,14 +38,20 @@ export const DataQuality = () => {
 
   const filterRef = useRef<HTMLSelectElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
+  const previousRef = useRef<HTMLButtonElement>(null);
+  const nextRef = useRef<HTMLButtonElement>(null);
+  const pageDirection = useRef<'next' | 'previous' | null>(null);
   const restoreFocus = useRef(false);
 
   useEffect(() => {
     if (!loading && restoreFocus.current) {
       restoreFocus.current = false;
-      (filterRef.current ?? retryRef.current)?.focus();
+      const buttons = pageDirection.current === 'next' ? [nextRef, previousRef] : [previousRef, nextRef];
+      const button = pageDirection.current && buttons.find(ref => ref.current && !ref.current.disabled)?.current;
+      pageDirection.current = null;
+      (button ?? filterRef.current ?? retryRef.current)?.focus();
     }
-  }, [loading]);
+  }, [loading, page]);
 
   const stopWaiting = (timedOut = false) => {
     if (!pendingRead.current) return;
@@ -87,11 +97,12 @@ export const DataQuality = () => {
       const demo = isDemoFallbackAllowed() && !await checkBackend();
       if (!current()) return;
       if (!demo && (!context || !isRateContextCurrent(context))) throw new Error('Choose an active organization and legal entity.');
-      const query = new URLSearchParams({ page: String(requestedPage) });
+      const batch = serverPage(requestedPage, pageSize);
+      const query = new URLSearchParams({ page: String(batch) });
       if (requestedIssueType) query.set('issueType', requestedIssueType);
       const result = demo ? await adminService.getDataQualityReport() : readDataQualityPage(
         await api.requestWithContext('GET', `/api/reports/data-quality?${query}`, undefined, context!, controller.signal),
-        requestedPage, requestedIssueType,
+        batch, requestedIssueType,
       );
       if (current() && (context ? isRateContextCurrent(context) : isDemoFallbackAllowed())) {
         setReport(result);
@@ -115,6 +126,7 @@ export const DataQuality = () => {
     pendingRead.current?.abort();
     pendingRead.current = null;
     reportContext.current = null;
+    pageDirection.current = null;
     restoreFocus.current = false;
     setReport(null);
     setIssueType('');
@@ -252,9 +264,25 @@ export const DataQuality = () => {
   const issueTypes = Object.keys(report.byType);
   if (issueType && !issueTypes.includes(issueType)) issueTypes.push(issueType);
   issueTypes.sort((a, b) => a.localeCompare(b));
-  const visibleIssues = localReport
-    ? report.issues.filter(issue => !issueType || issue.issueType === issueType).slice(offset, offset + pageSize)
-    : report.issues;
+  const start = localReport ? offset : offset % qualityPageSize;
+  const issues = localReport && issueType ? report.issues.filter(issue => issue.issueType === issueType) : report.issues;
+  const visibleIssues = issues.slice(start, start + pageSize);
+  const lastPage = Math.max(1, Math.ceil(matchingCount / pageSize));
+  const changePage = (target: number, size = pageSize) => {
+    if (exportPending.current || !rowOptions.includes(size)) return;
+    const context = reportContext.current;
+    if (context ? !isRateContextCurrent(context) : !localReport || !isDemoFallbackAllowed()) return invalidate();
+    if (size === pageSize && target !== page) {
+      pageDirection.current = target > page ? 'next' : 'previous';
+      restoreFocus.current = true;
+    }
+    if (!localReport && serverPage(target, size) !== serverPage(page, pageSize)) {
+      // Resizing keeps the first visible row, so only navigation can cross a batch.
+      return void loadReport(target, issueType, true);
+    }
+    setPageSize(size);
+    setPage(target);
+  };
   const generated = new Date(report.generatedAt).toISOString();
   const selectType = (type: string) => void loadReport(1, type, true);
   const canViewEmployee = hasRatePermission('employees.view');
@@ -318,7 +346,11 @@ export const DataQuality = () => {
           <div className="min-w-0 flex-[1_1_16rem]">
             <h2 id="quality-exceptions" className="text-base font-semibold text-heading">Exception review</h2>
             {issueType && <p className="font-medium">{issueType}</p>}
-            <p role="status">{visibleIssues.length} of {matchingCount} rows</p>
+            <p role="status" className="tabular-nums">
+              {visibleIssues.length && matchingCount > pageSize
+                ? `Rows ${offset + 1}–${offset + visibleIssues.length} of ${matchingCount}`
+                : `${visibleIssues.length} of ${matchingCount} rows`}
+            </p>
             {canExport() && <p>CSV includes all current matches across pages.</p>}
           </div>
           <label className="min-w-0 max-w-full flex-[1_1_19rem] font-medium text-heading @[42rem]:max-w-sm">
@@ -330,14 +362,30 @@ export const DataQuality = () => {
             </select>
           </label>
         </div>
-        {(page > 1 || matchingCount > pageSize) && (
+        {(page > 1 || matchingCount > rowOptions[0]) && (
           <nav aria-label="Exception pages" className="flex flex-wrap items-center justify-between gap-2 border-b border-border-light px-4 py-3">
-            <span className="tabular-nums">Page {page}</span>
-            <div className="flex flex-wrap gap-2">
-              <button className="btn-secondary min-h-11 px-2 disabled:opacity-50" disabled={exporting || page === 1}
-                onClick={() => void loadReport(page - 1, issueType, true)}>Previous page</button>
-              <button className="btn-secondary min-h-11 px-2 disabled:opacity-50" disabled={exporting || offset + pageSize >= matchingCount}
-                onClick={() => void loadReport(page + 1, issueType, true)}>Next page</button>
+            <label className="flex items-center gap-2 font-medium text-heading">
+              Rows per page
+              <select className="report-filter mt-0 w-auto" disabled={exporting} value={pageSize}
+                onChange={event => {
+                  const size = Number(event.currentTarget.value);
+                  changePage(Math.floor(offset / size) + 1, size);
+                }}>
+                {rowOptions.map(size => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+            <span className="font-semibold tabular-nums text-primary-strong">
+              {page <= lastPage ? `Page ${page} of ${lastPage}` : `Page ${page} unavailable`}
+            </span>
+            <div className="flex flex-wrap gap-1">
+              <button className="btn-secondary grid size-11 place-items-center p-0 disabled:opacity-50" aria-label="First page" title="First page"
+                disabled={exporting || page === 1} onClick={() => changePage(1)}><ChevronsLeft aria-hidden="true" size={16} /></button>
+              <button ref={previousRef} className="btn-secondary min-h-11 px-2 disabled:opacity-50" aria-label="Previous page"
+                disabled={exporting || page === 1} onClick={() => changePage(page - 1)}>Previous</button>
+              <button ref={nextRef} className="btn-secondary min-h-11 px-2 disabled:opacity-50" aria-label="Next page"
+                disabled={exporting || page >= lastPage} onClick={() => changePage(page + 1)}>Next</button>
+              <button className="btn-secondary grid size-11 place-items-center p-0 disabled:opacity-50" aria-label="Last page" title="Last page"
+                disabled={exporting || page === lastPage} onClick={() => changePage(lastPage)}><ChevronsRight aria-hidden="true" size={16} /></button>
             </div>
           </nav>
         )}

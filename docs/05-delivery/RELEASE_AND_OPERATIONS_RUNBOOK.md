@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Review Data Quality exceptions
+
+Open **Review data quality** on the dashboard and compare open exceptions, employee count and confidence. A worker can have multiple issues. Check the impact and owner of each type. A missing Teams link concerns Teams delivery. Verify sign-in separately. Confirm whether a missing manager is an intentional reporting root before editing hierarchy.
+
+With more than 25 matches, use **Rows per page** and the page buttons. Check the displayed range after resizing. Use **Back to filters and pages** after a long list. A filter or refresh restarts the review at page one. A later read can reflect a changed population. If records have disappeared, return to the first page and refresh. If the workspace changes, reload in the intended scope.
+
+For an authorized export, reconcile the CSV against all current matches for the selected issue type across pages. Account for changes since the displayed snapshot. Reverting the frontend restores the prior page size without changing report data, scope or export records.
+
 ## Portfolio controls on narrow screens
 
 In **Billing reconciliation**, load the portfolio for the eligible dates and sources. In a narrow panel, read each control with its native amount and observed count. For combined reports, match the source and currency before comparing counts. Expected counts, exceptions and base equivalents appear where supplied. The same lines can appear at multiple stages. Do not sum the control rows.
