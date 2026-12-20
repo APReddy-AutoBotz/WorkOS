@@ -12,6 +12,8 @@ Keep existing approvals intact. Confirm the buyer’s inclusion rules before ado
 
 ## Billing reconciliation display
 
+Follow the same invoice from draft through independent review, export and manual billing confirmation. Compare its lines and total against reconciliation, then reopen the receipt on a phone. Check that a one-decimal USD total such as 125.1 reads USD 125.10 throughout. For a correction, also verify the sign and currency against the original charge. Compare the downloaded bytes with the retained artifact digest. Use the server amounts for verification and leave the original CSV, rates and calculation evidence intact. A manual confirmation does not verify payment.
+
 In Commercial Drafting, load billing reconciliation for an authorized engagement. Compare the visible control totals, boundary amounts and item lineage in the same currency. Native amounts use the currency's usual decimal places and keep every additional significant digit. For example, USD 250.3 displays as USD 250.30 and GBP 100.025 stays GBP 100.025. Organization base equivalents retain the selected conversion precision. Check the source records and report date if amounts differ after accounting for trailing zeros.
 
 Verify the controls at desktop and phone widths. Confirm that the audited CSV retains the server values and remains available only to authorized reviewers. This presentation change requires no grants or migrations. Restore the preceding frontend bundle to roll it back.

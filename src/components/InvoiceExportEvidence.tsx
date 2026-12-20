@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import type { ReactNode } from 'react';
 import type { InvoiceCsvArtifact, InvoiceCsvSource } from '../services/invoiceCsv';
 
@@ -24,7 +25,7 @@ export function InvoiceBatchSummary({batch}: {batch: InvoiceCsvSource}) {
         <div className="min-w-0 sm:text-right">
           <p className="text-xs font-semibold text-slate-600">Control total</p>
           <p className="text-xl font-bold tabular-nums text-heading">
-            {batch.control ? batch.control.currency+' '+batch.control.total : 'Unavailable'}
+            {batch.control ? batch.control.currency+' '+formatNativeAmount(batch.control.currency, batch.control.total) : 'Unavailable'}
           </p>
         </div>
       </div>
@@ -69,7 +70,7 @@ export function InvoiceLineSummary({line}: {line: Line}) {
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4>Line {line.sequence}</h4>
-        <span className="font-bold tabular-nums text-heading">{line.currency} {line.amount}</span>
+        <span className="font-bold tabular-nums text-heading">{line.currency} {formatNativeAmount(line.currency, line.amount)}</span>
       </div>
       <p className="text-slate-700">{sourceDescription(line)}</p>
       <dl className="grid gap-3 text-xs md:grid-cols-3">
@@ -92,7 +93,7 @@ export function VerifiedInvoiceFile({artifact, disabled, onDownload}: {
         <div className="min-w-0">
           <h3 className="text-base text-emerald-900">Verified invoice CSV</h3>
           <p className="font-semibold tabular-nums text-emerald-900">
-            {artifact.currency} {artifact.total} · {artifact.lineCount} {artifact.lineCount===1?'line':'lines'}
+            {artifact.currency} {formatNativeAmount(artifact.currency, artifact.total)} · {artifact.lineCount} {artifact.lineCount===1?'line':'lines'}
           </p>
         </div>
         <button type="button" disabled={disabled} onClick={onDownload}>Download verified invoice CSV</button>

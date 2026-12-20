@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { useEffect, useRef, useState } from 'react';
 import { approvalText } from '../../shared/work-approval.mjs';
 import { BillingAttestationReceipt, BillingAttestationRecovery } from './BillingAttestationReceipt';
@@ -313,7 +314,7 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
               </p>
               <dl className="mt-3 grid gap-3 sm:grid-cols-[minmax(9rem,1fr)_2fr]">
                 <div className="sm:col-span-2"><dt>Batch ID</dt><dd className="font-mono text-xs leading-5">{source.batchId}</dd></div>
-                <div><dt>Exported total</dt><dd className="text-lg font-bold tabular-nums text-heading">{source.currency} {source.total}</dd></div>
+                <div><dt>Exported total</dt><dd className="text-lg font-bold tabular-nums text-heading">{source.currency} {formatNativeAmount(source.currency, source.total)}</dd></div>
                 <div><dt>SHA-256</dt><dd className="font-mono text-xs leading-5">{source.artifactSha256}</dd></div>
               </dl>
               </div>

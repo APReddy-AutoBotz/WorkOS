@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { milestoneInvoiceItemMatches } from '../../shared/milestone-invoice-source.mjs';
 import { milestoneBilling } from '../services/milestoneBilling';
 import { useEffect, useRef, useState } from 'react';
@@ -29,15 +30,15 @@ const isContractCharge=(source?:string)=>source==='MANAGED_SERVICE_PERIOD' || so
 async function availableCharges(batch:InvoiceDraft,context:RateContext|null,after?:string) {
   if (batch.sourceType==='MANAGED_SERVICE_UNIT') {
     const page=await invoiceDrafts.availableServiceCharges(batch.id,context,after);
-    return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:'unit:'+x.id,label:`Service ${x.dimensionCode} · ${x.serviceDate} · ${x.currency} ${x.amount}`}))};
+    return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:'unit:'+x.id,label:`Service ${x.dimensionCode} · ${x.serviceDate} · ${x.currency} ${formatNativeAmount(x.currency, x.amount)}`}))};
   }
   if (batch.sourceType==='RETAINER_PERIOD' || batch.sourceType==='MANAGED_SERVICE_PERIOD') {
     const fixedPeriod=batch.sourceType==='MANAGED_SERVICE_PERIOD';
     const page=await invoiceDrafts.availablePeriodCharges(batch.id,context,after,fixedPeriod?'period':'retainer');
-    return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:(fixedPeriod?'period:':'retainer:')+x.id,label:`${fixedPeriod?'Service period':'Retainer'} ${x.startsOn} through ${x.endsOn} · ${x.currency} ${x.amount}`}))};
+    return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:(fixedPeriod?'period:':'retainer:')+x.id,label:`${fixedPeriod?'Service period':'Retainer'} ${x.startsOn} through ${x.endsOn} · ${x.currency} ${formatNativeAmount(x.currency, x.amount)}`}))};
   }
   const page=await invoiceDrafts.availableInstallments(batch.id,context,after);
-  return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:'fixed:'+x.id,label:`Installment ${x.installment} · ${x.dueOn} · ${x.currency} ${x.amount}`}))};
+  return {nextAfter:page.nextAfter,items:page.items.map(x=>({id:x.id,value:'fixed:'+x.id,label:`Installment ${x.installment} · ${x.dueOn} · ${x.currency} ${formatNativeAmount(x.currency, x.amount)}`}))};
 }
 export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [batches, setBatches] = useState<InvoiceDraft[]>([]),
@@ -580,7 +581,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                     {detail.batch.periodStart}–{detail.batch.periodEnd} by {detail.batch.periodBasis}.
                   </p>
                   <p>
-                    Retained lines {detail.total.lineCount} · {detail.batch.currency} {detail.total.amount}.
+                    Retained lines {detail.total.lineCount} · {detail.batch.currency} {formatNativeAmount(detail.batch.currency, detail.total.amount)}.
                     Cancelled draft totals are historical.
                   </p>
                   <ul>
@@ -590,7 +591,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                         {'sourceType' in x
                           ? x.sourceType==='MANAGED_SERVICE_PERIOD' ? `service period ${x.evidence.startsOn} through ${x.evidence.endsOn}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.serviceDate}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn}` : x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment}` : `milestone ${x.evidence.milestoneId}`
                           : `snapshot ${x.snapshotId}`}{' '}
-                        · {x.currency} {x.amount}
+                        · {x.currency} {formatNativeAmount(x.currency, x.amount)}
                         <details>
                           <summary>Supporting evidence</summary>
                           {'sourceType' in x && x.sourceType==='MANAGED_SERVICE_PERIOD' ? (
@@ -650,12 +651,12 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                             : detail.batch.sourceType === 'MILESTONE_ACCEPTANCE'
                             ? milestones.map((x) => (
                                 <option key={x.id} value={'milestone:' + x.id}>
-                                  {x.currency} {x.amount} · {x.evidence.milestoneId} · {x.engagementId}
+                                  {x.currency} {formatNativeAmount(x.currency, x.amount)} · {x.evidence.milestoneId} · {x.engagementId}
                                 </option>
                               ))
                             : register.map((x) => (
                                 <option key={x.id} value={x.id}>
-                                  {x.currency} {x.amount} · {x.id} · {x.engagementId}
+                                  {x.currency} {formatNativeAmount(x.currency, x.amount)} · {x.id} · {x.engagementId}
                                 </option>
                               ))}
                         </select>
@@ -680,13 +681,13 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                         <p>
                           Item {chosen.id} version {chosen.version} · event {chosen.eventId} · work{' '}
                           {chosen.evidence.submissionId} · snapshot {chosen.snapshotId} · {chosen.currency}{' '}
-                          {chosen.amount}.
+                          {formatNativeAmount(chosen.currency, chosen.amount)}.
                         </p>
                       )}
                       {chosenMilestone && (
                         <p>
                           Milestone {chosenMilestone.evidence.milestoneId} · item {chosenMilestone.id} · event{' '}
-                          {chosenMilestone.eventId} · {chosenMilestone.currency} {chosenMilestone.amount}.
+                          {chosenMilestone.eventId} · {chosenMilestone.currency} {formatNativeAmount(chosenMilestone.currency, chosenMilestone.amount)}.
                         </p>
                       )}
                       <label className="block">

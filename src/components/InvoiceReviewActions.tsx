@@ -1,3 +1,4 @@
+import { formatNativeAmount } from '../lib/format';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { canActAtStage } from '../services/canonicalDelegations';
 import type { invoiceBatchApprovals, InvoiceApprovalOperation } from '../services/invoiceBatchApprovals';
@@ -101,7 +102,7 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
           <h3 ref={heading} id={title} tabIndex={-1} className="text-xl font-semibold">{reviewLabel}</h3>
           <div className="rounded-xl bg-slate-100 p-4">
             <p className="text-sm">Stage {currentStage + 1} of {stages.length} · {canWithdraw ? 'Withdraw' : decision}</p>
-            <p className="text-2xl font-semibold tabular-nums">{approval.currency} {approval.total}</p>
+            <p className="text-2xl font-semibold tabular-nums">{approval.currency} {formatNativeAmount(approval.currency, approval.total)}</p>
             <p>{batch.periodStart} to {batch.periodEnd} · {approval.lineCount} {approval.lineCount === 1 ? 'line' : 'lines'}</p>
           </div>
           <p>{canWithdraw
@@ -120,13 +121,13 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
             <p>Review {approval.id} · sequence {sequence}</p>
           </div>
           <details>
-            <summary className="cursor-pointer font-medium">Inspect batch lines · {batch.currency} {batch.total}</summary>
+            <summary className="cursor-pointer font-medium">Inspect batch lines · {batch.currency} {formatNativeAmount(batch.currency, batch.total)}</summary>
             <p className="mt-2 text-sm">Batch {batch.id}</p>
             <p className="text-sm">Retained lineage {approval.lineageHash}</p>
             <ul className="divide-y text-sm">
               {batch.lines.map(line => (
                 <li key={line.id} className="py-2">
-                  {line.currency} {line.amount} · Item {line.itemId} · event {line.eventId} · {invoiceReviewLineDescription(line)}
+                  {line.currency} {formatNativeAmount(line.currency, line.amount)} · Item {line.itemId} · event {line.eventId} · {invoiceReviewLineDescription(line)}
                 </li>
               ))}
             </ul>
