@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Capacity coverage in actual utilization
+
+In Actual Utilization, choose **Use governed period**, load workers and select a worker and a completed period. Open **Daily work and capacity**. For dates marked **No capacity profile**, compare the dates with the retained profile versions under the worker’s capacity in the scoped directory. Standard weekly hours on a resource do not establish historical capacity.
+
+An uncovered date makes utilization unavailable for the period. If coverage starts on the second of two dates, expect one uncovered day. Repeat with a fully covered period and check calendars, leave and any unresolved work. Preserve the original effective dates. A resolved period with zero eligible hours is **Not applicable**. With positive capacity and zero included hours, the result can be 0%.
+
+Use **Calculation and source details** to compare a retained calculation with its original evidence. Reopening a retained result does not recompute it. Changing the selected dates must clear the current result. This presentation change needs no migration or permission changes. Restore the previous frontend bundle to roll back.
+
 ## Employee utilization guidance
 
 In employee self-service, compare “My utilization” with Overview and Work & Utilization. Verify the week, known hours and any explanation. A failed read or change of organization must clear the old figures and guidance. Refresh after confirming the current scope.
