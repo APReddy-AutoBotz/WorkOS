@@ -261,6 +261,18 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   }
 
+  .billing-boundaries {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  }
+
+  .billing-boundaries > li > span::first-letter {
+    text-transform: uppercase;
+  }
+
+  .billing-boundaries strong {
+    margin-block: .25rem;
+  }
+
   .billing-actions {
     @apply flex flex-wrap items-end gap-3;
   }

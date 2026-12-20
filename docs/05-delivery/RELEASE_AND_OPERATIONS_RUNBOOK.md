@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Billing reconciliation display
+
+In Commercial Drafting, load billing reconciliation for an authorized engagement. Compare the visible control totals, boundary amounts and item lineage in the same currency. Native amounts use the currency's usual decimal places and keep every additional significant digit. For example, USD 250.3 displays as USD 250.30 and GBP 100.025 stays GBP 100.025. Organization base equivalents retain the selected conversion precision. Check the source records and report date if amounts differ after accounting for trailing zeros.
+
+Verify the controls at desktop and phone widths. Confirm that the audited CSV retains the server values and remains available only to authorized reviewers. This presentation change requires no grants or migrations. Restore the preceding frontend bundle to roll it back.
+
 ## Commercial policy setup failures
 
 When a policy editor reports that validation is unavailable, record the operation ID and ask the deployment administrator to check the database configuration. The HTTP 503 code `POLICY_VALIDATION_UNAVAILABLE` identifies a refusal before publication. Keep the entered terms and reload the policy after the configuration is verified. For reviewed valuations, reload the proposal and verify its current approval and effective policy before publishing.

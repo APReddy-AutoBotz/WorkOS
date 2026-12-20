@@ -1741,7 +1741,7 @@ const verifyCommercialDrafting = async reversalScenario => {
               const row = report.getByRole('table', {name: 'Portfolio billing control totals'}).getByRole('row')
                 .filter({has: viewer.page.getByRole('rowheader', {name: 'confirmed line', exact: true})});
               await row.waitFor();
-              assert.deepEqual(await row.getByRole('cell').allTextContents(), [a.currency, '2', '2', '0', '0']);
+              assert.deepEqual(await row.getByRole('cell').allTextContents(), [a.currency, '2', '2', '0.00', '0']);
               assert.equal(await report.getByRole('button', {name: 'Download audited portfolio CSV'}).count(), 0);
             } finally {
               await viewer.context.close();
@@ -1774,10 +1774,11 @@ const verifyCommercialDrafting = async reversalScenario => {
           await report.getByRole('button',{name:'Load billing reconciliation'}).click();
           const row=report.getByRole('region',{name:label+' billing balances'}).getByRole('row').nth(1);
           await row.waitFor();
-          assert.deepEqual(await row.getByRole('cell').allTextContents(),[a.currency,'Confirmed','1','1',amount,'-'+amount,'0']);
+          const displayed = amount.includes('.') ? amount : amount + '.00';
+          assert.deepEqual(await row.getByRole('cell').allTextContents(),[a.currency,'Confirmed','1','1',displayed,'-'+displayed,'0.00']);
           const controls=report.getByRole('table',{name:label+' reconciliation controls by currency'});
           const confirmed=controls.getByRole('row').filter({hasText:'Confirmed line'});
-          assert.deepEqual(await confirmed.getByRole('cell').allTextContents(),[a.currency,'Confirmed line','2','2','0','0']);
+          assert.deepEqual(await confirmed.getByRole('cell').allTextContents(),[a.currency,'Confirmed line','2','2','0.00','0']);
           await report.getByLabel('Eligible from').fill('2000-01-01');
           await report.getByLabel('Eligible through').fill(today);
           await report.getByLabel('Portfolio sources').selectOption(reportPath);
@@ -1785,7 +1786,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           const summary=report.getByRole('region',{name:'Portfolio reconciliation results'});
           const portfolioConfirmed=summary.getByRole('row').filter({hasText:'confirmed line'});
           await portfolioConfirmed.waitFor();
-          assert.deepEqual(await portfolioConfirmed.getByRole('cell').allTextContents(),[a.currency,'2','2','0','0']);
+          assert.deepEqual(await portfolioConfirmed.getByRole('cell').allTextContents(),[a.currency,'2','2','0.00','0']);
           await summary.getByLabel('Portfolio export reason').fill('Reconcile accepted charges and credits');
           const downloaded=csvBrowser.page.waitForResponse(r=>r.url().endsWith('/reconciliation/portfolio/exports') && r.request().method()==='POST');
           await summary.getByRole('button',{name:'Download audited portfolio CSV'}).click();

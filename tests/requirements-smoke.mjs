@@ -28,7 +28,15 @@ const {
   getCompanyMetrics,
   getUtilizationEligibleEmployees,
 } = await import('../src/services/calculations.ts');
-const { roundMetric, formatHours } = await import('../src/lib/format.ts');
+const { roundMetric, formatHours, formatNativeAmount } = await import('../src/lib/format.ts');
+
+for (const [currency, raw, expected] of [
+  ['USD', '250.3', '250.30'], ['USD', '125.1500', '125.15'], ['GBP', '0', '0.00'],
+  ['USD', '-0.0001', '-0.0001'], ['GBP', '-100.0250', '-100.025'],
+  ['JPY', '245.0000', '245'], ['JPY', '12.50', '12.5'], ['KWD', '5.1', '5.100'],
+  ['EUR', '9999999999999999.9999', '9999999999999999.9999'],
+  ['USD', '1e5', '1e5'], ['?', '1.0000', '1.0000'],
+]) assert.equal(formatNativeAmount(currency, raw), expected, currency + ' ' + raw);
 
 const todayIso = new Date().toISOString().split('T')[0];
 const inRange = (start, end) => new Date(start) <= new Date(todayIso) && new Date(end) >= new Date(todayIso);
