@@ -81,6 +81,8 @@ Periods progress through Open, Submission Closed, Approval Closed and Financiall
 
 ## Canonical approval notification events
 
+For a work approval, show the recorded event, subject, message, UTC time and acknowledgement state together. A request or reminder describes the event when it was sent. Only a current source inspection can establish who may act now. When a subject contains the full timesheet reference, retain the original subject in **Notice details** alongside the event key, recipient reasons, delivery decision, timestamps and identifiers. **Mark as read** acknowledges the notice without deciding the work. A failed reload clears the previous list and cannot stand in for a verified empty inbox.
+
 The approval engine, not individual domain modules, emits the shared versioned `approval.*` events defined by WOS-INT-002 for work, leave, assignment, commercial and invoice-batch approvals:
 
 | Event/template key | Trigger | Default relationship recipients | Policy class |

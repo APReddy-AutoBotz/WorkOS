@@ -142,6 +142,8 @@ WOS-ORG-010, WOS-IAM-005, WOS-OPS-002 and WOS-NFR-UX-001/003/005. [Both setup re
 
 WOS-07 [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9), WOS-INT-002 and WOS-NFR-UX-001/002/003/005. [Delivery history](../../src/components/ProtectedDeliveryHistory.tsx) separates the current retry schedule from attempt outcomes and simulation from provider acceptance. The [browser journey](../../tests/support/protected-delivery-history-journey.mjs) checks access, availability, refresh after recovery, keyboard navigation and responsive layouts. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-protected-delivery-history).
 
+WOS-INT-002, WOS-APR-005/006 and WOS-NFR-UX-001/002/005. [Work approval notices](../../src/components/WorkNoticeCard.tsx) separate the message and acknowledgement from technical references. The [work approval journey](../../tests/work-approval-journey-browser-smoke.mjs) checks reminder and completion events, narrow keyboard use, acknowledgement and interrupted reloads. The [delegation journey](../../tests/canonical-delegation-journey-browser-smoke.mjs) verifies the delegate's own receipt. [Operational checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-work-approval-notices)
+
 ## Non-administrator pilot access
 
 WOS-09, WOS-IAM-003/005, WOS-NFR-SEC-004/005 and WOS-NFR-RELSE-005. The [browser rehearsal](../../tests/support/production-pilot-access.mjs) runs within [production identity checks](../../tests/production-identity-smoke.mjs). Named buyer acceptance remains separate. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-pilot-invoice-read-access).
