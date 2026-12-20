@@ -1,3 +1,5 @@
+import {calculateScopedCapacity,calculateScopedCapacitySeries} from '../server/modules/planning/worker-capacity-service.mjs';
+import {calculateScopedNativeForecast} from '../server/modules/planning/native-forecast-service.mjs';
 import {clientDeployment} from '../server/modules/reports/client-deployment.mjs';
 import {actualPercent} from '../shared/actual-work.mjs';
 import {quoteCsvCell} from '../shared/csv-cell.mjs';
@@ -26,6 +28,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const q=(months=3,start=today)=>new URLSearchParams({startsOn:start,endsOn:nativeCheckpoint(start,months),months:String(months)}),get=(months=3,id=f.ownerId,options={})=>request(base+id+'/period?'+q(months),options),retain=(r,key=randomUUID(),reason='Synthetic retained forecast',options={})=>request(base+f.ownerId+'/evidence',{method:'POST',body:{startsOn:r.startsOn,endsOn:r.endsOn,months:r.months,expectedSourceToken:r.sourceToken,requestId:key,reason},...options});
  assert.equal((await get()).body.result.status,'unavailable');assert.equal((await get(3,f.foreignOwnerId)).status,404);assert.equal((await get(3,f.ownerId,{authenticated:false})).status,401);assert.equal((await get(3,f.ownerId,{identity:identities.reader})).status,403);assert.equal((await request('/api/v1/native-forecast/workers?extra=true')).status,400);assert.equal((await request(base+f.ownerId+'/period?'+q()+'&months=4')).status,400);assert.equal((await request(base+f.ownerId+'/period?startsOn='+today+'&endsOn='+today+'&months=1')).status,400);
  const ids=await adoptNativeForecast(request,today);let result=(await get()).body.result;readNativeForecast(result,f.ownerId,today,nativeCheckpoint(today,3),3);assert.equal(result.status,'available',JSON.stringify(result));assert.deepEqual(result.points.map(p=>p.declaredPercentageExact),['25','25','20','20']);assert.equal(result.assignments.find(a=>a.id===ids.zero).quantityExact,'0');assert.equal(result.assignments.length,4);assert.equal(result.physicalUtilization,null);assert.equal(result.endings.length,3);assert.doesNotMatch(JSON.stringify(result),/comment|cost_rate|margin|email|private leave|contractId/);
+ await checkForecastCapacity(pool,today);
  for(const months of[1,2,3]){const native=(await get(months)).body.result,legacy=await request('/api/reports/forecast-utilization?date='+today+'&months='+months);assert.equal(legacy.status,200,JSON.stringify(legacy.body));assert.equal(Number(native.points.at(-1).declaredPercentageExact),Number(legacy.body.rows.find(x=>x.id===f.ownerId).planned_utilization),'matching native backend horizon vector');assert.equal(native.physicalUtilization,null);}
  const noWrites=['project_allocations','assignment_versions','approval_records','worker_capacity_versions','leave_requests','leave_calendar_evidence','timesheets','timesheet_entries','actual_work_evidence','audit_logs'],before=Object.fromEntries(await Promise.all(noWrites.map(async t=>[t,await table(pool,t)])));await get();for(const t of noWrites)assert.deepEqual(await table(pool,t),before[t],t+' read neutrality');
  const key=randomUUID();
@@ -565,3 +568,58 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await pool.query("insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)select 'synthetic-native-limit-'||n,$1,$2,0,$3::date,$4::date,true,'Active',$5,$6 from generate_series(1,1001)n",[f.ownerId,f.projectId,today,nativeCheckpoint(today,3),f.organizationId,f.legalEntityId]);const limited=(await get()).body.result;assert.equal(limited.sourceReason,'FORECAST_SOURCE_LIMIT');assert.equal(limited.assignments,null);assert.equal(limited.points[0].declaredPercentageExact,null);assert.equal(limited.endings,null);assert.deepEqual((await pool.query('select * from native_forecast_evidence where id=$1',[frozen.id])).rows[0],frozen);
  });});
 console.log('Native forecast real PostgreSQL fresh/061 upgrade/replay neutrality, API native backend parity/1-2-3 horizons, exact guarded planner edits, full-day leave context/future actual denial, scope/unknown/missing-threshold negatives, concurrent CAS/replay and immutable server CSV/history passed.');
+
+async function checkForecastCapacity(pool,today) {
+ const c=await pool.connect();
+ const scope={organizationId:f.organizationId,legalEntityId:f.legalEntityId};
+ const req={organizationScope:scope};
+ const where=(_req,p,alias)=>{
+   p.push(scope.organizationId,scope.legalEntityId);
+   return `${alias}.organization_id=$1 and ${alias}.legal_entity_id=$2`;
+ };
+ const start=shiftCapacityDate(today,-1);
+ const dates=[0,1,2,3].map(i=>nativeCheckpoint(start,i));
+ const end=dates.at(-1);
+ try {
+   await c.query('begin isolation level repeatable read');
+   await c.query(`insert into leave_requests(id,employee_id,leave_type_id,start_date,end_date,total_days,status,reason)
+     values('forecast-day-leave',$1,'leave-type-annual',$2,$2,1,'Approved','Synthetic dated absence')`,[f.ownerId,dates[1]]);
+   await c.query(`insert into working_calendar_holidays(id,organization_id,calendar_id,holiday_date,label,holiday_type,active,effective_from)
+     values('forecast-day-holiday',$1,'synthetic-actual-calendar',$2,'Synthetic holiday','Company',true,'1970-01-01')`,[f.organizationId,dates[2]]);
+   const single=(from,to)=>calculateScopedCapacity(c,req,f.ownerId,from,to,where);
+   const expected=[];
+   for(const date of dates)expected.push(await single(date,date));
+   assert.deepEqual(expected.map(({sources:s})=>[s.profiles.length,s.approvedAbsences.length,s.holidays.length]),
+     [[0,0,0],[1,1,0],[1,0,1],[1,0,0]]);
+   let profileReads=0,simulateCap=false;
+   const counted={query:async(sql,params)=>{
+     if(sql.includes('from worker_capacity_versions'))profileReads++;
+     const response=await c.query(sql,params);
+     // Simulate truncation only on the wide holiday read, leaving actual daily reads intact.
+     if(simulateCap&&sql.includes('from working_calendar_holidays')&&params[2]!==params[3])
+       return {rows:Array(1001).fill(response.rows[0])};
+     return response;
+   }};
+   const forecast=await calculateScopedNativeForecast(counted,req,f.ownerId,start,end,3,where,where);
+   assert.equal(profileReads,1,'checkpoints and planned hours share a complete capacity read');
+   const inputs=JSON.parse(forecast.inputCanonical);
+   assert.deepEqual(inputs.capacityInputs,expected.map(v=>JSON.parse(v.inputCanonical)));
+   assert.deepEqual(inputs.fixedRangeCapacityTokens,[(await single(start,end)).result.sourceToken]);
+   const series=()=>calculateScopedCapacitySeries(counted,req,f.ownerId,start,end,dates,where);
+   assert.deepEqual((await series()).checkpoints,expected);
+   simulateCap=true;
+   profileReads=0;
+   const limited=await series();
+   assert.equal(limited.period.sources.limitExceeded,true);
+   assert.equal(limited.period.result.status,'unavailable');
+   assert.equal(profileReads,5);
+   assert.deepEqual(limited.checkpoints,expected);
+   await assert.rejects(calculateScopedCapacitySeries(c,req,f.ownerId,start,end,[shiftCapacityDate(end,1)],where),
+     {code:'WORKER_CAPACITY_RANGE_INVALID'});
+   await assert.rejects(calculateScopedCapacitySeries(c,req,f.foreignOwnerId,start,end,dates,where),
+     {code:'WORKER_CAPACITY_NOT_FOUND'});
+ } finally {
+   await c.query('rollback');
+   c.release();
+ }
+}

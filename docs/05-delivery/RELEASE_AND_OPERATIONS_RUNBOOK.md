@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Forecast capacity reads
+
+Compare one-, two- and three-month governed worker forecasts with the same data and actor. For a percentage assignment and complete capacity sources, expect one profile query per calculation. No inputs are reused between requests. Compare checkpoint source tokens and the period load with the previous version, including a profile change, holiday and approved absence. The original full assignment ranges still apply for fixed hours. A source cap on the period requires separate checkpoint reads.
+
+Measure initial report time separately under the Standard workload. SQL counts alone cannot establish the five-second target. Roll back by restoring the previous server image. No schema or grant change is required.
+
 ## Capacity coverage in actual utilization
 
 In Actual Utilization, choose **Use governed period**, load workers and select a worker and a completed period. Open **Daily work and capacity**. For dates marked **No capacity profile**, compare the dates with the retained profile versions under the worker’s capacity in the scoped directory. Standard weekly hours on a resource do not establish historical capacity.

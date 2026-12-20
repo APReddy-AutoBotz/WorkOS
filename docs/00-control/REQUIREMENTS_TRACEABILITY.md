@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Forecast capacity reads
+
+WOS-RES-004 and WOS-NFR-PERF-003. The [forecast service](../../server/modules/planning/native-forecast-service.mjs) reuses complete capacity inputs inside one scoped repeatable-read transaction. The [PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares daily sources, tokens and results with independent single-date reads, covers incomplete inputs and cross-scope denial, and checks that ordinary forecast work reads profiles once. See [forecast checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#forecast-capacity-reads).
+
 ## Capacity coverage in actual utilization
 
 WOS-WKF-003/005, WOS-RPT-002 and WOS-NFR-UX-001/002/005. The [governed result](../../src/components/ActualWorkResult.tsx) uses the server’s daily capacity reasons to identify dates without an adopted profile. The [actual-work journey](../../tests/actual-work-journey-browser-smoke.mjs) checks a full gap, partial coverage, resolved zero hours, source evidence, clearing on date changes, keyboard access and narrow layouts. See [coverage checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#capacity-coverage-in-actual-utilization).
