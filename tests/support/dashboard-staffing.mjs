@@ -66,18 +66,30 @@ export async function verifyDashboardStaffing({pool, page, request, browserUrl, 
   // Simulate older report shapes while the device is still 45 days ahead.
   // A usable planning date must never recreate an unavailable staffing sample.
   for (const keepWeekly of [true, false]) {
-    await page.route('**' + path, async route => {
+    // StrictMode can repeat the mount read. Keep one server shape for the
+    // entire visit, including whichever response the dashboard accepts last.
+    let served = 0;
+    const olderReport = async route => {
       const response = await route.fetch();
+      assert.equal(response.status(), 200);
       const snapshot = await response.json();
+      assert.equal(snapshot.staffing.sourceDate, day);
       delete snapshot.staffing;
       if (keepWeekly) snapshot.generatedAt = '2000-01-01T00:00:00Z';
       else delete snapshot.weeklyActuals;
+      served++;
       await route.fulfill({response, json:snapshot});
-    }, {times:1});
-    await page.goto(browserUrl + '/');
-    await region.getByText('Staffing details are unavailable for this view.', {exact:true}).waitFor();
-    assert.equal(await region.getByRole('link').count(), 0);
-    await checkPlan();
+    };
+    await page.route('**' + path, olderReport);
+    try {
+      await page.goto(browserUrl + '/');
+      await region.getByText('Staffing details are unavailable for this view.', {exact:true}).waitFor();
+      assert.ok(served > 0, 'served an older dashboard report');
+      assert.equal(await region.getByRole('link').count(), 0);
+      await checkPlan();
+    } finally {
+      await page.unroute('**' + path, olderReport);
+    }
   }
   await page.clock.setSystemTime(new Date());
   await page.goto(browserUrl + '/');

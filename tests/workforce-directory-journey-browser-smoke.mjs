@@ -36,11 +36,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    },{user:{id:f.ownerId,employeeId:ids.denied.employeeId,userName:ids.denied.username,role:'TeamLead',permissionRole:'TeamLead',
      permissions:['employees.view','employees.manage']},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(ids.denied)});
    const editor=await management.newPage();
+   await editor.clock.setFixedTime(new Date('2001-01-01T12:00:00Z'));
    await editor.goto(origin+'/tests/fixtures/workforce-directory.html');
    await editor.getByRole('button',{name:'Load scoped directory'}).click();
    await editor.getByRole('button',{name:'Open reporting context '+ids.reader.employeeId,exact:true}).click();
    const maintenance=editor.getByRole('region',{name:'Worker type maintenance'});
-   await maintenance.getByLabel('Effective date').fill(fx.today);
+   assert.equal(await maintenance.getByLabel('Effective date').inputValue(),fx.today);
    await maintenance.getByRole('button',{name:'Load types and assignments'}).click();
    await maintenance.getByLabel('Worker type to assign').selectOption('clear');
    await maintenance.getByLabel('Classification reason').fill('Synthetic worker classification update');
@@ -58,10 +59,41 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await maintenance.getByRole('button',{name:'Retry original assignment'}).click();
    assert.equal((await (await replay).json()).replayed,true);
    await editor.getByRole('region',{name:'Selected directory worker'}).getByText('Worker type: Unclassified',{exact:true}).waitFor();
+   const confirmation='Worker type assignment recorded for '+fx.today+' UTC.';
+   await editor.getByText(confirmation,{exact:true}).waitFor();
+   await editor.getByText(/Matching visible direct reports: 23\./).waitFor();
    await maintenance.getByRole('button',{name:'Load types and assignments'}).click();
    await maintenance.getByRole('list',{name:'Recorded worker type assignments'}).getByText(/Synthetic worker classification update/).waitFor();
+   await editor.getByRole('button',{name:'Open reporting context SYN-DIR-01',exact:true}).click();
+   await editor.getByText('No direct reports are visible for this worker in your current scope.',{exact:true}).waitFor();
+   assert.equal(await editor.getByText(confirmation,{exact:true}).count(),0);
+   await editor.setViewportSize({width:375,height:820});
+   const tomorrow=new Date(Date.parse(fx.today+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+   await maintenance.getByLabel('Effective date').fill(tomorrow);
+   await maintenance.getByRole('button',{name:'Load types and assignments'}).click();
+   await maintenance.getByLabel('Worker type to assign').selectOption('clear');
+   await maintenance.getByLabel('Classification reason').fill('Synthetic future decision');
+   for(const width of [320,375,768,1440]){
+     await editor.setViewportSize({width,height:820});
+     for(const field of ['Directory search','Effective date','Find worker type','Worker type to assign','Classification reason']){
+       const control=field==='Worker type to assign'?maintenance.getByRole('combobox',{name:field,exact:true}):editor.getByLabel(field,{exact:true});
+       assert.ok(await control.evaluate(el=>{
+         const rect=el.getBoundingClientRect();
+         return rect.height>=44 && rect.left>=0 && rect.right<=innerWidth && parseFloat(getComputedStyle(el).borderTopWidth)>0;
+       }),field+' at '+width);
+     }
+   }
+   await editor.setViewportSize({width:375,height:820});
+   await editor.route('**/api/v1/workforce-directory?*',r=>r.fulfill({status:503,json:{}}),{times:1});
+   await maintenance.getByRole('button',{name:'Record dated assignment'}).click();
+   await editor.getByText('Worker type assignment recorded for '+tomorrow+' UTC. Directory refresh failed. Reload the directory to check history before making another change.',{exact:true}).waitFor();
+   assert.equal(await editor.getByRole('button',{name:'Retry original assignment'}).count(),0);
+   assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Schedule Worker Type'")).rows[0].n,2);
+   await editor.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+   await editor.getByText(/Account, role or scope changed/).waitFor();
+   assert.equal(await editor.getByText(/Worker type assignment recorded/).count(),0);
    await management.close();
-   console.log('Scoped directory connected React/API/PostgreSQL receipt:',JSON.stringify({visibleTeamLead:25,directReportPages:[20,3],explicitNestedAndManagerNavigation:true,noHiddenManager:true,literalUnicodeSearch:true,originalCapabilityRead:true,originalProspectiveCapacityRead:'16h',noNewChangeOrExportAuthority:true,readNeutralBeforeSyntheticStaleEdit:true,staleContinuation409:true,lateAccepted200Suppressed:true,activeRoleChangeClears:true,noBroadCompatibilityLoaders:true,noExternalRequests:true,realClock:true}));await c.close();
+   console.log('Scoped directory connected React/API/PostgreSQL receipt:',JSON.stringify({visibleTeamLead:25,directReportPages:[20,3],explicitNestedAndManagerNavigation:true,noHiddenManager:true,literalUnicodeSearch:true,originalCapabilityRead:true,originalProspectiveCapacityRead:'16h',noNewChangeOrExportAuthority:true,readNeutralBeforeSyntheticStaleEdit:true,staleContinuation409:true,lateAccepted200Suppressed:true,activeRoleChangeClears:true,noBroadCompatibilityLoaders:true,noExternalRequests:true,serverClock:true,skewedEditorClock:true,confirmedSaveAfterReadFailure:true,scopeClearsReceipt:true}));await c.close();
   }finally{await browser?.close();await fixture.close();}
  });
 });

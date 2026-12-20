@@ -1,5 +1,7 @@
 # Organization and Setup Specification
 
+In the scoped workforce directory, selecting a worker changes the list and count to visible direct reports. A zero count describes the authorized view only. A dated worker type starts with the UTC day of the server observation. The administrator can choose another effective date. The server validates the date, authority and assignment history. A verified write receipt survives the follow-up directory read, including a failed read. Clear the confirmation when leaving the selection or changing access context.
+
 Deployment settings saves record the values in effect immediately before the change. A successful save returns its own committed values, including when another authorized request updates the settings concurrently.
 
 **Governing requirements:** WOS-CORE-001, WOS-CORE-002, WOS-CORE-005 through WOS-CORE-007; WOS-ORG-001 through WOS-ORG-010; WOS-IAM-004 through WOS-IAM-007; WOS-GOV-005.
