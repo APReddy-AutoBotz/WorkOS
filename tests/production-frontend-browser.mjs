@@ -158,7 +158,8 @@ async function verifyUnavailablePage(browser, origin) {
     if (request.method() !== 'GET' || url.origin !== origin ||
         ['/api/auth/entra/start','/api/auth/entra/callback'].includes(url.pathname)) unsafe.push(url.pathname);
   });
-  await page.route(/\/assets\/Login-[\w-]+\.js$/, route => missing
+  const loginModule = url => url.origin === origin && url.pathname.startsWith('/assets/Login-') && url.pathname.endsWith('.js');
+  await page.route(loginModule, route => missing
     ? route.fulfill({status:404, body:'Synthetic unavailable module'})
     : route.continue());
   await page.goto(destination);
