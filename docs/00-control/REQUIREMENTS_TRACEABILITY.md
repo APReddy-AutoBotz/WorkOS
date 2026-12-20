@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Review work category changes
+
+WOS-TIM-002, WOS-NFR-UX-001, WOS-NFR-UX-002, WOS-NFR-UX-003 and WOS-NFR-UX-005. The [category editor](../../src/components/WorkCategoryEditor.tsx) shows a read-only [catalog summary](../../src/components/WorkCategorySummary.tsx) before saving. The [browser journey](../../tests/work-category-journey-browser-smoke.mjs) checks duplicate codes, narrow layouts, keyboard focus, edit and review without writes, exact submitted definitions, history, explicit deactivation and a scope switch during save. See [catalog review and recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#catalog-review-and-recovery).
+
 ## Forecast capacity reads
 
 WOS-RES-004 and WOS-NFR-PERF-003. The [forecast service](../../server/modules/planning/native-forecast-service.mjs) reuses complete capacity inputs inside one scoped repeatable-read transaction. The [PostgreSQL journey](../../tests/native-forecast-postgres-smoke.mjs) compares daily sources, tokens and results with independent single-date reads, covers incomplete inputs and cross-scope denial, and checks that ordinary forecast work reads profiles once. See [forecast checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#forecast-capacity-reads).

@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Catalog review and recovery
+
+In **Work capture policy**, confirm the selected legal entity and read **Saved catalogs**. A scheduled version may start after the current week. Under **New catalog version**, choose an action and an open weekly start. Copy the latest enabled definitions or enter the complete replacement. Check each code, work context, eligibility rule and utilization choice. Supply a reason and choose **Review catalog**. Check the date and the full list, including inactive definitions. Turning categories off saves an empty catalog. **Edit draft** returns without writing. Reloading or paging history clears the draft.
+
+Choose **Save catalog** once. Reload categories to confirm the new date, reason and definitions. If the response was interrupted or scope changed, verify the intended entity and reload before considering another save. Check the audit trail. A correction requires a new version at a later open weekly start. Preserve catalog history and recorded work. The previous frontend can read these versions against the same API and migration 059.
+
 ## Forecast capacity reads
 
 Compare one-, two- and three-month governed worker forecasts with the same data and actor. For a percentage assignment and complete capacity sources, expect one profile query per calculation. No inputs are reused between requests. Compare checkpoint source tokens and the period load with the previous version, including a profile change, holiday and approved absence. The original full assignment ranges still apply for fixed hours. A source cap on the period requires separate checkpoint reads.

@@ -31,11 +31,51 @@ const runJourney = () => withCommercialDatabase(async({pool,databaseUrl})=>{awai
  assert.equal(initialCatalog.status(),200,await initialCatalog.text());
  assertFixtureDate((await initialCatalog.json()).serverDate);
  const panel=admin.p.getByRole('region',{name:'Work categories',exact:true});await panel.getByText('No catalog: legacy work remains unmapped.',{exact:true}).waitFor();assert.equal(await panel.getByLabel('Category catalog action',{exact:true}).inputValue(),'');await panel.getByLabel('Category catalog action',{exact:true}).selectOption('on');
+ const contextNames={client_description:'Client and task',project:'Project',none:'Non-client work'};
  // The real settings form creates all seven explicitly entered definitions.
- for(let i=0;i<categoryCatalog.categories.length;i++){const c=categoryCatalog.categories[i];await panel.getByRole('button',{name:'Add category definition',exact:true}).click();const row=panel.getByRole('group',{name:`Category definition ${i+1}`,exact:true});await row.getByLabel('Stable code',{exact:true}).fill(c.code);await row.getByLabel('Category label',{exact:true}).fill(c.label);await row.getByLabel('Category kind',{exact:true}).selectOption(c.kind);await row.getByLabel('Active definition',{exact:true}).selectOption(String(c.active));for(const context of c.contexts)await row.getByLabel(context.replaceAll('_',' '),{exact:true}).check();await row.getByLabel('Billability constraint',{exact:true}).selectOption(c.billability);await row.getByLabel('Utilization inclusion input',{exact:true}).selectOption(String(c.includeInUtilization));}
- await panel.getByLabel('Category Weekly activation date',{exact:true}).selectOption(today);await panel.getByLabel('Category adoption reason',{exact:true}).fill('Synthetic seven-kind browser adoption');let pending=reply(admin.p,path);await panel.getByRole('button',{name:'Append category catalog',exact:true}).click();const adopted=await pending;
+ for(let i=0;i<categoryCatalog.categories.length;i++){const c=categoryCatalog.categories[i];await panel.getByRole('button',{name:'Add category definition',exact:true}).click();const row=panel.getByRole('group',{name:`Category definition ${i+1}`,exact:true});await row.getByLabel('Stable code',{exact:true}).fill(c.code);await row.getByLabel('Category label',{exact:true}).fill(c.label);await row.getByLabel('Category kind',{exact:true}).selectOption(c.kind);await row.getByLabel('Active definition',{exact:true}).selectOption(String(c.active));for(const context of c.contexts)await row.getByLabel(contextNames[context],{exact:true}).check();await row.getByLabel('Billability constraint',{exact:true}).selectOption(c.billability);await row.getByLabel('Utilization after approval',{exact:true}).selectOption(String(c.includeInUtilization));}
+ await panel.getByLabel('Category Weekly activation date',{exact:true}).selectOption(today);await panel.getByLabel('Category adoption reason',{exact:true}).fill('Synthetic seven-kind browser adoption');
+ const catalogWrites=[];
+ admin.p.on('request',r=>{if(new URL(r.url()).pathname===path&&r.method()==='POST')catalogWrites.push(r.postDataJSON())});
+ const clickCatalog=name=>panel.getByRole('button',{name,exact:true}).click();
+ const fits=async width=>{
+   await admin.p.setViewportSize({width,height:900});
+   assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().right<=innerWidth),'Category panel width '+width);
+ };
+ await fits(320);
+ const code=panel.getByLabel('Stable code',{exact:true}).first();
+ await code.fill('NONBILL');
+ await clickCatalog('Review catalog');
+ await panel.getByText('Use a different stable code for each category.',{exact:true}).waitFor();
+ await code.fill('BILL');
+ await clickCatalog('Review catalog');
+ const review=panel.getByRole('region',{name:'Catalog review'});
+ await review.getByRole('heading',{name:'Review catalog for '+today}).waitFor();
+ assert.equal(await review.getByRole('listitem').count(),7);
+ assert.equal(await review.getByText('Included in utilization',{exact:true}).count(),3);
+ assert.doesNotMatch(await review.innerText(),/project_bound|client_description|non_billable|buyer_defined/);
+ assert.ok(await review.getByRole('heading').evaluate(el=>el===document.activeElement));
+ await fits(768);
+ await clickCatalog('Edit draft');
+ assert.equal(await code.inputValue(),'BILL');
+ assert.equal(await panel.getByLabel('Category adoption reason').inputValue(),'Synthetic seven-kind browser adoption');
+ await clickCatalog('Review catalog');
+ await fits(1440);
+ assert.equal(catalogWrites.length,0);
+ let pending=reply(admin.p,path);
+ await clickCatalog('Save catalog');
+ const adopted=await pending;
  if (adopted.status() === 409 && (await adopted.json()).code === 'WORK_CATEGORY_STALE') await checkFixtureDate();
- assert.equal(adopted.status(),201,await adopted.text());await panel.getByRole('button',{name:'Reload categories',exact:true}).click();await panel.getByText(/Catalog 1, effective/).waitFor();
+ assert.equal(adopted.status(),201,await adopted.text());
+ assert.equal(catalogWrites.length,1);
+ assert.deepEqual(catalogWrites[0].definition,categoryCatalog);
+ await panel.getByText(/Catalog saved/).waitFor();
+ assert.equal(await panel.getByRole('button',{name:'Save catalog'}).count(),0);
+ await panel.getByRole('button',{name:'Reload categories',exact:true}).click();await panel.getByText(/Catalog 1, effective/).waitFor();
+ const history=panel.getByRole('region',{name:'Category catalog history'});
+ assert.equal(await history.getByRole('listitem').count(),7);
+ await fits(320);
+ await fits(1800);
  await worker.p.goto(baseUrl+'/tests/fixtures/work-category.html');const ready=()=>worker.p.getByRole('button',{name:'Save Draft',exact:true}).waitFor({state:'visible'});await ready();await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('daily');const opts=await worker.p.getByLabel('Work date',{exact:true}).locator('option').allTextContents();const selected=await worker.p.getByLabel('Work date',{exact:true}).inputValue();
  const selectedDay = opts[Number(selected)] ?? '';
  if (!selectedDay.includes(today)) await checkFixtureDate();
@@ -69,7 +109,10 @@ const runJourney = () => withCommercialDatabase(async({pool,databaseUrl})=>{awai
  // Real CSV preview/apply uses a distinct scoped worker; the governed record is inspected in PostgreSQL.
  await pool.query("insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)values('synthetic-category-import','SYN-CAT-IMPORT','Synthetic category import worker','synthetic-category-import@example.test','Consultant','Delivery','US','director-commercial','Active',$1,$2)",[f.organizationId,f.legalEntityId]);await admin.p.getByRole('button',{name:'Import classified work',exact:true}).click();const csv=`employeeId,weekEnding,workType,projectId,clientName,category,categoryCode,date,hours,remark,billable,status,rejectionReason\nsynthetic-category-import,${today},Non-client Work,,,Supplied text is not authority,CAT3,${today},0,Synthetic classified CSV,false,Draft,\nsynthetic-category-import,${today},Non-client Work,,,Supplied text is not authority,CAT4,${today},0,Synthetic classified CSV,false,Draft,\n`;pending=reply(admin.p,'/api/v1/imports/timesheets/apply');await admin.p.locator('input[type=file]').nth(4).setInputFiles({name:'synthetic-category.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});let imported=await pending;assert.equal(imported.status(),200,await imported.text());assert.equal((await imported.json()).validRows,2);pending=reply(admin.p,'/api/v1/imports/timesheets/apply');await admin.p.getByRole('button',{name:'Apply Valid Rows',exact:true}).click();imported=await pending;assert.equal(imported.status(),200,await imported.text());assert.equal((await imported.json()).validRows,2);const recorded=(await pool.query("select e.* from timesheet_entries e join timesheets t on t.id=e.timesheet_id where t.employee_id='synthetic-category-import' order by category_code")).rows;assert.deepEqual(recorded.map(e=>e.category_code),['CAT3','CAT4']);assert.deepEqual(recorded.map(e=>e.category),['Synthetic CAT3','Synthetic CAT4']);assert(recorded.every(e=>e.billable===false));
  // A late accepted catalog write cannot repopulate the old owner's screen.
- await admin.p.getByRole('button',{name:'Configure work categories',exact:true}).click();await panel.getByText(/Catalog 1, effective/).waitFor();await panel.getByLabel('Category catalog action',{exact:true}).selectOption('off');const next=(await panel.getByLabel('Category Weekly activation date',{exact:true}).locator('option').nth(1).getAttribute('value'))||await panel.getByLabel('Category Weekly activation date',{exact:true}).locator('option').nth(1).textContent();await panel.getByLabel('Category Weekly activation date',{exact:true}).selectOption(next);await panel.getByLabel('Category adoption reason',{exact:true}).fill('Synthetic late explicit off');const blocker=await pool.connect();try{await blocker.query('begin');await blocker.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[`commercial-lifecycle:${f.organizationId}:${f.legalEntityId}`]);const outgoing=admin.p.waitForRequest(r=>new URL(r.url()).pathname===path&&r.method()==='POST');pending=reply(admin.p,path);await panel.getByRole('button',{name:'Append category catalog',exact:true}).click();await outgoing;await admin.p.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));await panel.getByText('Access or scope changed. Reload categories explicitly.',{exact:true}).waitFor();await blocker.query('commit');assert.equal((await pending).status(),201);assert.equal(await panel.getByRole('article').count(),0);assert.equal(await panel.getByRole('form').count(),0);}finally{await blocker.query('rollback');blocker.release();}
+ await admin.p.getByRole('button',{name:'Configure work categories',exact:true}).click();await panel.getByText(/Catalog 1, effective/).waitFor();await panel.getByLabel('Category catalog action',{exact:true}).selectOption('off');const next=(await panel.getByLabel('Category Weekly activation date',{exact:true}).locator('option').nth(1).getAttribute('value'))||await panel.getByLabel('Category Weekly activation date',{exact:true}).locator('option').nth(1).textContent();await panel.getByLabel('Category Weekly activation date',{exact:true}).selectOption(next);await panel.getByLabel('Category adoption reason',{exact:true}).fill('Synthetic late explicit off');const blocker=await pool.connect();try{await blocker.query('begin');await blocker.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[`commercial-lifecycle:${f.organizationId}:${f.legalEntityId}`]);const outgoing=admin.p.waitForRequest(r=>new URL(r.url()).pathname===path&&r.method()==='POST');pending=reply(admin.p,path);await clickCatalog('Review catalog');
+ await review.getByText(/Categories off/).waitFor();
+ assert.equal(await review.getByRole('listitem').count(),0);
+ await clickCatalog('Save catalog');await outgoing;await admin.p.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));await panel.getByText('Access or scope changed. Reload categories explicitly.',{exact:true}).waitFor();await blocker.query('commit');assert.equal((await pending).status(),201);assert.equal(await panel.getByRole('article').count(),0);assert.equal(await panel.getByRole('form').count(),0);}finally{await blocker.query('rollback');blocker.release();}
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);await admin.c.close();await worker.c.close();
  }finally{await browser?.close();await fixtureServer.close();}
 });});
