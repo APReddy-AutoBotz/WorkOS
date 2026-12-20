@@ -40,10 +40,31 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  assert.equal(latestResult.eligibleAvailableHoursExact,null);
  const employeeSummary=worker.getByRole('region',{name:'Latest approved work utilization',exact:true});
  await employeeSummary.getByText('Unavailable',{exact:true}).waitFor();
- await employeeSummary.getByText(/Approved included work: 3.5h/).waitFor();
+ const answers=worker.getByRole('region',{name:'Ask about my week'});
+ const verifyExplanation=async region=>{
+   await region.getByText('Approved work included',{exact:true}).waitFor();
+   assert.deepEqual(await region.locator('dd').allTextContents(),['3.5h']);
+   assert.equal(await region.getByText('Eligible capacity',{exact:true}).count(),0);
+   await region.getByText(/Your capacity profile does not cover every day/).waitFor();
+   await region.getByText(/Ask your administrator to review this week/).waitFor();
+   assert.doesNotMatch(await region.innerText(),/CAPACITY_|APPROVED_|no recorded category/);
+ };
+ await verifyExplanation(employeeSummary);
  await employeeSummary.getByText(shiftCapacityDate(today,-6)+' to '+today,{exact:true}).waitFor();
+ await answers.getByRole('button',{name:'My utilization'}).press('Enter');
+ await verifyExplanation(answers);
+ for(const width of [320,768,1280,1440]){
+   await worker.setViewportSize({width,height:900});
+   for(const region of [answers,employeeSummary]){
+     assert.ok(await region.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+   }
+   if(width>=768){
+     assert.ok(await employeeSummary.evaluate(el=>el.clientWidth>=272),'Keep room for the week and refresh action');
+   }
+ }
+ await worker.setViewportSize({width:1800,height:1300});
  await worker.getByRole('button',{name:'Work & Utilization',exact:true}).click();
- await employeeSummary.getByText(/Approved included work: 3.5h/).waitFor();
+ await verifyExplanation(employeeSummary);
  await worker.getByRole('button',{name:'Overview',exact:true}).click();
  const hold=Promise.withResolvers(),waiting=Promise.withResolvers(),latestPath='**/api/v1/my-actual-work/latest';
  await worker.route(latestPath,async route=>{
@@ -59,12 +80,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    hold.resolve();
    assert.equal((await pending).status(),200);
    await employeeSummary.getByText('Latest approved work week could not be loaded.',{exact:true}).waitFor();
-   assert.equal(await employeeSummary.getByText(/Approved included work:/).count(),0);
+   for(const region of [employeeSummary,answers]){
+     assert.equal(await region.getByText('Approved work included',{exact:true}).count(),0);
+     assert.equal(await region.getByText(/Your capacity profile/).count(),0);
+   }
  }finally{
    hold.resolve();await worker.unroute(latestPath);
  }
  await employeeSummary.getByRole('button',{name:'Refresh actual utilization',exact:true}).click();
- await employeeSummary.getByText(/Approved included work: 3.5h/).waitFor();
+ await verifyExplanation(employeeSummary);
  const ownPanel=worker.getByRole('region',{name:'My authoritative period',exact:true});await ownPanel.getByLabel('My period starts',{exact:true}).fill(today);await ownPanel.getByLabel('My period ends',{exact:true}).fill(today);pending=reply(worker,'/api/v1/my-work-planning','GET');await ownPanel.getByRole('button',{name:'Load my period',exact:true}).click();assert.equal((await pending).status(),200);const actualOwn=worker.getByRole('region',{name:'My governed actual work',exact:true});pending=reply(worker,own+'/period','GET');await actualOwn.getByRole('button',{name:'Calculate my governed actual',exact:true}).click();response=await pending;assert.equal(response.status(),200,await response.text());const mine=await response.json();assert.equal(mine.result.sourceToken,initial.result.sourceToken);await actualOwn.getByRole('article',{name:'Current governed actual calculation',exact:true}).getByText(/43.75%/).waitFor();assert.equal(await actualOwn.getByRole('button',{name:'Retain calculation and download CSV',exact:true}).count(),0);await actualOwn.getByRole('button',{name:'Load retained actual calculations',exact:true}).click();await actualOwn.getByRole('article',{name:'Retained actual calculation 1',exact:true}).getByText(/43.75%/).waitFor();assert.equal(await actualOwn.getByRole('button',{name:'Download retained actual CSV 1',exact:true}).count(),0);
  // Change a report input after retention. A promoted Friday header is read-only, so use the approved per-date absence on that path.
  const recordKnownAbsence=()=>pool.query("insert into leave_requests(id,employee_id,leave_type_id,start_date,end_date,total_days,status,reason)values('synthetic-composite-known-absence',$1,'leave-type-annual',$2,$2,1,'Approved','Synthetic existing explicit per-date absence fixture')",[f.ownerId,today]);

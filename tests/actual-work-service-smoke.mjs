@@ -5,7 +5,7 @@ import {actualCapacityDefinition,actualFixtureCapacity} from './support/actual-w
 process.env.APP_MODE='production';process.env.VITE_APP_MODE='production';process.env.ALLOW_TEST_FALLBACK='false';process.env.VITE_ALLOW_TEST_FALLBACK='false';
 const values=new Map(),local=[];globalThis.sessionStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};globalThis.localStorage=Object.fromEntries(['getItem','setItem','removeItem','clear'].map(k=>[k,()=>{local.push(k);throw Error('No fallback');}]));globalThis.window={localStorage,location:{pathname:'/reports/actual-utilization',href:'/reports/actual-utilization'},dispatchEvent:()=>true};
 const {actualWorkService:s,captureActualContext:capture}=await import('../src/services/actualWork.ts');
-const {describeEmployeeActual}=await import('../src/services/employeeActual.ts');
+const {describeEmployeeActual,employeeActualGaps}=await import('../src/services/employeeActual.ts');
 const scope={organizationId:'synthetic-org',legalEntityId:'synthetic-legal'},user={id:'synthetic-user',employeeId:'synthetic-code',role:'Admin',permissionRole:'Admin',permissions:['employees.view','reports.view_utilization','reports.export','employee_workspace.view','timesheets.submit','projects.view']},day='2026-10-24',worker={id:'synthetic-worker',code:'SYN-WORKER',name:'Synthetic worker',status:'Active'},capacity=actualFixtureCapacity(day),result={...calculateActualWork({employeeId:worker.id,startsOn:day,endsOn:day,capacity,rows:[{date:day,status:'Approved',hoursExact:'2',disposition:'included'}]}),sourceToken:randomBytes(32).toString('hex'),observedAt:day+'T12:00:00Z',sourceRefs:{capacityToken:capacity.sourceToken,headerCount:1,entryCount:1,submissionCount:1,decisionCount:1}},selection={employeeId:worker.id,startsOn:day,endsOn:day},key='11111111-1111-4111-8111-111111111111',ownKey=randomBytes(32).toString('hex'),base={...scope,contractVersion:'actual-work/1',ownerKey:null,worker,result};
 const csv=actualWorkCsv(scope,result),evidence={id:'22222222-2222-4222-8222-222222222222',sequence:1,requestId:key,createdAt:day+'T12:00:00Z',activeRole:'Admin',source:'Web',reason:'Synthetic retained actual',result,artifact:{fileName:'actual-work-22222222-2222-4222-8222-222222222222.csv',sha256:createHash('sha256').update(csv).digest('hex'),bytes:Buffer.byteLength(csv)}},ack={...scope,contractVersion:'actual-work/1',ownerKey:null,employeeId:worker.id,evidence,csv,replayed:false};
 let raw=base,status=200,calls=[],gate=null;globalThis.fetch=async(url,init={})=>{calls.push({url,...init});const body=raw,code=status,wait=gate;if(wait)await wait.promise;return new Response(JSON.stringify(body),{status:code,headers:{'Content-Type':'application/json'}});};const reset=()=>{values.clear();values.set('workos_session',JSON.stringify(user));values.set('workos_organization_scope',JSON.stringify(scope));values.set('workos_api_token','synthetic-original');calls=[];raw=base;status=200;gate=null;};
@@ -31,11 +31,38 @@ const measured=await s.latest(capture('own'));
 assert.equal(calls.at(-1).url,'/api/v1/my-actual-work/latest');
 assert.equal(describeEmployeeActual({status:'ready',data:measured},worker.id).value,'25%');
 assert.equal(describeEmployeeActual({status:'ready',data:measured},'another-worker').value,'Unavailable');
+assert.deepEqual(employeeActualGaps(measured.period.result),[]);
+const noProfile=actualFixtureCapacity(day,{profiles:[]},startsOn);
+const unclassified=[{...marks[0],disposition:'unresolved',reason:'APPROVED_CATEGORY_UNMAPPED'}];
+raw={...latest,period:{worker,result:weekly(unclassified,noProfile)}};
+const missing=await s.latest(capture('own'));
+const summary=describeEmployeeActual({status:'ready',data:missing},worker.id);
+assert.equal(summary.value,'Unavailable');
+assert.equal(summary.result.includedHoursExact,null);
+assert.equal(summary.result.eligibleAvailableHoursExact,null);
+assert.deepEqual(employeeActualGaps(summary.result),[
+  'Some approved work has no recorded category.',
+  'Your capacity profile does not cover every day of this week.',
+]);
+assert.equal(describeEmployeeActual({status:'ready',data:missing},'another-worker').result,null);
+assert.equal(describeEmployeeActual({status:'unavailable'},worker.id).result,null);
+const categoryOnly=weekly(unclassified);
+assert.equal(categoryOnly.eligibleAvailableHoursExact,'56');
+assert.deepEqual(employeeActualGaps(categoryOnly),['Some approved work has no recorded category.']);
+const calendarGap=weekly(marks,actualFixtureCapacity(day,{calendars:[]},startsOn));
+assert.deepEqual(employeeActualGaps(calendarGap),['Your eligible capacity could not be verified for the full week.']);
+for(const reason of ['APPROVAL_EVIDENCE_UNAVAILABLE','APPROVED_WORK_EVIDENCE_MISMATCH']){
+  assert.match(employeeActualGaps(weekly([{...unclassified[0],reason}]))[0],/approval records/);
+}
+assert.deepEqual(employeeActualGaps({...summary.result,reasonCodes:['UNKNOWN_DIAGNOSTIC']}),
+  ['The records for this week could not be verified.']);
 raw={...latest,period:{worker,result:weekly([{...marks[0],disposition:'excluded'}])}};
+assert.deepEqual(employeeActualGaps(raw.period.result),[]);
 assert.equal(describeEmployeeActual({status:'ready',data:await s.latest(capture('own'))},worker.id).value,'0%');
 const ineligible=actualFixtureCapacity(day,{profiles:[{id:key,effectiveFrom:startsOn,
   definition:{...actualCapacityDefinition,calendarOverrideId:null,utilizationEligible:false}}]},startsOn);
 raw={...latest,period:{worker,result:weekly(marks,ineligible)}};
+assert.deepEqual(employeeActualGaps(raw.period.result),[]);
 assert.equal(describeEmployeeActual({status:'ready',data:await s.latest(capture('own'))},worker.id).value,'Not applicable');
 raw={...latest,period:null};
 assert.equal((await s.latest(capture('own'))).period,null);
