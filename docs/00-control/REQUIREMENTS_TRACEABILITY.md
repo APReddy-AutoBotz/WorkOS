@@ -72,6 +72,8 @@ WOS-ORG-010, WOS-TIM-001, WOS-IAM-005 and WOS-NFR-UX-001/002. [Administration](.
 
 ## Sign-in recovery
 
+WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [bounded recovery procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery) covers slow starts after three gateway failures and a timeout. The production browser journey checks the final automatic attempt, early keyboard activation, focus restoration, exhaustion, departure and a disabled provider. Only a verified pair can reveal the sign-in link.
+
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [production sign-in screen](../../src/pages/ProductionLogin.tsx) rechecks both readiness and the identity configuration after a transient gateway failure. The [compiled browser scenarios](../../tests/production-frontend-browser.mjs) cover retry exhaustion, keyboard recovery, narrow screens, late responses, invalid callbacks and absence of automatic authentication.
 
 ## Portfolio review

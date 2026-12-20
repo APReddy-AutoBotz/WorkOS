@@ -128,7 +128,9 @@ Use `npm run test:persistent-auth-throttle` with disposable PostgreSQL. Run the 
 
 ## Sign-in recovery
 
-Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. A production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger three additional checks after 3, 8 and 16 seconds. Leaving the page cancels outstanding checks. The browser does not keep the host awake between visits.
+Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. A production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger checks after 3, 8 and 16 seconds. If the fourth pair still encounters a transient failure, the page schedules one last pair at the one-minute mark from the start of the sequence, allowing at least three seconds after the previous response. Browser scheduling may delay it.
+
+Use **Check now** to run that last pair early. Confirm the timer cannot send another request afterwards. After five unsuccessful pairs the browser waits for **Try again**. A definitive refusal from either check ends the sequence immediately. Leaving the page cancels outstanding checks. The browser does not keep the host awake between visits.
 
 Check that the status announces the retry count, that an invalid callback or explicit unready response stops automatic retries, and that keyboard activation of **Try again** starts a fresh sequence. A working pair should offer Microsoft sign-in without starting authentication. If failures recur, compare the proxy and direct readiness results, database connectivity, migration state and provider availability. Never enable local sign-in to recover production access.
 
