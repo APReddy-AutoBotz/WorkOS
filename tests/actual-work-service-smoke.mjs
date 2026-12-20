@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 import {calculateActualWork,actualWorkCsv} from '../shared/actual-work.mjs';
 import {actualCapacityDefinition,actualFixtureCapacity} from './support/actual-work-test.mjs';
 process.env.APP_MODE='production';process.env.VITE_APP_MODE='production';process.env.ALLOW_TEST_FALLBACK='false';process.env.VITE_ALLOW_TEST_FALLBACK='false';
 const values=new Map(),local=[];globalThis.sessionStorage={getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)};globalThis.localStorage=Object.fromEntries(['getItem','setItem','removeItem','clear'].map(k=>[k,()=>{local.push(k);throw Error('No fallback');}]));globalThis.window={localStorage,location:{pathname:'/reports/actual-utilization',href:'/reports/actual-utilization'},dispatchEvent:()=>true};
 const {actualWorkService:s,captureActualContext:capture}=await import('../src/services/actualWork.ts');
 const {describeEmployeeActual,employeeActualGaps}=await import('../src/services/employeeActual.ts');
+const {EmployeeActualEvidence}=await import('../src/components/EmployeeActualEvidence.tsx');
 const scope={organizationId:'synthetic-org',legalEntityId:'synthetic-legal'},user={id:'synthetic-user',employeeId:'synthetic-code',role:'Admin',permissionRole:'Admin',permissions:['employees.view','reports.view_utilization','reports.export','employee_workspace.view','timesheets.submit','projects.view']},day='2026-10-24',worker={id:'synthetic-worker',code:'SYN-WORKER',name:'Synthetic worker',status:'Active'},capacity=actualFixtureCapacity(day),result={...calculateActualWork({employeeId:worker.id,startsOn:day,endsOn:day,capacity,rows:[{date:day,status:'Approved',hoursExact:'2',disposition:'included'}]}),sourceToken:randomBytes(32).toString('hex'),observedAt:day+'T12:00:00Z',sourceRefs:{capacityToken:capacity.sourceToken,headerCount:1,entryCount:1,submissionCount:1,decisionCount:1}},selection={employeeId:worker.id,startsOn:day,endsOn:day},key='11111111-1111-4111-8111-111111111111',ownKey=randomBytes(32).toString('hex'),base={...scope,contractVersion:'actual-work/1',ownerKey:null,worker,result};
 const csv=actualWorkCsv(scope,result),evidence={id:'22222222-2222-4222-8222-222222222222',sequence:1,requestId:key,createdAt:day+'T12:00:00Z',activeRole:'Admin',source:'Web',reason:'Synthetic retained actual',result,artifact:{fileName:'actual-work-22222222-2222-4222-8222-222222222222.csv',sha256:createHash('sha256').update(csv).digest('hex'),bytes:Buffer.byteLength(csv)}},ack={...scope,contractVersion:'actual-work/1',ownerKey:null,employeeId:worker.id,evidence,csv,replayed:false};
 let raw=base,status=200,calls=[],gate=null;globalThis.fetch=async(url,init={})=>{calls.push({url,...init});const body=raw,code=status,wait=gate;if(wait)await wait.promise;return new Response(JSON.stringify(body),{status:code,headers:{'Content-Type':'application/json'}});};const reset=()=>{values.clear();values.set('workos_session',JSON.stringify(user));values.set('workos_organization_scope',JSON.stringify(scope));values.set('workos_api_token','synthetic-original');calls=[];raw=base;status=200;gate=null;};
@@ -26,6 +29,36 @@ const marks=[{date:day,status:'Approved',hoursExact:'14',disposition:'included'}
 const weekly=(rows,capacity=weeklyCapacity)=>({...calculateActualWork({employeeId:worker.id,startsOn,endsOn:day,capacity,rows}),
   sourceToken:result.sourceToken,observedAt:result.observedAt,sourceRefs:{...result.sourceRefs,entryCount:rows.length,capacityToken:capacity.sourceToken}});
 const latest={...scope,contractVersion:'actual-work/1',ownerKey:ownKey,asOfDate:day,period:{worker,result:weekly(marks)}};
+const display=async result=>{
+  raw={...latest,period:{worker,result}};
+  const data=await s.latest(capture('own'));
+  const summary=describeEmployeeActual({status:'ready',data},worker.id);
+  const html=renderToStaticMarkup(createElement(EmployeeActualEvidence,{result:summary.result}));
+  const rows=Object.fromEntries(Array.from(html.matchAll(/<dt>([^<]+)<\/dt><dd[^>]*>([^<]+)<\/dd>/g),m=>[m[1],m[2]]));
+  return {rows,html,value:summary.value};
+};
+const excluded={...marks[0],disposition:'excluded',hoursExact:'24'};
+const included={...marks[0],hoursExact:'16'};
+const regularWeek=actualFixtureCapacity(day,{profiles:[{id:key,effectiveFrom:startsOn,
+  definition:{...actualCapacityDefinition,calendarOverrideId:null,fullTimeWeeklyHoursExact:'40',
+    hoursByWeekdayExact:['0','8','8','8','8','8','0']}}]},startsOn);
+const mixed=weekly([included,excluded],regularWeek);
+const classified=await display(mixed);
+assert.equal(classified.value,'40%');
+assert.deepEqual(classified.rows,{'Total approved':'40h','Included in utilization':'16h','Excluded by category':'24h','Eligible capacity':'40h'});
+assert.match(classified.html,/Billable time is tracked separately/);
+const allExcluded=await display(weekly([excluded],regularWeek));
+assert.equal(allExcluded.value,'0%');
+assert.equal(allExcluded.rows['Included in utilization'],'0h');
+assert.equal(allExcluded.rows['Excluded by category'],'24h');
+const partial=await display(weekly([included,excluded,{...marks[0],disposition:'unresolved',hoursExact:'0.25',reason:'APPROVED_CATEGORY_UNMAPPED'}],regularWeek));
+assert.equal(partial.value,'Unavailable');
+assert.deepEqual(partial.rows,{'Total approved':'40.25h','Confirmed included':'16h','Excluded by category':'24h','Needs verification':'0.25h','Eligible capacity':'40h'});
+assert.doesNotMatch(partial.html,/APPROVED_|Billable time/);
+const limited=await display({...mixed,...calculateActualWork({employeeId:worker.id,startsOn,endsOn:day,capacity:regularWeek,rows:[],sourceLimited:true})});
+assert.deepEqual(limited.rows,{'Eligible capacity':'40h'});
+assert.equal(limited.value,'Unavailable');
+await assert.rejects(display({...mixed,controls:{...mixed.controls,knownExcludedHoursExact:'23'}}));
 raw=latest;
 const measured=await s.latest(capture('own'));
 assert.equal(calls.at(-1).url,'/api/v1/my-actual-work/latest');

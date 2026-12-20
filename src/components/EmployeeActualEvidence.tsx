@@ -2,21 +2,39 @@ import {Info} from 'lucide-react';
 import type {ActualResult} from '../services/actualWork';
 import {employeeActualGaps} from '../services/employeeActual';
 
+function HoursRow({label, hours, total = false}: {label: string; hours: string; total?: boolean}) {
+  return (
+    <div className={`flex items-baseline justify-between gap-3 ${total ? 'border-b border-border-light pb-1 font-semibold text-heading' : ''}`}>
+      <dt>{label}</dt>
+      <dd className="min-w-0 text-right font-semibold tabular-nums text-heading">{hours}h</dd>
+    </div>
+  );
+}
+
 export function EmployeeActualEvidence({result}: {result: ActualResult}) {
   const gaps = employeeActualGaps(result);
+  const {controls, eligibleAvailableHoursExact} = result;
   return (
     <div className="space-y-2 text-sm text-body [overflow-wrap:anywhere]">
-      {(result.includedHoursExact !== null || result.eligibleAvailableHoursExact !== null) && (
-        <dl className="flex flex-wrap gap-x-6 gap-y-1">
-          {result.includedHoursExact !== null && <div>
-            <dt>Approved work included</dt>
-            <dd className="font-semibold tabular-nums text-heading">{result.includedHoursExact}h</dd>
-          </div>}
-          {result.eligibleAvailableHoursExact !== null && <div>
-            <dt>Eligible capacity</dt>
-            <dd className="font-semibold tabular-nums text-heading">{result.eligibleAvailableHoursExact}h</dd>
-          </div>}
+      {(controls || eligibleAvailableHoursExact !== null) && (
+        <dl className="max-w-md space-y-1">
+          {controls && <>
+            <HoursRow label="Total approved" hours={controls.hoursByStatus.Approved} total />
+            <HoursRow label={controls.unresolvedApprovedEntryCount ? 'Confirmed included' : 'Included in utilization'} hours={controls.knownIncludedHoursExact} />
+            <HoursRow label="Excluded by category" hours={controls.knownExcludedHoursExact} />
+            {controls.unresolvedApprovedEntryCount > 0 && (
+              <HoursRow label="Needs verification" hours={controls.unresolvedApprovedHoursExact} />
+            )}
+          </>}
+          {eligibleAvailableHoursExact !== null && (
+            <HoursRow label="Eligible capacity" hours={eligibleAvailableHoursExact} />
+          )}
         </dl>
+      )}
+      {result.status === 'available' && (
+        <p className="border-l-2 border-primary pl-3">
+          Your utilization is included hours divided by eligible capacity. Billable time is tracked separately.
+        </p>
       )}
       {gaps.length > 0 && (
         <div className="space-y-1 border-l-2 border-primary pl-3">

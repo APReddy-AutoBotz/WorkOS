@@ -2,6 +2,8 @@
 
 ## Employee utilization guidance
 
+WOS-TIM-010, WOS-RPT-002 and WOS-WKF-007 · The [approved hours breakdown](../../src/components/EmployeeActualEvidence.tsx) uses the validated weekly controls. [Presentation tests](../../tests/actual-work-service-smoke.mjs) reconcile 40 approved hours with 16 included and 24 excluded, distinguish unverified hours from exclusions and reject inconsistent totals. The [employee journey](../../tests/actual-work-journey-browser-smoke.mjs) checks all three surfaces when capacity is missing and clears the breakdown on a scope change.
+
 WOS-07 and WOS-09 · WOS-RPT-002, WOS-TIM-010, WOS-WKF-007, WOS-IAM-005 and WOS-NFR-UX-001/002/005. The [employee summary](../../src/components/EmployeeActualEvidence.tsx) explains gaps in the latest approved week. [Service checks](../../tests/actual-work-service-smoke.mjs) cover missing categories and capacity, unverifiable approvals, unknown diagnostics, zero, no eligible hours and employee binding. The [browser journey](../../tests/actual-work-journey-browser-smoke.mjs) verifies retained hours, keyboard access, phone and desktop layouts, and clearing on a scope change. See [operational checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#employee-utilization-guidance).
 
 ## Sign-in callback recovery

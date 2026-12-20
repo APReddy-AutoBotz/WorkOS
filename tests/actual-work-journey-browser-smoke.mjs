@@ -42,8 +42,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await employeeSummary.getByText('Unavailable',{exact:true}).waitFor();
  const answers=worker.getByRole('region',{name:'Ask about my week'});
  const verifyExplanation=async region=>{
-   await region.getByText('Approved work included',{exact:true}).waitFor();
-   assert.deepEqual(await region.locator('dd').allTextContents(),['3.5h']);
+   await region.getByText('Total approved',{exact:true}).waitFor();
+   assert.deepEqual(await region.locator('dt').allTextContents(),['Total approved','Included in utilization','Excluded by category']);
+   assert.deepEqual(await region.locator('dd').allTextContents(),['6.5h','3.5h','3h']);
    assert.equal(await region.getByText('Eligible capacity',{exact:true}).count(),0);
    await region.getByText(/Your capacity profile does not cover every day/).waitFor();
    await region.getByText(/Ask your administrator to review this week/).waitFor();
@@ -81,7 +82,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
    assert.equal((await pending).status(),200);
    await employeeSummary.getByText('Latest approved work week could not be loaded.',{exact:true}).waitFor();
    for(const region of [employeeSummary,answers]){
-     assert.equal(await region.getByText('Approved work included',{exact:true}).count(),0);
+     assert.equal(await region.locator('dt,dd').count(),0);
      assert.equal(await region.getByText(/Your capacity profile/).count(),0);
    }
  }finally{
