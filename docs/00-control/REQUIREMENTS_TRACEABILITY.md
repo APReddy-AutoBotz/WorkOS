@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Capacity coverage in actual utilization
+
+WOS-WKF-003/005, WOS-RPT-002 and WOS-NFR-UX-001/002/005. The [governed result](../../src/components/ActualWorkResult.tsx) uses the server’s daily capacity reasons to identify dates without an adopted profile. The [actual-work journey](../../tests/actual-work-journey-browser-smoke.mjs) checks a full gap, partial coverage, resolved zero hours, source evidence, clearing on date changes, keyboard access and narrow layouts. See [coverage checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#capacity-coverage-in-actual-utilization).
+
 ## Employee utilization guidance
 
 WOS-TIM-010, WOS-RPT-002 and WOS-WKF-007 · The [approved hours breakdown](../../src/components/EmployeeActualEvidence.tsx) uses the validated weekly controls. [Presentation tests](../../tests/actual-work-service-smoke.mjs) reconcile 40 approved hours with 16 included and 24 excluded, distinguish unverified hours from exclusions and reject inconsistent totals. The [employee journey](../../tests/actual-work-journey-browser-smoke.mjs) checks all three surfaces when capacity is missing and clears the breakdown on a scope change.
