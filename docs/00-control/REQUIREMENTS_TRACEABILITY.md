@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Data Quality exception navigation
+
+WOS-RPT-005/006, WOS-NFR-PERF-005 and WOS-NFR-UX-001/002/005. [Data Quality](../../src/pages/DataQuality.tsx) presents smaller pages of verified exceptions while retaining the server filter and export scope. [Navigation checks](../../tests/support/data-quality-review.mjs) cover ordered rows, changed workspace, response boundaries and keyboard controls. The [browser and PostgreSQL journey](../../tests/data-quality-export-browser-smoke.mjs) reconciles exports from a partial view and checks denied access. See [exception review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions).
+
 ## Narrow portfolio reconciliation
 
 WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Portfolio controls](../../src/components/BillingReconciliation.tsx) show counts and native amounts together when the full table does not fit. The [billing journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) compares the compact rows at 320 and 375 px with the desktop table and exercises keyboard access to the scrolling view. The [currency journey](../../tests/support/portfolio-base-currency-verification.mjs) compares sources, counts, exceptions and converted amounts across layouts. See [portfolio review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-controls-on-narrow-screens).

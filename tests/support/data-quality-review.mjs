@@ -1,6 +1,68 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
+export async function verifyQualityPages(page, report) {
+  const main = page.locator('#workspace-main');
+  const size = main.getByRole('combobox', {name:'Rows per page'});
+  const next = main.getByRole('button', {name:'Next page'});
+  const visible = main.locator('tbody tr');
+  await size.waitFor();
+  assert.equal(await size.inputValue(), '25');
+  const reads = [];
+  const observe = request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/reports/data-quality') reads.push(url.searchParams.get('page'));
+  };
+  page.on('request', observe);
+  for (let start = 0; start < 200; start += 25) {
+    if (start) await next.press('Enter');
+    await main.getByText(`Rows ${start+1}–${start+25} of ${report.issueCount}`, {exact:true}).waitFor();
+    if (start) assert.equal(await next.evaluate(el => document.activeElement === el), true);
+    const owners = await visible.locator('[data-label="Owner"]').allTextContents();
+    assert.deepEqual(owners, report.issues.slice(start,start+25).map(issue => issue.owner));
+  }
+  await size.selectOption('50');
+  await main.getByText('Rows 151–200 of ' + report.issueCount).waitFor();
+  await size.selectOption('100');
+  await main.getByText('Rows 101–200 of ' + report.issueCount).waitFor();
+  assert.deepEqual(reads, [], 'review the verified batch without additional requests');
+  await size.selectOption('25');
+  await main.getByRole('button', {name:'Last page'}).press('Enter');
+  await main.getByText(`Page ${Math.ceil(report.issueCount/25)} of ${Math.ceil(report.issueCount/25)}`).waitFor();
+  assert.equal(await visible.count(), report.issueCount % 25 || 25);
+  assert.equal(await next.isDisabled(), true);
+  assert.equal(await main.getByRole('button', {name:'Previous page'}).evaluate(el => document.activeElement === el), true);
+  await main.getByRole('button', {name:'First page'}).press('Enter');
+  await main.getByText('Rows 1–25 of ' + report.issueCount).waitFor();
+  assert.deepEqual(reads, ['2','1']);
+  page.off('request', observe);
+  // Denial at a batch boundary cannot leave the old context visible or exportable.
+  await page.route(url => url.pathname === '/api/reports/data-quality' && url.searchParams.get('page') === '2',
+    route => route.fulfill({status:403,json:{error:'denied'}}), {times:1});
+  await main.getByRole('button', {name:'Last page'}).click();
+  await main.getByRole('alert').filter({hasText:'no longer have access'}).waitFor();
+  assert.equal(await visible.count(), 0);
+  assert.equal(await main.getByRole('button', {name:'Export CSV'}).count(), 0);
+  await main.getByRole('button', {name:'Reload report'}).press('Enter');
+  await main.getByText(`Page ${Math.ceil(report.issueCount/25)} of ${Math.ceil(report.issueCount/25)}`).waitFor();
+  await main.getByRole('button', {name:'First page'}).click();
+  await main.getByText('Rows 1–25 of ' + report.issueCount).waitFor();
+  const scope = await page.evaluate(() => {
+    const key = 'workos_organization_scope';
+    const saved = sessionStorage.getItem(key);
+    sessionStorage.setItem(key, JSON.stringify({...JSON.parse(saved), legalEntityId:'changed'}));
+    return saved;
+  });
+  await next.click();
+  await main.getByRole('alert').filter({hasText:'Workspace access changed'}).waitFor();
+  assert.equal(await visible.count(), 0);
+  assert.equal(await main.getByRole('button', {name:'Export CSV'}).count(), 0);
+  await page.evaluate(value => sessionStorage.setItem('workos_organization_scope', value), scope);
+  await main.getByRole('button', {name:'Reload report'}).click();
+  await size.selectOption('200');
+  await main.getByText('Rows 1–200 of ' + report.issueCount).waitFor();
+}
+
 export async function verifyQualityReview(page, report) {
   const main = page.locator('#workspace-main');
   const filter = main.getByRole('combobox', {name:'Issue type'});
@@ -80,7 +142,7 @@ export async function verifyQualityReview(page, report) {
   await retry.click();
   await main.getByText(common[1] + ' of ' + common[1] + ' rows', {exact:true}).waitFor();
   await filter.selectOption('');
-  const all = main.getByText('200 of ' + report.issueCount + ' rows', {exact:true});
+  const all = main.getByText('Rows 1–200 of ' + report.issueCount, {exact:true});
   await all.waitFor();
 
   for (const [status, json] of [

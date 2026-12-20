@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 import {withImportAuditJourney,journeyFixture} from './support/import-audit-journey.mjs';
 import {verifyClientMasterExport} from './support/client-master-export.mjs';
 import {verifyCatalogDirectoryExports} from './support/catalog-directory-export.mjs';
-import {verifyQualityReview} from './support/data-quality-review.mjs';
+import {verifyQualityPages, verifyQualityReview} from './support/data-quality-review.mjs';
 import {parseCsv} from './support/csv-output-test.mjs';
 
 await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewer}) => {
@@ -65,13 +65,14 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     await page.goto(browserUrl+'/reports/data-quality');
     const first = await (await firstResponse).json();
     assert.equal(first.issues.length,200);
+    assert.ok(first.issueCount > 200 && first.issueCount <= 400);
+    await verifyQualityPages(page,first);
     const lateIssue='Late timesheet submission';
     assert.equal(first.byType[lateIssue],1);
     const lateRows=first.issues.filter(row=>row.issue_type===lateIssue);
     assert.deepEqual(lateRows.map(row=>[row.entity_type,row.entity_id,row.owner]),[['Timesheet',retained.id,'quality-2']]);
     await page.getByRole('row').filter({hasText:'Synthetic shared name (week ending 2023-01-08)'})
       .getByText(lateIssue,{exact:true}).waitFor();
-    assert.ok(first.issueCount > 200 && first.issueCount <= 400);
     await verifyQualityReview(page, first);
     assert.equal(downloads.length, 0);
     const [next] = await Promise.all([reportPage(2),page.getByRole('button',{name:'Next page'}).click()]);
@@ -130,7 +131,7 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.ok(dateRows.every(row=>row.owner==='quality-1'));
     assert.equal(first.byType[assignmentIssue],2);
     assert.equal(first.byType[termsIssue],1);
-    await page.getByText('Page 2',{exact:true}).waitFor();
+    await page.getByText('Page 2 of 2',{exact:true}).waitFor();
     await page.getByRole('row').filter({hasText:'Synthetic work-date project (2023-01-06)'})
       .getByText(assignmentIssue,{exact:true}).waitFor();
     const pendingRow=page.getByRole('row').filter({hasText:pendingIssue});
@@ -156,6 +157,9 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.deepEqual((await cleared.json()).issues,first.issues);
     const button = page.getByRole('button',{name:'Export CSV',exact:true});
     await button.waitFor();
+    await page.getByRole('combobox',{name:'Rows per page'}).selectOption('25');
+    await page.getByRole('button',{name:'Next page'}).click();
+    await page.getByText('Rows 26–50 of '+first.issueCount,{exact:true}).waitFor();
     await pool.query('update employees set name=$1 where id=$2',['Synthetic refreshed export name',journeyFixture.managerId]);
     const [download] = await Promise.all([page.waitForEvent('download'),button.click()]);
     const bytes = await readFile(await download.path());
