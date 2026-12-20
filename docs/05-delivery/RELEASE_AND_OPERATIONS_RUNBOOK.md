@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Recover an open workspace after a release
+
+Before switching builds, keep a signed-in dashboard tab open. After switching, follow **Review data quality** in that tab and open the report in a fresh tab. Repeat in the rollback direction. Serve the target build's entry document and retain the previous build's immutable scripts and styles while older tabs are active. Check that a missing script returns a failure instead of the application document.
+
+If the browser cannot load a page module, check connectivity and choose **Reload page**. This fetches the current page again and can discard unsaved input. Check the saved status of any recent submission before attempting it again. If the problem persists, return to the dashboard and report the affected workspace and time without copying sign-in links or private parameters. Check the deployed asset inventory and restore the previous web build with its matching assets if necessary. No database rollback is required for this UI change.
+
 ## Review Data Quality exceptions
 
 Open **Review data quality** on the dashboard and compare open exceptions, employee count and confidence. A worker can have multiple issues. Check the impact and owner of each type. A missing Teams link concerns Teams delivery. Verify sign-in separately. Confirm whether a missing manager is an intentional reporting root before editing hierarchy.

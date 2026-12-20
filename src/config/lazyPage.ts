@@ -9,10 +9,13 @@ declare global {
 }
 const pages = import.meta.hot && (import.meta.hot.data.pages ??= new Map());
 
+// Keep failed imports distinct from render errors without displaying a raw asset URL.
+export class PageLoadError extends Error {}
+
 export function lazyPage<T extends ComponentType<any>>(name: string, load: () => Promise<{default: T}>) {
   const retained = pages?.get(name);
   if (retained) return retained as LazyExoticComponent<T>;
-  const page = lazy(load);
+  const page = lazy(() => load().catch(() => { throw new PageLoadError(); }));
   pages?.set(name, page);
   return page;
 }

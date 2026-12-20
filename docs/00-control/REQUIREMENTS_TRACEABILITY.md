@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Recovery when a page module is unavailable
+
+WOS-NFR-UX-001/002/005. The [page loader](../../src/config/lazyPage.ts) distinguishes a rejected page import from a render error. The [route error screen](../../src/App.tsx) offers a keyboard-accessible reload for failed imports. The [compiled browser check](../../tests/production-frontend-browser.mjs) exercises a missing file, continued failure and recovery on a narrow display, preserving the sign-out warning without starting authentication. See the [open workspace release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-open-workspace-after-a-release).
+
 ## Data Quality exception navigation
 
 WOS-RPT-005/006, WOS-NFR-PERF-005 and WOS-NFR-UX-001/002/005. [Data Quality](../../src/pages/DataQuality.tsx) presents smaller pages of verified exceptions while retaining the server filter and export scope. [Navigation checks](../../tests/support/data-quality-review.mjs) cover ordered rows, changed workspace, response boundaries and keyboard controls. The [browser and PostgreSQL journey](../../tests/data-quality-export-browser-smoke.mjs) reconciles exports from a partial view and checks denied access. See [exception review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions).
