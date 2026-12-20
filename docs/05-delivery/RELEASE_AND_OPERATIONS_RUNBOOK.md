@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Routing review
+
+In **Approvals Inbox**, load the approval policy configuration. Choose a UTC date on or after today and strictly after the latest saved version, including a scheduled version. The submission date determines the route. Existing submissions keep their original route.
+
+Check **Routing review** before recording. Compare added, retained and removed workers against the latest saved version, even when starting from an older draft. Expand the lists to check names and codes. Load additional workers and accounts if needed. An empty selection explicitly confirmed for the new version stops new submissions from entering staged review under that version. Check ordinary worklog approvals separately.
+
+Verify the order, roles, time allowed and actual reviewer relationships. The preview cannot establish that a reviewer can sign in or decide a particular submission. Confirm independent access before activation. After saving, reload and inspect the retained version. To correct routing, record a later version. Rolling back the UI leaves saved policies and existing decisions intact.
+
 ## Approval result checks
 
 In **Approvals Inbox**, confirm the active role and legal entity. Choose **Load approval policy configuration** to check saved routing before drafting. Reloading clears unsaved configuration edits. Counts cover loaded pages only. Review each effective date and worker selection. Listing a stage account grants no decision rights.

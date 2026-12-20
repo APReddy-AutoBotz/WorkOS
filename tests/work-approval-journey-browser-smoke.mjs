@@ -92,18 +92,41 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }
             await config.getByLabel('Informational completion in-app', { exact: true }).selectOption('enabled');
             await config.getByLabel('Policy adoption reason', { exact: true }).fill('Synthetic browser explicit staged policy');
+            const review = config.getByRole('region', { name: 'Routing review' });
+            const participants = config.getByLabel('Policy workers', { exact: true });
+            const record = config.getByRole('button', { name: 'Record prospective work approval policy', exact: true });
+            const selectedNames = await participants.evaluate(el => Array.from(el.selectedOptions, option => option.text));
+            assert.equal(selectedNames.length, definition.workerIds.length);
+            assert.match(await review.innerText(), /First routing version/);
+            assert((await review.getByRole('status').innerText()).includes(today));
+            const added = review.getByText('Added · ' + selectedNames.length, { exact: true });
+            await added.focus();
+            await added.press('Enter');
+            for (const name of selectedNames) await review.getByText(name, { exact: true }).waitFor();
+            const order = await review.locator('ol li').allTextContents();
+            assert.deepEqual(order, [identities.manager, identities.second].map((u,i) => (i+1) + u.username + ' · Admin'));
+            assert.match(await review.innerText(), new RegExp(minutes + ' minutes per stage'));
+            for (const width of [320, 768, 1440]) {
+                await a.setViewportSize({ width, height: 900 });
+                assert(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+            }
+            await a.setViewportSize({ width: 1600, height: 1200 });
+            assert.deepEqual(writes, []);
             const adoption = a.waitForResponse(r => new URL(r.url()).pathname === api + '/policies' && r.request().method() === 'POST');
             await config.getByRole('button', { name: 'Record prospective work approval policy', exact: true }).click();
             const adopted=await adoption;
             assert.equal(adopted.status(),201,await adopted.text());
             assert.equal((await adopted.json()).policy.definition.escalationUserId,identities.second.id);
             await config.getByRole('article', { name: 'Work approval policy 1', exact: true }).waitFor();
+            assert.equal(await config.getByLabel('Policy effective date', { exact: true }).inputValue(), '');
+            assert.equal(await config.getByRole('alert').count(), 0);
             assert.equal(await emptyPolicy.count(), 0);
             await a.route(policyRoute, route => route.fulfill({ status: 403, json: {} }), { times: 1 });
             await reload.click();
             await config.getByText('Current access could not be confirmed. Reload explicitly.').waitFor();
             assert.equal(await config.getByRole('article').count(), 0);
             assert.equal(await config.getByLabel('Policy workers', { exact: true }).count(), 0);
+            assert.equal(await review.count(), 0);
             assert.equal(await emptyPolicy.count(), 0);
             await reload.click();
             await config.getByText('1 policy version loaded').waitFor();
@@ -400,7 +423,26 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.notEqual(replacements.rows[1].id,pendingRecovery.id);
             // A late accepted old-owner policy request may not repopulate cleared account data.
             await config.getByRole('button', { name: 'Use policy 1 as draft', exact: true }).click();
-            await config.getByLabel('Policy effective date', { exact: true }).fill(shiftCapacityDate(today, 1));
+            const initialWrites = [...writes];
+            const dateField = config.getByLabel('Policy effective date', { exact: true });
+            await config.getByLabel('Policy adoption reason', { exact: true }).fill('Review a proposed change');
+            await dateField.fill(today);
+            assert.match(await config.getByRole('alert').innerText(), /Choose a date after/);
+            assert(await record.isDisabled());
+            await dateField.fill(shiftCapacityDate(today, 1));
+            assert(await record.isEnabled());
+            await participants.selectOption([definition.workerIds[0]]);
+            assert.match(await review.innerText(), /Compared with version 1/);
+            await review.getByText('Retained · 1', { exact: true }).waitFor();
+            await review.getByText('Removed · ' + (selectedNames.length - 1), { exact: true }).waitFor();
+            await participants.selectOption([]);
+            assert.match(await review.innerText(), /No new submissions will enter staged review/);
+            assert(await record.isDisabled());
+            await config.getByLabel('Confirm no future workers match this version').check();
+            assert(await record.isEnabled());
+            await participants.selectOption(definition.workerIds);
+            assert.equal(await review.getByText(/Removed ·/).count(), 0);
+            assert.deepEqual(writes, initialWrites);
             await config.getByLabel('Policy adoption reason', { exact: true }).fill('Synthetic late old-owner prospective version');
             const blocker = await pool.connect();
             let open = false;
@@ -419,6 +461,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 assert.equal((await late).status(), 201);
                 assert.equal(await config.getByRole('article').count(), 0);
                 assert.equal(await config.getByRole('group').count(), 0);
+                assert.equal(await review.count(), 0);
                 assert.equal(await config.getByLabel('Policy adoption reason', { exact: true }).count(), 0);
                 assert.equal(await emptyPolicy.count(), 0);
                 await reload.click();

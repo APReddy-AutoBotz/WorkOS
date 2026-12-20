@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Review staged work routing
+
+WOS-APR-002, WOS-APR-003, WOS-NFR-UX-001, WOS-NFR-UX-002 and WOS-NFR-UX-003. The [routing editor](../../src/components/GovernedWorkApprovals.tsx) compares selected workers with the latest saved version and displays the ordered accounts, roles, date and stage duration. The [browser journey](../../tests/work-approval-journey-browser-smoke.mjs) covers keyboard inspection, narrow layouts, replacement and empty selections, invalid dates, no writes during edits and loss of scope. See [routing review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#routing-review).
+
 ## Scoped approval results
 
 WOS-APR-001, WOS-APR-002, WOS-APR-003, WOS-NFR-UX-001, WOS-NFR-UX-002, WOS-NFR-UX-003 and WOS-NFR-UX-005. The [routing editor and governed inbox](../../src/components/GovernedWorkApprovals.tsx) distinguish unread, loading, empty, populated and failed reads. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) checks narrow layouts, interrupted access, recovery, independent reference lookup and two ordered decisions. See [approval result checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#approval-result-checks).
