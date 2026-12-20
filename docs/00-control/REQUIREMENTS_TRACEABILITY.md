@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Employee utilization guidance
+
+WOS-07 and WOS-09 · WOS-RPT-002, WOS-TIM-010, WOS-WKF-007, WOS-IAM-005 and WOS-NFR-UX-001/002/005. The [employee summary](../../src/components/EmployeeActualEvidence.tsx) explains gaps in the latest approved week. [Service checks](../../tests/actual-work-service-smoke.mjs) cover missing categories and capacity, unverifiable approvals, unknown diagnostics, zero, no eligible hours and employee binding. The [browser journey](../../tests/actual-work-journey-browser-smoke.mjs) verifies retained hours, keyboard access, phone and desktop layouts, and clearing on a scope change. See [operational checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#employee-utilization-guidance).
+
 ## Sign-in callback recovery
 
 WOS-01, WOS-08 and WOS-09. WOS-IAM-001, WOS-NFR-SEC-001/002/008/009 and WOS-NFR-UX-001/002/005. The [persistent login limiter](../../server/modules/identity-access/persistent-login-rate-limit.mjs) returns a [self-contained recovery page](../../server/modules/identity-access/login-recovery.mjs) for denied browser navigations. [PostgreSQL checks](../../tests/persistent-login-rate-limit-postgres-smoke.mjs) exercise shared limits, unavailable storage and JSON compatibility. The [production identity test](../../tests/production-identity-smoke.mjs) verifies [keyboard recovery](../../tests/support/login-recovery.mjs), the exact wait, no callback disclosure and no automatic retry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-callback-recovery).

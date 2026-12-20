@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Employee utilization guidance
+
+In employee self-service, compare “My utilization” with Overview and Work & Utilization. Verify the week, known hours and any explanation. A failed read or change of organization must clear the old figures and guidance. Refresh after confirming the current scope.
+
+If a week is unavailable, check the category retained with each approved entry, its approval evidence and the capacity profile and calendar covering all seven dates. Operations uses approved billable hours and expected weekly hours. Employee self-service uses approved hours included by category and eligible available capacity. The two percentages can legitimately differ.
+
+Keep existing approvals intact. Confirm the buyer’s inclusion rules before adopting a catalog on an open weekly boundary. Verify capacity coverage from the start of that week, then repeat the check after approval and the UTC week end. This display change needs no new grants or migration. Restore the previous frontend bundle to roll it back.
+
 ## Billing reconciliation display
 
 In Commercial Drafting, load billing reconciliation for an authorized engagement. Compare the visible control totals, boundary amounts and item lineage in the same currency. Native amounts use the currency's usual decimal places and keep every additional significant digit. For example, USD 250.3 displays as USD 250.30 and GBP 100.025 stays GBP 100.025. Organization base equivalents retain the selected conversion precision. Check the source records and report date if amounts differ after accounting for trailing zeros.

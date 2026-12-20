@@ -39,6 +39,7 @@ import {
 import { isEnterpriseFeatureEnabled } from '../config/featureFlags';
 import { isProjectAvailableForPlanning, overlapsDateRange } from '../services/calculations';
 import { describeEmployeeActual, useEmployeeActual } from '../services/employeeActual';
+import { EmployeeActualEvidence } from '../components/EmployeeActualEvidence';
 import { useOwnPlannedLoad } from '../services/ownPlannedLoad';
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { savedWorkWeekPath, useOwnWorkActions, type CurrentWorkWeek } from '../services/ownWorkActions';
@@ -514,16 +515,13 @@ const EmployeeActualDetails = ({summary,reload}: {
   summary: ReturnType<typeof describeEmployeeActual>;
   reload: () => Promise<void>;
 }) => (
-  <section aria-label="Latest approved work utilization" className="space-y-1 text-sm">
+  <section aria-label="Latest approved work utilization" className="space-y-2 text-sm" aria-live="polite">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="font-semibold">Actual utilization</h4><strong>{summary.value}</strong>
     </div>
     <p>{summary.detail}</p>
-    {summary.result && (
-      <p>Approved included work: {summary.result.includedHoursExact===null ? 'Unavailable' : summary.result.includedHoursExact+'h'}
-        {' · '}Eligible available capacity: {summary.result.eligibleAvailableHoursExact===null ? 'Unavailable' : summary.result.eligibleAvailableHoursExact+'h'}</p>
-    )}
-    <button type="button" className="text-primary underline" onClick={()=>void reload()}>Refresh actual utilization</button>
+    {summary.result && <EmployeeActualEvidence result={summary.result} />}
+    <button type="button" className="min-h-11 text-left font-semibold text-primary-strong underline underline-offset-4" onClick={()=>void reload()}>Refresh actual utilization</button>
   </section>
 );
 

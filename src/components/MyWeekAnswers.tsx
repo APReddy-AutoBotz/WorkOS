@@ -3,6 +3,7 @@ import {Link} from 'react-router-dom';
 import {ArrowRight} from 'lucide-react';
 import {termTitle} from '../config/terminology';
 import type {describeEmployeeActual} from '../services/employeeActual';
+import {EmployeeActualEvidence} from './EmployeeActualEvidence';
 import {savedWorkWeekPath, type useOwnWorkActions} from '../services/ownWorkActions';
 import {weekQuestion, type WeekQuestion} from '../services/weeklyAssistant';
 
@@ -70,8 +71,7 @@ export function MyWeekAnswers({actual,plan,actions}: Props) {
         {selection === 'plan' && <p><strong>Planned load · {plan.value}</strong> · {plan.detail}</p>}
         {selection === 'actual' && <>
           <p><strong>Latest approved week · {actual.value}</strong> · {actual.detail}</p>
-          {actual.result && <p>Included approved work · {actual.result.includedHoursExact === null ? 'Unavailable' : actual.result.includedHoursExact + 'h'}
-            {' · '}Eligible capacity · {actual.result.eligibleAvailableHoursExact === null ? 'Unavailable' : actual.result.eligibleAvailableHoursExact + 'h'}</p>}
+          {actual.result && <EmployeeActualEvidence result={actual.result} />}
           <p>Draft, submitted and returned entries are excluded.</p>
         </>}
       </div>

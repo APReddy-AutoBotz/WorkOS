@@ -10,6 +10,8 @@ Weekly actuals in the planning and utilization report APIs use the most recent c
 
 Employee self-service uses the latest currently approved week ending on or before the server's UTC date. For the seven dates through that week end, it uses the same approved category inclusion and effective eligible available capacity as the governed selected-period report. The summary shows the range and known hour totals. An absent approved week, incomplete evidence, zero eligible capacity and a measured zero are distinct outcomes.
 
+Overview, Work & Utilization and the answer to “My utilization” use the same employee-bound result. When the approved week has incomplete records, show known totals and explain verified gaps in plain language. Include both missing categories and incomplete capacity coverage when both apply. Direct the employee to ask an administrator to review the dates. Suppress period details and guidance when the read fails or the employee or scope changes.
+
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.
