@@ -1942,7 +1942,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               title:'Review credit issuance', action:'Issue approved-unbilled credit',
               reasonLabel:'Credit issuance reason', reason:creditCommand.reason, narrow:true,
               evidence:[evidence.lineId,creditCommand.decisionId,creditCommand.eligibleOn+' UTC',
-                inspectedCredit.source.currency+' '+inspectedCredit.source.amount,inspectedCredit.source.originalEventId],
+                'USD -80.00',inspectedCredit.source.originalEventId],
             });
             await exportUi.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
             const receipt = ok(await creditView()).receipt;
@@ -1966,7 +1966,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await exportUi.getByRole('button',{name:'View issued credits'}).click();
             const table = exportUi.getByRole('table',{name:'Issued credits for this engagement'});
             await table.getByText(receipt.itemId,{exact:true}).waitFor();
-            await table.getByText(receipt.currency+' '+receipt.amount).waitFor();
+            await table.getByText('USD -80.00').waitFor();
             await table.getByText('Credit evidence').click();
             await table.getByText(receipt.decisionId).waitFor();
             await table.getByRole('checkbox',{name:'Select credit '+receipt.itemId}).check();

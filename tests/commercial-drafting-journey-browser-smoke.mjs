@@ -1055,6 +1055,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     };
     const verifyCorrection=async({exported,engagementId,ownerKey,batchId,lineId,policyId,original,sourceType,amount,act,reviewerKey,secondKey,tryRegisterCharge})=>{
       const {a,receipt,attest,attestationRequest,csv,sendExport,csvDesk,csvBrowser,exportCmd}=exported;
+      const displayed = amount.includes('.') ? amount : amount + '.00';
       const correctionGrant={
         FIXED_FEE_INSTALLMENT:grant,
         RETAINER_PERIOD:issueGrant,
@@ -1163,18 +1164,18 @@ const verifyCommercialDrafting = async reversalScenario => {
       await csvDesk.getByRole('button',{name:'Retrieve retained invoice CSV'}).click();
       await csvDesk.getByLabel('Exported line to review').selectOption(lineId);
       await csvDesk.getByRole('button',{name:'Check reversal request'}).click();
-      await csvDesk.getByText('Remaining on original charge at inspection: '+a.currency+' '+amount,{exact:true}).waitFor();
+      await csvDesk.getByText('Remaining on original charge at inspection: '+a.currency+' '+displayed,{exact:true}).waitFor();
       await confirmCorrection(csvBrowser.page, {
         title:'Review full line reversal', action:'Request full line reversal',
         reasonLabel:'Full reversal reason', reason:requestBody.reason,
-        evidence:[lineId, a.id, a.currency+' '+amount, 'Billed/Confirmed'],
+        evidence:[lineId, a.id, a.currency+' '+displayed, 'Billed/Confirmed'],
       });
       await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
       const recordedReversal=(await apiRequest(reversalPath,{identity:finance})).body.request;
       await confirmCorrection(csvBrowser.page, {
         title:'Review reversal routing', action:'Submit reversal for independent review',
         reason:requestBody.reason, panel:csvDesk, narrow:true,
-        evidence:[recordedReversal.id, batchId, lineId, a.currency+' '+amount, 'Billed/Confirmed', policyId,
+        evidence:[recordedReversal.id, batchId, lineId, a.currency+' '+displayed, 'Billed/Confirmed', policyId,
           identities.manager.role+' · '+identities.manager.id],
       });
       await csvDesk.getByText(/Submitted reversal review/).waitFor();
@@ -1244,7 +1245,7 @@ const verifyCommercialDrafting = async reversalScenario => {
               await amountField.fill(requested);
               await preview.click();
               await summary.getByText(/Discount · Line/).waitFor();
-              for(const text of [lineId,command.reason,a.currency+' '+requested]) {
+              for(const text of [lineId,command.reason,a.currency+' '+requested+'.00']) {
                 await summary.getByText(text,{exact:true}).waitFor();
               }
               assert.equal(posts.length,0,'review and edit must not create requests');
@@ -1273,7 +1274,7 @@ const verifyCommercialDrafting = async reversalScenario => {
                 await confirmCorrection(csvBrowser.page, {
                   title:'Review adjustment routing', action:'Submit adjustment for independent review',
                   reason:command.reason, panel:csvDesk, narrow:true,
-                  evidence:[id, batchId, lineId, kind, a.currency+' '+requested, policyId, 'Billed/Confirmed'],
+                  evidence:[id, batchId, lineId, kind, a.currency+' '+requested+'.00', policyId, 'Billed/Confirmed'],
                 });
                 await csvBrowser.page.getByText(/The operation could not be confirmed/).waitFor();
                 assert.equal(await csvDesk.getByRole('button',{name:'Review adjustment routing'}).count(),0);
@@ -1415,7 +1416,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           await confirmCorrection(csvBrowser.page, {
             title:'Review credit reservation',action:'Reserve selected credits',panel:csvDesk,
             reasonLabel:'Correction batch reason',reason:'Apply both approved adjustments',
-            evidence:[batchId,...itemIds,'Credit items (2)',a.currency+' -3500'],
+            evidence:[batchId,...itemIds,'Credit items (2)',a.currency+' -3500.00'],
           });
           const saved=await saving;
           assert.equal(saved.status(),201,await saved.text());
@@ -1451,7 +1452,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           await confirmCorrection(csvBrowser.page, {
             title:'Review batch cancellation',action:'Cancel correction batch',panel:proofPanel,dismiss:'Keep batch',
             reasonLabel:'Cancellation reason',reason:cancelBody.reason,narrow:true,
-            evidence:[correction.batchId,...itemIds,'Credit items (2)','Under Review',a.currency+' -3500'],
+            evidence:[correction.batchId,...itemIds,'Credit items (2)','Under Review',a.currency+' -3500.00'],
           });
           const cancelled=await cancelling;
           assert.equal(cancelled.status(),201,await cancelled.text());
@@ -1553,7 +1554,7 @@ const verifyCommercialDrafting = async reversalScenario => {
           await confirmCorrection(csvBrowser.page, {
             title:'Review replacement', action:'Replace pending review',
             reasonLabel:'Reason for replacing correction review', reason, narrow:true,
-            evidence:[lineId, savedReview.id, replacementPolicy.id, a.currency+' '+amount],
+            evidence:[lineId, savedReview.id, replacementPolicy.id, a.currency+' '+displayed],
           });
           await csvDesk.getByRole('button',{name:'Check reversal reviewers'}).click();
           const replacementReceipt=csvDesk.getByRole('region',{name:'Correction review replacement receipt'});
@@ -1625,7 +1626,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         await confirmCorrection(csvBrowser.page, {
           title:'Review credit issuance', action:'Issue approved-unbilled credit',
           reasonLabel:'Credit issuance reason', reason:issueBody.reason,
-          evidence:[lineId, issueBody.eligibleOn+' UTC', issueBody.decisionId, a.currency+' '+eligibility.source.amount],
+          evidence:[lineId, issueBody.eligibleOn+' UTC', issueBody.decisionId, a.currency+' -'+displayed],
         });
         await csvDesk.getByText(/Approved-unbilled credit .*eligibility date/).waitFor();
         const replayedCredit=ok(await reverse('/eligibility',issueBody),200);
@@ -1774,7 +1775,6 @@ const verifyCommercialDrafting = async reversalScenario => {
           await report.getByRole('button',{name:'Load billing reconciliation'}).click();
           const row=report.getByRole('region',{name:label+' billing balances'}).getByRole('row').nth(1);
           await row.waitFor();
-          const displayed = amount.includes('.') ? amount : amount + '.00';
           assert.deepEqual(await row.getByRole('cell').allTextContents(),[a.currency,'Confirmed','1','1',displayed,'-'+displayed,'0.00']);
           const controls=report.getByRole('table',{name:label+' reconciliation controls by currency'});
           const confirmed=controls.getByRole('row').filter({hasText:'Confirmed line'});
