@@ -73,6 +73,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await maintenance.getByRole('button',{name:'Load types and assignments'}).click();
    await maintenance.getByLabel('Worker type to assign').selectOption('clear');
    await maintenance.getByLabel('Classification reason').fill('Synthetic future decision');
+   for(const width of [320,375,768,1440]){
+     await editor.setViewportSize({width,height:820});
+     for(const field of ['Directory search','Effective date','Find worker type','Worker type to assign','Classification reason']){
+       const control=field==='Worker type to assign'?maintenance.getByRole('combobox',{name:field,exact:true}):editor.getByLabel(field,{exact:true});
+       assert.ok(await control.evaluate(el=>{
+         const rect=el.getBoundingClientRect();
+         return rect.height>=44 && rect.left>=0 && rect.right<=innerWidth && parseFloat(getComputedStyle(el).borderTopWidth)>0;
+       }),field+' at '+width);
+     }
+   }
+   await editor.setViewportSize({width:375,height:820});
    await editor.route('**/api/v1/workforce-directory?*',r=>r.fulfill({status:503,json:{}}),{times:1});
    await maintenance.getByRole('button',{name:'Record dated assignment'}).click();
    await editor.getByText('Worker type assignment recorded for '+tomorrow+' UTC. Directory refresh failed. Reload the directory to check history before making another change.',{exact:true}).waitFor();
