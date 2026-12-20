@@ -340,36 +340,63 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                 <p>No visible eligibility events in this period.</p>
               ) : (
                 <>
-                  <ControlTable label="Portfolio control table">
-                    <caption>Portfolio billing control totals</caption>
-                    <thead>
-                      <tr>
-                        {portfolio.source==='all' && <th>Billing source</th>}
-                        <th>Currency</th>
-                        <th>Boundary</th>
-                        {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Expected records</th>}
-                        <th>Observed records</th>
-                        <th>Amount</th>
-                        {baseCurrency?.available && <th>{baseCurrency.target} equivalent</th>}
-                        {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Exceptions</th>}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {portfolio.controls.map((x, index) => {
-                        const billingSource = 'billingSource' in x ? x.billingSource : null;
-                        return <tr key={`${billingSource}/${x.currency}/${x.boundary}`}>
-                          {billingSource && <td>{billingSourceLabel[billingSource]}</td>}
-                          <td>{x.currency}</td>
-                          <th scope="row">{stateLabel(x.boundary)}</th>
-                          {'expected' in x ? <td>{x.expected}</td> : billingSource && <td>—</td>}
-                          <td>{x.lineCount}</td>
-                          <td>{formatNativeAmount(x.currency, x.amount)}</td>
-                          {baseCurrency?.available && <td>{baseCurrency.controls[index]}</td>}
-                          {'exceptions' in x ? <td>{x.exceptions}</td> : billingSource && <td>—</td>}
-                        </tr>;
+                  <div className="portfolio-controls">
+                    <label className="portfolio-wide">
+                      <input type="checkbox" /> Use wide table
+                    </label>
+                    <dl aria-label="Portfolio billing control totals" className="portfolio-compact">
+                      {portfolio.controls.map((row, index) => {
+                        const source = 'billingSource' in row ? row.billingSource : null;
+                        return (
+                          <div key={`${source}/${row.currency}/${row.boundary}`}>
+                            <dt>
+                              {source && <span>{billingSourceLabel[source]}</span>}
+                              {stateLabel(row.boundary)}
+                            </dt>
+                            <dd>
+                              <strong>{row.currency} {formatNativeAmount(row.currency, row.amount)}</strong>
+                              {baseCurrency?.available && (
+                                <span>{baseCurrency.target} equivalent {baseCurrency.controls[index]}</span>
+                              )}
+                              <span>Observed records {row.lineCount}</span>
+                              {'expected' in row && <span>Expected records {row.expected}</span>}
+                              {'exceptions' in row && <span>Exceptions {row.exceptions}</span>}
+                            </dd>
+                          </div>
+                        );
                       })}
-                    </tbody>
-                  </ControlTable>
+                    </dl>
+                    <ControlTable label="Portfolio control table">
+                      <caption>Portfolio billing control totals</caption>
+                      <thead>
+                        <tr>
+                          {portfolio.source==='all' && <th>Billing source</th>}
+                          <th>Currency</th>
+                          <th>Boundary</th>
+                          {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Expected records</th>}
+                          <th>Observed records</th>
+                          <th>Amount</th>
+                          {baseCurrency?.available && <th>{baseCurrency.target} equivalent</th>}
+                          {(portfolio.source==='all' || portfolio.source in reconciliationGrants) && <th>Exceptions</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {portfolio.controls.map((x, index) => {
+                          const billingSource = 'billingSource' in x ? x.billingSource : null;
+                          return <tr key={`${billingSource}/${x.currency}/${x.boundary}`}>
+                            {billingSource && <td>{billingSourceLabel[billingSource]}</td>}
+                            <td>{x.currency}</td>
+                            <th scope="row">{stateLabel(x.boundary)}</th>
+                            {'expected' in x ? <td>{x.expected}</td> : billingSource && <td>—</td>}
+                            <td>{x.lineCount}</td>
+                            <td>{formatNativeAmount(x.currency, x.amount)}</td>
+                            {baseCurrency?.available && <td>{baseCurrency.controls[index]}</td>}
+                            {'exceptions' in x ? <td>{x.exceptions}</td> : billingSource && <td>—</td>}
+                          </tr>;
+                        })}
+                      </tbody>
+                    </ControlTable>
+                  </div>
                   {portfolio.totals.length > 0 && (
                     <ul aria-label="Portfolio register states" className="billing-totals">
                       {portfolio.totals.map((x, index) => {

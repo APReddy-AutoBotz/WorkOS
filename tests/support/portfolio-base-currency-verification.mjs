@@ -121,6 +121,24 @@ export async function verifyPortfolioBaseCurrency({pool, apiRequest, executive, 
     assert.equal(loaded.status(), 200, await loaded.text());
     const table = report.getByRole('table', {name:'Portfolio billing control totals'});
     await table.getByRole('columnheader', {name:'USD equivalent'}).waitFor();
+    const desktop = page.viewportSize();
+    const wideRows = await table.locator('tbody tr').evaluateAll(rows =>
+      rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+    assert.equal(wideRows.length, latest.body.controls.length);
+    await page.setViewportSize({width:320,height:900});
+    const compact = report.locator('dl[aria-label="Portfolio billing control totals"]');
+    await compact.waitFor();
+    assert.equal(await table.count(), 0);
+    const narrowRows = await compact.locator(':scope > div').evaluateAll(rows =>
+      rows.map(row => [row.querySelector('dt').textContent, ...Array.from(row.querySelector('dd').children, el => el.textContent)]));
+    assert.deepEqual(narrowRows, wideRows.map(([source, currency, boundary, expected, observed, amount, equivalent, exceptions]) => [
+      source + boundary, currency + ' ' + amount, 'USD equivalent ' + equivalent, 'Observed records ' + observed,
+      ...(expected === '—' ? [] : ['Expected records ' + expected]),
+      ...(exceptions === '—' ? [] : ['Exceptions ' + exceptions]),
+    ]));
+    assert.ok(await compact.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+    await page.setViewportSize(desktop);
+    await table.waitFor();
     await report.getByText('Rate evidence', {exact:true}).click();
     await report.getByText(/Revision 2 · Revised synthetic portfolio rate bulletin/).waitFor();
     await report.getByLabel('Portfolio export reason').fill('Verify converted amounts and rate revision');

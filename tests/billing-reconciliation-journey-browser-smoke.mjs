@@ -1641,7 +1641,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.deepEqual(portfolio.totals, reconciliation.totals);
           await reconUi.getByRole('rowheader', { name: 'manually confirmed line' }).waitFor();
           const desktop = requester.p.viewportSize();
-          for (const width of [1440, 1280, 768, 375]) {
+          const totalsPane = reconUi.getByRole('region', {name: 'Portfolio control table'});
+          const wide = reconUi.getByRole('checkbox', {name: 'Use wide table'});
+          const compact = reconUi.locator('dl[aria-label="Portfolio billing control totals"]');
+          const expectedRows = await totalsPane.locator('tbody tr').evaluateAll(rows =>
+            rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+          assert.equal(expectedRows.length, portfolio.controls.length);
+          for (const width of [1440, 1280, 768, 320, 375]) {
             await requester.p.setViewportSize({width, height: 900});
             assert.ok(await reconUi.evaluate(el =>
               el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width <= innerWidth
@@ -1652,9 +1658,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               assert.ok(cards.length >= 5);
               assert.equal(new Set(cards.slice(0, 5)).size, width === 1440 ? 1 : 5);
             }
+            if (width <= 375) {
+              assert.ok(await compact.isVisible() && await wide.isVisible());
+              assert.equal(await totalsPane.count(), 0);
+              assert.deepEqual(await compact.locator('dt').allTextContents(), expectedRows.map(row => row[1]));
+              assert.deepEqual(await compact.locator('dd strong').allTextContents(),
+                expectedRows.map(([currency,,, amount]) => currency + ' ' + amount));
+              assert.deepEqual(await compact.locator('dd span').allTextContents(),
+                expectedRows.map(row => 'Observed records ' + row[2]));
+              assert.ok(await compact.evaluate(el => [el, ...el.querySelectorAll('dt,dd,strong,span')].every(
+                node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth)));
+            } else if (width >= 1280) {
+              assert.ok(await totalsPane.isVisible() && !await compact.isVisible() && !await wide.isVisible());
+            }
           }
-          const totalsPane = reconUi.getByRole('region', {name: 'Portfolio control table'});
           await loadPortfolio.focus();
+          await requester.p.keyboard.press('Tab');
+          assert.ok(await wide.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'));
+          await requester.p.keyboard.press('Space');
+          assert.ok(await wide.isChecked() && !await compact.isVisible());
           await requester.p.keyboard.press('Tab');
           assert.ok(await totalsPane.evaluate(el =>
             el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'
