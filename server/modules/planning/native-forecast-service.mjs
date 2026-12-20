@@ -2,7 +2,7 @@ import {calculateNativeForecast,nativeCheckpoint,validNativeThresholds,NATIVE_FO
 import {distributeFixedHours} from '../../../shared/assignment-version.mjs';
 import {capacityDateCount,shiftCapacityDate,multiplyCapacity} from '../../../shared/worker-capacity.mjs';
 import {canonicalHours,sumHours} from '../../../shared/work-hours.mjs';
-import {calculateScopedCapacity,capacityCanonical,capacityHash} from './worker-capacity-service.mjs';
+import {calculateScopedCapacity,calculateScopedCapacitySeries,capacityCanonical,capacityHash} from './worker-capacity-service.mjs';
 import {resolveProjectDate} from '../work-capture/assignment-work-policy.mjs';
 const limit=1000;
 // Only dated operating authority is loaded. No rates, prices, comments or private
@@ -94,14 +94,26 @@ export async function loadScopedPlannedInputs(c,req,employeeId,startsOn,endsOn,b
 }
 
 export const calculateScopedNativeForecast=async(c,req,employeeId,startsOn,endsOn,months,buildEmployeeScopeWhere,buildProjectScopeWhere)=>{
- const capacities=[];let worker;const capacityInputs=[];
- for(let i=0;i<=months;i++){const date=nativeCheckpoint(startsOn,i),v=await calculateScopedCapacity(c,req,employeeId,date,date,buildEmployeeScopeWhere);worker=v.worker;capacityInputs.push(JSON.parse(v.inputCanonical));const day=v.result.days[0],profile=v.sources.profiles.find(p=>p.id===day.sourceRefs.profileId);capacities.push({status:v.result.status,eligible:day.reasonCodes.includes('WORKER_INACTIVE')?false:typeof profile?.definition.utilizationEligible==='boolean'?profile.definition.utilizationEligible:null,totals:v.result.totals,sourceToken:v.result.sourceToken,reasonCodes:v.result.reasonCodes});}
+ const dates=Array.from({length:months+1},(_,i)=>nativeCheckpoint(startsOn,i));
+ const {period,checkpoints}=await calculateScopedCapacitySeries(c,req,employeeId,startsOn,endsOn,dates,buildEmployeeScopeWhere);
+ const {worker}=period;
+ const capacityInputs=checkpoints.map(v=>JSON.parse(v.inputCanonical));
+ const capacities=checkpoints.map(({result,sources})=>{
+   const day=result.days[0];
+   const profile=sources.profiles.find(p=>p.id===day.sourceRefs.profileId);
+   const eligible=day.reasonCodes.includes('WORKER_INACTIVE')?false:
+     typeof profile?.definition.utilizationEligible==='boolean'?profile.definition.utilizationEligible:null;
+   return {status:result.status,eligible,totals:result.totals,sourceToken:result.sourceToken,reasonCodes:result.reasonCodes};
+ });
  const {rows,projects,sourceReason}=await loadScopedPlannedInputs(c,req,employeeId,startsOn,endsOn,buildProjectScopeWhere);
  const settings=(await c.query("select key,value from system_settings where key=any($1::text[]) order by key",[['benchThreshold','utilizationThresholdLow','utilizationThresholdHigh']])).rows;
  let thresholds=null;try{const values=Object.fromEntries(settings.map(s=>[s.key,s.value])),t={bench:canonicalHours(values.benchThreshold),low:canonicalHours(values.utilizationThresholdLow),high:canonicalHours(values.utilizationThresholdHigh)};if(validNativeThresholds(t))thresholds=t;}catch{/* Absent/invalid buyer values never receive fallback thresholds. */}
  const assignments=sourceReason?null:rows.map(a=>({id:a.id,projectId:a.project_id,projectCode:a.project_code,projectName:a.name,revision:a.revision,versionId:a.version_id,sequence:a.sequence,quantityUnit:'percentage',quantityExact:a.percentage,startsOn:a.start_date,endsOn:a.end_date,status:a.status,states:capacities.map((_,i)=>a.version_id&&a.source_revision!==a.revision?'unavailable':forecastProjectState(projects.loaded.find(v=>v.project.id===a.project_id),nativeCheckpoint(startsOn,i)))}));
  const result=calculateNativeForecast({employeeId,startsOn,endsOn,months,thresholds,assignments,capacities,sourceReason});
- const plan=await calculatePlannedLoad(sourceReason?[]:rows,result,new Map(projects.loaded.map(p=>[p.project.id,p])),(from,to)=>calculateScopedCapacity(c,req,employeeId,from,to,buildEmployeeScopeWhere));
+ // Fixed-hour assignments can extend outside the forecast. Keep their full range and chunk boundaries.
+ const readCapacity=(from,to)=>from===startsOn&&to===endsOn
+   ?period:calculateScopedCapacity(c,req,employeeId,from,to,buildEmployeeScopeWhere);
+ const plan=await calculatePlannedLoad(sourceReason?[]:rows,result,new Map(projects.loaded.map(p=>[p.project.id,p])),readCapacity);
  const inputCanonical=capacityCanonical({calculationVersion:NATIVE_FORECAST_VERSION,organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,employeeId,startsOn,endsOn,months,capacityInputs,fixedRangeCapacityTokens:plan.capacityTokens,rows:sourceReason?null:rows,projectAuthority:sourceReason?null:projects.source,settings,sourceReason}),observed=(await c.query("select to_char(clock_timestamp()at time zone'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')observed")).rows[0].observed;
  return{worker,inputCanonical,periodLoad:plan.periodLoad,plannedHours:plan.plannedHours,fixedTotals:plan.fixedTotals,result:{...result,sourceToken:capacityHash(inputCanonical),observedAt:observed}};
 };

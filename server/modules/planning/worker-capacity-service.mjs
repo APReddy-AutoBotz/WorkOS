@@ -49,9 +49,42 @@ export const loadCapacitySources=async(client,req,worker,startsOn,endsOn)=>
  (await loadCapacitySourceBatch(client,req,[worker],startsOn,endsOn)).get(worker.id);
 export const calculateScopedCapacity=async(client,req,workerId,startsOn,endsOn,buildEmployeeScopeWhere)=>{
  const worker=await scopedCapacityWorker(client,req,workerId,buildEmployeeScopeWhere);if(!validCapacityRange(startsOn,endsOn))capacityFailure('WORKER_CAPACITY_RANGE_INVALID','Choose at most366 valid business dates.',400);
- const sources=await loadCapacitySources(client,req,worker,startsOn,endsOn),result=calculateWorkerCapacity(sources,startsOn,endsOn),inputCanonical=capacityCanonical({calculationVersion:WORKER_CAPACITY_VERSION,organizationId:req.organizationScope.organizationId,legalEntityId:req.organizationScope.legalEntityId,startsOn,endsOn,sources}),sourceToken=capacityHash(inputCanonical);
- return{worker,sources,inputCanonical,result:{...result,sourceToken}};
+ const sources=await loadCapacitySources(client,req,worker,startsOn,endsOn);
+ return resolveScopedCapacity(req,worker,sources,startsOn,endsOn);
 };
+function resolveScopedCapacity(req,worker,sources,startsOn,endsOn) {
+ const result=calculateWorkerCapacity(sources,startsOn,endsOn);
+ const inputCanonical=capacityCanonical({
+   calculationVersion:WORKER_CAPACITY_VERSION,organizationId:req.organizationScope.organizationId,
+   legalEntityId:req.organizationScope.legalEntityId,startsOn,endsOn,sources,
+ });
+ return {worker,sources,inputCanonical,result:{...result,sourceToken:capacityHash(inputCanonical)}};
+}
+
+// Within one repeatable-read forecast, reproduce the sources of each single-date
+// query. A capped period may omit rows needed on a particular day.
+export async function calculateScopedCapacitySeries(client,req,workerId,startsOn,endsOn,dates,buildEmployeeScopeWhere) {
+ const read=(from,to)=>calculateScopedCapacity(client,req,workerId,from,to,buildEmployeeScopeWhere);
+ const period=await read(startsOn,endsOn);
+ const {worker,sources}=period;
+ const checkpoints=[];
+ for(const date of dates){
+   if(!validCapacityRange(date,date)||date<startsOn||date>endsOn)
+     capacityFailure('WORKER_CAPACITY_RANGE_INVALID','Choose a checkpoint within the forecast period.',400);
+   if(sources.limitExceeded){
+     checkpoints.push(await read(date,date));
+     continue;
+   }
+   const daily={
+     ...sources,
+     profiles:sources.profiles.filter(p=>p.effectiveFrom<=date),
+     holidays:sources.holidays.filter(h=>h.holidayDate===date),
+     approvedAbsences:sources.approvedAbsences.filter(a=>a.startsOn<=date&&a.endsOn>=date),
+   };
+   checkpoints.push(resolveScopedCapacity(req,worker,daily,date,date));
+ }
+ return {period,checkpoints};
+}
 export const capacitySummary=result=>({calculationVersion:result.calculationVersion,employeeId:result.employeeId,startsOn:result.startsOn,endsOn:result.endsOn,status:result.status,totals:result.totals,sourceToken:result.sourceToken,profileIds:result.profileIds,reasonCodes:result.reasonCodes});
 export const demandCandidateCapacity=async(client,req,workerId,startsOn,endsOn,buildEmployeeScopeWhere)=>{
  if(!validCapacityRange(startsOn,endsOn))return{calculationVersion:WORKER_CAPACITY_VERSION,employeeId:workerId,startsOn,endsOn,status:'unavailable',totals:{scheduledHoursExact:null,holidayReductionHoursExact:null,leaveReductionHoursExact:null,availableHoursExact:null,eligibleHoursExact:null},sourceToken:capacityHash({workerId,startsOn,endsOn,reason:'CAPACITY_RANGE_UNAVAILABLE'}),profileIds:[],reasonCodes:['CAPACITY_RANGE_UNAVAILABLE']};
