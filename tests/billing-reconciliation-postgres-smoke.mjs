@@ -925,13 +925,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         end: availableReport.items[0].eligibleOn,
         source: 'time_and_materials',
       };
-      const inspectedPortfolio = ok(
+      const inspectPortfolio = async () => ok(
         await request(
           route +
             '/reconciliation/portfolio?' +
             new URLSearchParams({ ...portfolioFilter, forExport: 'true' }),
         ),
       );
+      const inspectedPortfolio = await inspectPortfolio();
       assert.equal(inspectedPortfolio.aging.maxAgeDays, 0);
       assert.deepEqual(inspectedPortfolio.aging.signals.map(signal => signal.itemId),
         portfolioFilter.start < inspectedPortfolio.aging.asOf ? [itemId] : []);
@@ -1000,10 +1001,30 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       await pool.query(
         "create function synthetic_report_audit_failure() returns trigger language plpgsql as $$begin if new.module='Reports' and new.action in ('Export T&M Billing Reconciliation','Export Portfolio Billing Reconciliation') then raise exception 'Synthetic report audit refusal';end if;return new;end$$;create trigger synthetic_report_audit_failure before insert on audit_logs for each row execute function synthetic_report_audit_failure()",
       );
-      const failedPortfolio = await request(route + '/reconciliation/portfolio/exports', {
+      const attemptPortfolio = (body) => request(route + '/reconciliation/portfolio/exports', {
         method: 'POST',
-        body: originalPortfolioCommand,
+        body,
       });
+      let failedPortfolio = await attemptPortfolio(originalPortfolioCommand);
+      // Aging is part of the snapshot. At UTC midnight the stale check can
+      // reject the original preview before the synthetic audit trigger runs.
+      if (failedPortfolio.status === 409) {
+        assert.equal(failedPortfolio.body.error.code, 'BILLING_REPORT_STALE');
+        assert.equal(failedPortfolio.body.csv, undefined);
+        const refreshed = await inspectPortfolio();
+        assert.equal(refreshed.aging.asOf, shift(inspectedPortfolio.aging.asOf, 1));
+        assert.equal(refreshed.aging.maxAgeDays, 0);
+        assert.deepEqual(refreshed.aging.signals.map(signal => signal.itemId), [itemId]);
+        assert.equal(refreshed.ownerKey, inspectedPortfolio.ownerKey);
+        assert.deepEqual(refreshed.controls, inspectedPortfolio.controls);
+        assert.deepEqual(refreshed.totals, inspectedPortfolio.totals);
+        assert.equal(refreshed.exceptionCount, 0);
+        assert.notEqual(refreshed.reportToken, inspectedPortfolio.reportToken);
+        failedPortfolio = await attemptPortfolio({
+          ...originalPortfolioCommand,
+          expectedReportToken: refreshed.reportToken,
+        });
+      }
       assert.equal(failedPortfolio.status, 503);
       assert.equal(failedPortfolio.body.csv, undefined);
       assert.equal(
