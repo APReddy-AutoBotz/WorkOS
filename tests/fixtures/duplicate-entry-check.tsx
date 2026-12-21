@@ -8,7 +8,7 @@ const Journey=()=>{
  const [view,setView]=useState('work');
  return <><main className="mx-auto max-w-7xl p-5">
   <nav aria-label="Synthetic identical-entry navigation"><button onClick={()=>setView('work')}>Enter work</button><button onClick={()=>setView('review')}>Review work</button></nav>
-  {view==='work'?<MyTimesheet/>:<TimesheetApproval/>}
+  {view==='work'?<MyTimesheet initialLayout="detailed"/>:<TimesheetApproval/>}
  </main></>;
 };
 renderRoutedFixture(<Journey/>);

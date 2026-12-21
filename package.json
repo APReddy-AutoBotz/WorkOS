@@ -211,7 +211,7 @@
     "test:work-category": "node --import tsx tests/work-category-smoke.mjs",
     "test:work-category-postgres": "node tests/work-category-postgres-smoke.mjs",
     "test:work-category-service": "node --import tsx tests/work-category-service-smoke.mjs",
-    "test:work-category-journey": "node tests/work-category-journey-browser-smoke.mjs",
+    "test:work-category-journey": "node --import tsx --test tests/work-entry-plan-smoke.mjs && node tests/work-entry-browser-smoke.mjs && node tests/work-category-journey-browser-smoke.mjs",
     "test:actual-work": "node --import tsx tests/actual-work-smoke.mjs",
     "test:actual-work-service": "node --import tsx tests/actual-work-service-smoke.mjs",
     "test:actual-work-postgres": "node tests/actual-work-postgres-smoke.mjs",

@@ -1,0 +1,155 @@
+import {useEffect, useRef, useState} from 'react';
+import {MessageSquare, Plus, Trash2} from 'lucide-react';
+import {sumHours} from '../../shared/work-hours.mjs';
+import {captureCellHours, captureCellPresent} from '../services/workCaptureGrid';
+import {onDate,type Target} from '../services/workEntryPlan';
+import type {AssignedWork} from '../services/weeklyAssistant';
+import type {CategoryDay} from '../services/workCategories';
+import type {WorkType} from '../types';
+import {termTitle} from '../config/terminology';
+import {AddWorkTime, type TimeAddition} from './AddWorkTime';
+
+type Row = {
+  id: string; projectId?: string; projectName?: string; workType: WorkType; clientName?: string;
+  category?: string; categoryLabels?: string[]; categoryCodes?: string[];
+  hours: number[]; exactHours: string[]; sourceIdentityRecorded?: boolean[]; remarks: string[];
+  workReferences?: string[]; evidenceUrls?: string[]; billables?: boolean[]; billable: boolean;
+};
+type Cell = {row:Row; day:number; hours:string; name:string; activity:string};
+type Props = {
+  rows: Row[]; drafts: Record<string,string>; projects: AssignedWork[]; catalogs: CategoryDay[];
+  today: string; days: number[]; disabled: boolean; opening: boolean; total: string;
+  totals: string[]; save: () => void; submit: () => void; canSave: boolean; dirty:boolean;
+  details: (button: HTMLButtonElement,id:string,day:number) => void;
+  remove: (id:string,day:number) => void; change: (id:string,day:number,value:string) => void;
+  apply: (entry:TimeAddition) => void; selectDay: (day:number) => void;
+  invalid: boolean; editable: boolean; reviewable: boolean; advanced: () => void;
+};
+
+function ReviewWeek({labels,totals,total,confirm,close}:{
+  labels:string[];totals:string[];total:string;confirm:()=>void;close:()=>void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(()=>{const el=dialog.current!;el.showModal();return ()=>el.close();},[]);
+  return <dialog ref={dialog} aria-label="Review week" onCancel={close}
+    className="fixed inset-0 m-auto max-h-[90dvh] w-[min(28rem,94vw)] overflow-auto rounded-2xl bg-white p-5 text-body backdrop:bg-black/40">
+    <h2 className="text-xl font-semibold text-heading">Review week · {total}h</h2>
+    <p className="my-3">Submitting sends the entire week for approval.</p>
+    {labels.map((label,i)=><div key={label} className="flex justify-between gap-2 border-t border-border-light py-2">
+      {label}<strong>{totals[i]}h</strong></div>)}
+    <div className="mt-4 flex flex-wrap justify-end gap-3">
+      <button onClick={close} className="btn-secondary min-h-11 px-3">Back</button>
+      <button className="entry-submit" onClick={confirm}>Submit for Approval</button>
+    </div>
+  </dialog>;
+}
+
+export function WorklogEntries(p:Props) {
+  const [adding,setAdding] = useState<{days:number[];initial?:Target}>();
+  const [review,setReview] = useState(false);
+  const [removing,setRemoving] = useState<string>();
+  const daily = p.days.length === 1;
+  const labels = p.catalogs.map(c=>new Date(c.date+'T00:00:00Z').toLocaleDateString('en-GB',
+    {weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}));
+  // Group matching activities for display only. Preserve independent evidence,
+  // duplicate same-day records, source identities and each original row ID.
+  const groups = new Map<string,Cell[][]>();
+  for (const row of p.rows) for (const day of p.days) {
+    if (!captureCellPresent(row,day,p.drafts) && p.drafts[row.id+':'+day] === undefined) continue;
+    const project = p.projects.find(a=>a.id===row.projectId);
+    const activity = row.categoryLabels?.[day] || row.category || '';
+    const name = row.projectName || project?.name || row.clientName || activity ||
+      (row.workType==='Project Work' ? termTitle('project')+' unavailable' : 'Unassigned work');
+    const key = JSON.stringify([row.workType,row.projectId,name,row.categoryCodes?.[day],activity,row.billables?.[day]??row.billable]);
+    const lines = groups.get(key) ?? [];
+    let line = lines.find(l=>!l.some(c=>c.day===day));
+    if (!line) {line=[];lines.push(line);}
+    line.push({day,row,name,activity,hours:captureCellHours(row,day,p.drafts)});
+    groups.set(key,lines);
+  }
+  const lines = [...groups.values()].flat();
+  const cell = ({day,row,hours,name}:Cell) => {
+    const id = row.id+':'+day;
+    const saved = row.sourceIdentityRecorded?.[day];
+    const more = row.remarks[day] || row.workReferences?.[day] || row.evidenceUrls?.[day];
+    const valid = row.workType !== 'Project Work' || onDate(p.projects,row.projectId,p.catalogs[day].date).length;
+    return <div className="flex min-w-0 flex-wrap items-center gap-1 py-1">
+      <input className="entry-control w-[5rem] flex-1 px-1 text-center font-semibold tabular-nums read-only:bg-bg-secondary"
+        aria-label={name+' hours for '+labels[day]} inputMode="decimal" value={p.drafts[id] ?? hours} onFocus={event=>event.currentTarget.select()}
+        readOnly={!p.editable || !!saved} onChange={event=>p.change(row.id,day,event.target.value)}/>
+      {p.editable && <button aria-label={'Details for '+name+' on '+labels[day]} title={more || 'Edit details'}
+        className={'min-h-10 px-1 '+(more?'text-primary-strong':'text-body')}
+        onClick={event=>p.details(event.currentTarget,row.id,day)}><MessageSquare size={16}/></button>}
+      {daily && p.editable && !saved && <button className="min-h-10 px-1" aria-label={(removing===id?'Confirm removal of ':'Remove ')+name}
+        onClick={()=>{if (removing===id) {p.remove(row.id,day);setRemoving(undefined);} else setRemoving(id);}}>
+        {removing===id?'Confirm removal':<Trash2 size={15}/>}</button>}
+      {!valid && <small className="w-full">Check assignment in detailed editor.</small>}
+      {saved && <small>Source linked</small>}
+    </div>;
+  };
+  const title = (c:Cell) => <div className="min-w-0">
+    <strong className="text-heading">{c.name}</strong>
+    {c.activity && c.activity !== c.name && <span className="block text-xs">{c.activity}</span>}
+    {c.row.workType==='Project Work' && <span className="block text-xs font-medium text-primary-strong">
+      {(c.row.billables?.[c.day]??c.row.billable) ? 'Billing requested' : 'No billing requested'}
+    </span>}
+  </div>;
+  return <section aria-label="Time entries" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
+    {daily && <div className="grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
+      {labels.map((label,i)=><button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}
+        onClick={()=>p.selectDay(i)} className="min-w-0 border-b-2 border-transparent px-1 py-3 text-xs aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary-strong sm:text-sm">
+        {label.replace(/ [A-Za-z]+$/,'')}<strong className="mt-1 block tabular-nums">{p.totals[i]}h</strong>
+      </button>)}
+    </div>}
+    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <h2 className="font-semibold text-heading">{daily?labels[p.days[0]]+' · '+p.totals[p.days[0]]+'h':'Weekly hours'}</h2>
+      {p.editable && <button className="entry-add text-primary-strong" disabled={p.invalid || p.disabled || !p.days.some(i=>p.catalogs[i].date<=p.today)}
+        onClick={()=>setAdding({days:p.days})}><Plus size={16}/>Add time</button>}
+    </div>
+    {!lines.length ? <p className="border-t border-border-light px-4 py-6">No time recorded for this {daily?'day':'week'}.</p> :
+      daily ? lines.map(([c])=><div key={c.row.id} className="flex flex-wrap items-center gap-4 border-t border-border-light p-4">
+        <div className="min-w-0 flex-[1_1_12rem]">{title(c)}</div>
+        <div className="min-w-0 flex-[1_1_14rem] whitespace-pre-wrap">{c.row.remarks[c.day]}
+          <span className="block text-xs">{c.row.workReferences?.[c.day]}</span></div>
+        <div className="w-44 max-w-full">{cell(c)}</div>
+      </div>) :
+      <div className="overflow-x-auto" tabIndex={0} aria-label="Weekly entries">
+        <table className="w-full min-w-[62rem] table-fixed text-left tabular-nums">
+          <thead className="bg-bg-secondary text-xs"><tr><th className="w-48 px-4 py-3">Assignment or activity</th>
+            {labels.map(label=><th className="px-1" key={label}>{label}</th>)}<th className="w-20">Total</th></tr></thead>
+          <tbody>{lines.map(line=><tr key={line[0].row.id+':'+line[0].day} className="border-t border-border-light">
+            <td className="sticky left-0 bg-white px-4 py-3">{title(line[0])}</td>
+            {p.days.map(day=>{
+              const item = line.find(c=>c.day===day);
+              const {row,name} = line[0];
+              const date = p.catalogs[day].date;
+              const project = onDate(p.projects,row.projectId,date)[0];
+              const add = p.editable && !p.invalid && date <= p.today && project;
+              return <td className="px-1 py-2" key={day}>{item ? cell(item) : add ?
+                <button aria-label={'Add time to '+name+' on '+labels[day]}
+                  className="min-h-11 w-full rounded-lg border border-dashed border-border-light hover:bg-primary-soft"
+                  onClick={()=>setAdding({days:[day],initial:{type:'Project Work',projectId:project.id,label:project.name,code:project.code}})}>
+                  <Plus size={15} className="mx-auto"/>
+                </button> : '–'}</td>;
+            })}
+            <td className="font-semibold">{sumHours(line.map(c=>c.hours))}h</td>
+          </tr>)}</tbody>
+          <tfoot className="bg-bg-secondary font-semibold"><tr><th className="px-4 py-3">Total hours</th>
+            {p.totals.map((t,i)=><td key={i}>{t}h</td>)}<td>{p.total}h</td></tr></tfoot>
+        </table>
+      </div>}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light bg-bg-secondary p-4">
+      <div><button className="min-h-8 font-medium text-heading underline" disabled={p.disabled} onClick={p.advanced}>Detailed editor</button>
+        <p className="text-xs">Change assignments and categories, manage sources or use quick entry.</p></div>
+      {p.editable && <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs">{p.dirty?'Unsaved changes · ':''}Entire week · {p.total}h</span>
+        <button className={p.opening?'entry-submit':'entry-add'} disabled={!p.canSave} onClick={p.save}>Save Draft</button>
+        {!p.opening && <button className="entry-submit" disabled={!p.canSave || !p.reviewable} onClick={()=>setReview(true)}>Review week</button>}
+      </div>}
+    </div>
+    {adding && p.editable && <AddWorkTime projects={p.projects} catalogs={p.catalogs} today={p.today} days={adding.days} initial={adding.initial}
+      labels={labels} currentHours={p.totals} apply={entry=>{p.apply(entry);setAdding(undefined);}} close={()=>setAdding(undefined)}/>}
+    {review && p.editable && <ReviewWeek labels={labels} totals={p.totals} total={p.total}
+      close={()=>setReview(false)} confirm={()=>{setReview(false);p.submit();}}/>}
+  </section>;
+}

@@ -68,3 +68,9 @@ Negative:
 ## Migration and rollback
 
 Historical timesheets remain readable and map to neutral work periods/entries. State and approval evidence are reconciled. Compatibility paths remain until role journeys and utilization totals match; rollback does not delete migrated history.
+
+## Assignment and activity selection
+
+Day and Week share one draft. Add time lists assignments by their actual names and codes. The employee chooses an activity separately from the active catalog for the dates, work context and assignment. An assignment name never determines the activity or billing request. An internal project can use any permitted activity. Client support may be requested as billable or left unbilled when a buyer-defined project activity permits that choice. Work without an assignment cannot request billing.
+
+Weekly additions preview the affected days and hours before changing the draft. Incompatible dates must be entered separately. Different notes, references, categories and billing choices stay distinct. The detailed editor remains available for source identity, evidence, reassignment and correction. The server rechecks dates, eligibility, category and billing constraints on save.

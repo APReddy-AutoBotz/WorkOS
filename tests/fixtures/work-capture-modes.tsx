@@ -15,7 +15,7 @@ const Journey = () => {
     </nav>
     <Routes>
       <Route path="/capture-settings" element={<WorkCaptureModesEditor/>}/>
-      <Route path="*" element={<MyTimesheet/>}/>
+      <Route path="*" element={<MyTimesheet initialLayout="detailed"/>}/>
     </Routes>
   </main>;
 };

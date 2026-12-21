@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+import {startFixtureServer} from './support/compiled-fixture-server.mjs';
+import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
+import {seedCategory,categoryDefinition} from './support/work-category-test.mjs';
+
+const root=fileURLToPath(new URL('../',import.meta.url));
+await withCommercialDatabase(async({pool,databaseUrl})=>{
+  await migrateCommercialDatabase(pool);
+  const {identities,today}=await seedCategory(pool);
+  await withCommercialApi({databaseUrl,identities},async({baseUrl:apiUrl,request,tokenFor})=>{
+    const setup=async(path,body)=>{
+      const r=await request(path,{method:'POST',body});
+      assert.ok([200,201].includes(r.status),JSON.stringify(r.body));
+    };
+    await setup('/api/allocations',{employee_id:f.ownerId,project_id:f.projectId,percentage:20,start_date:today,end_date:today,billable:true,status:'Active'});
+    await setup('/api/v1/work-capture-modes/settings',{expectedLatestId:null,enabledModes:['daily','weekly']});
+    await setup('/api/v1/work-categories/catalogs',{expectedLatestId:null,effectiveFrom:today,reason:'Synthetic employee activity choices',
+      definition:{enabled:true,categories:[
+        categoryDefinition('SERVICE','buyer_defined',['project'],{billability:'project_bound',label:'Priority support'}),
+        categoryDefinition('PRODUCT','internal_delivery',['none','project'],{label:'Internal tooling'}),
+        categoryDefinition('OPS','buyer_defined',['none'],{label:'Lab maintenance'}),
+      ]}});
+    const server=await startFixtureServer({root,fixtures:['work-category'],apiUrl,publicEnv:{VITE_APP_MODE:'production',VITE_ALLOW_TEST_FALLBACK:'false'}});
+    let browser;
+    try {
+      browser=await chromium.launch();
+      const page=await browser.newPage({viewport:{width:1280,height:900}});
+      page.setDefaultTimeout(12000);
+      const errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      await page.addInitScript(({session,scope,token})=>{
+        sessionStorage.setItem('workos_session',JSON.stringify(session));
+        sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+        sessionStorage.setItem('workos_api_token',token);
+      },{session:{id:f.ownerId,employeeId:identities.reader.employeeId,name:'Synthetic worker',role:'Employee',permissionRole:'Employee',
+        permissions:['timesheets.submit','projects.view','employees.view']},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.reader)});
+      const button=name=>page.getByRole('button',{name,exact:true});
+      const dialog=page.getByRole('dialog',{name:'Add time'});
+      const save=async()=>{
+        const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
+        await button('Save Draft').click();
+        const result=await response;
+        assert.equal(result.status(),200,await result.text());
+        await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
+      };
+      const start=async()=>{
+        await button('Add time').click();
+        await button('Show assignments').click();
+        const options=dialog.getByRole('listbox');
+        assert.doesNotMatch(await options.innerText(),/Training|Non-billable client work|Priority support/);
+      };
+      const finish=async(note)=>{
+        await dialog.getByLabel('Note (optional)').fill(note);
+        await dialog.getByRole('button',{name:'Add time',exact:true}).click();
+        await dialog.waitFor({state:'hidden'});
+      };
+      await page.goto(server.url+'/tests/fixtures/work-category.html');
+      await button('Day').click();
+      await start();
+      await dialog.getByRole('option',{name:'Work without a client or assignment'}).click();
+      const category=dialog.getByLabel('Activity category');
+      assert.equal(await category.locator('option[value=SERVICE]').count(),0);
+      await category.selectOption('PRODUCT');
+      await dialog.getByLabel(/^Add hours for/).fill('1.25');
+      await finish('Improved the internal reporting tool');
+      await start();
+      const search=dialog.getByRole('combobox',{name:/or work type/});
+      await search.fill('legacy delivery');
+      await search.press('Enter');
+      await dialog.getByLabel(/^Add hours for/).fill('2');
+      await category.selectOption('SERVICE');
+      await dialog.getByRole('checkbox').check();
+      await finish('Covered the contracted support window');
+      await save();
+      await button('Week').click();
+      await start();
+      await dialog.getByRole('option',{name:/legacy delivery/}).click();
+      await dialog.locator('input[inputmode=decimal]:enabled').fill('0.75');
+      await category.selectOption('SERVICE');
+      assert.equal(await dialog.getByRole('checkbox').isChecked(),false);
+      await finish('Courtesy follow-up');
+      await save();
+      const stored=(await pool.query('select e.category,e.billable,e.hours from timesheet_entries e join timesheets t on e.timesheet_id=t.id where t.employee_id=$1 and e.work_date=$2 order by e.hours',[f.ownerId,today])).rows;
+      assert.deepEqual(stored.map(r=>[r.category,r.billable,Number(r.hours)]),[
+        ['Priority support',false,0.75],['Internal tooling',false,1.25],['Priority support',true,2],
+      ]);
+      await page.reload();
+      await button('Day').click();
+      await page.getByText('Internal tooling',{exact:true}).first().waitFor();
+      assert.equal(await page.getByText('Priority support',{exact:true}).count(),2);
+      await page.getByText('Billing requested',{exact:true}).waitFor();
+      await page.getByText('No billing requested',{exact:true}).waitFor();
+      await page.getByText('Week total · 4h',{exact:true}).waitFor();
+      if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/day.png',fullPage:true});
+      await button('Week').click();
+      await page.getByRole('table').getByText('4h',{exact:true}).first().waitFor();
+      if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/week.png',fullPage:true});
+      await page.setViewportSize({width:375,height:812});
+      await start();
+      assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await page.keyboard.press('Escape');
+      await button('Cancel').click();
+      await button('Day').click();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert.deepEqual(errors,[]);
+    } finally {
+      await browser?.close();
+      await server.close();
+    }
+  });
+});
+console.log('Buyer-defined activities, both billing requests, reload and narrow layouts passed.');

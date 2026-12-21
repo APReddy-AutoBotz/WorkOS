@@ -11,7 +11,7 @@ const Journey = () => {
       <button onClick={() => setView('work')}>Enter work</button>
       <button onClick={() => setView('policy')}>Configure capture policy</button>
     </nav>
-    {view === 'work' ? <MyTimesheet /> : <WorkCapturePolicyEditor />}
+    {view === 'work' ? <MyTimesheet initialLayout="detailed"/> : <WorkCapturePolicyEditor />}
   </main></>;
 };
 renderRoutedFixture(<Journey />);
