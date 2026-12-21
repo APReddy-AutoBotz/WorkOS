@@ -596,7 +596,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       <PageHeader title={`My ${termTitle('worklog')}`}
         actions={loaded && !teamsPreview && status !== 'Rejected' && (detailed ?
           <button type="button" className="entry-add" disabled={saving} onClick={()=>layout.setDetailed(false)}>Compact editor</button> :
-          <div role="group" aria-label="Capture mode" className="flex rounded-xl border border-border-light bg-white p-1">
+          mode && <div role="group" aria-label="Capture mode" className="flex rounded-xl border border-border-light bg-white p-1">
             {(['daily','weekly'] as const).filter(m=>modes?.enabledModes.includes(m)).map(m=>
               <button key={m} type="button" aria-pressed={mode===m} disabled={saving}
                 className="min-h-10 rounded-lg px-5 font-semibold text-heading aria-pressed:bg-heading aria-pressed:text-white"
@@ -654,7 +654,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         )}
       </section>
       {!detailed && loaded && !mode && <p role="status">No capture modes enabled. Ask an administrator to enable work entry.</p>}
-      {!detailed && loaded && mode && <WorklogEntries
+      {!detailed && loaded && <WorklogEntries
         rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
         today={serverDate} days={visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
         totals={dayTotals} save={handleSaveDraft} submit={handleSubmit} canSave={canSave} dirty={hasEdits()}

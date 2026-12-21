@@ -104,6 +104,22 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button('Cancel').click();
       await button('Day').click();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      // Keep the real saved week, but project an entity without a capture policy.
+      await page.route('**/api/v1/work-capture-modes',async route=>{
+        const response=await route.fetch();
+        await route.fulfill({response,json:{...await response.json(),latestId:null,enabledModes:[]}});
+      });
+      await page.reload();
+      await page.getByText(/No capture modes enabled/).waitFor();
+      const entries=page.getByRole('region',{name:'Time entries'});
+      await entries.getByText('Internal tooling',{exact:true}).first().waitFor();
+      assert.equal(await entries.getByText('Priority support',{exact:true}).count(),2);
+      assert.equal(await entries.getByRole('textbox').count(),3);
+      for (const input of await entries.getByRole('textbox').all()) assert.equal(await input.isEditable(),false);
+      for (const label of ['Day','Week','Add time','Save Draft','Review week']) assert.equal(await button(label).count(),0);
+      await button('Detailed editor').click();
+      await button('Compact editor').click();
+      await entries.getByText('4h',{exact:true}).first().waitFor();
       assert.deepEqual(errors,[]);
     } finally {
       await browser?.close();

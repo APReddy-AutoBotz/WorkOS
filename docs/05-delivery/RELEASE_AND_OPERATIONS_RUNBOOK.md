@@ -3030,7 +3030,7 @@ If the panel reports changed records, finish or cancel the open edit first. Relo
 
 ## Check worklog activity choices
 
-Run npm run test:work-category-journey with the disposable local PostgreSQL and Chromium test setup. Verify both permitted capture modes and the saved activity, hours and billing choice after reload.
+Run npm run test:work-category-journey with the disposable local PostgreSQL and Chromium test setup. Verify both permitted capture modes and the saved activity, hours and billing choice after reload. With no capture policy, confirm saved hours remain visible across the week, the detailed view is reachable and new entry and save actions are unavailable.
 
 For a buyer who needs both paid and courtesy support, use the existing work category settings. Choose a buyer-defined activity with the buyer's own label, project context and project-bound billability. Confirm the assignment and contract permit billing. Permit internal delivery or other buyer activities in project context for assigned internal projects, or in the no-client context for unassigned work. Adopt catalog changes only through the authorized effective-dated process. A missing activity may reflect scope, assignment dates or the effective catalog. Do not change historical records to fill the list.
 
