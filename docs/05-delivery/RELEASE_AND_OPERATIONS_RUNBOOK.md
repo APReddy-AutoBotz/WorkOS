@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Verify a portfolio export across midnight
+
+For a portfolio with aging enabled, preview the report before midnight UTC and request the CSV after the date changes. Expect a stale report warning and no file. Reload the same scope, dates and sources. Compare control totals by currency and check whether another day has brought any items past the threshold. Review changes before requesting a new export.
+
+In a disposable database, run `node tests/billing-reconciliation-postgres-smoke.mjs`. The simulated audit failure must still return HTTP 503 with no CSV or export audit record. A same-day conflict or a second stale response fails this check. Reverting this test and guidance requires no database changes.
+
 ## Recover an open workspace after a release
 
 Before switching builds, keep a signed-in dashboard tab open. After switching, follow **Review data quality** in that tab and open the report in a fresh tab. Repeat in the rollback direction. Serve the target build's entry document and retain the previous build's immutable scripts and styles while older tabs are active. Check that a missing script returns a failure instead of the application document.

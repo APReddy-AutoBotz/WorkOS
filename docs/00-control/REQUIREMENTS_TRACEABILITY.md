@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Portfolio export at the UTC date boundary
+
+WOS-RPT-007 and WOS-INV-007. The [PostgreSQL reconciliation check](../../tests/billing-reconciliation-postgres-smoke.mjs) requires the audit refusal to withhold the CSV and leave no export record. If the preview expires at midnight, it verifies the stale response, next UTC date, aging signal, scope and totals before exercising the same refusal with a fresh preview. See [export verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-portfolio-export-across-midnight).
+
 ## Recovery when a page module is unavailable
 
 WOS-NFR-UX-001/002/005. The [page loader](../../src/config/lazyPage.ts) distinguishes a rejected page import from a render error. The [route error screen](../../src/App.tsx) offers a keyboard-accessible reload for failed imports. The [compiled browser check](../../tests/production-frontend-browser.mjs) exercises a missing file, continued failure and recovery on a narrow display, preserving the sign-out warning without starting authentication. See the [open workspace release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-open-workspace-after-a-release).
