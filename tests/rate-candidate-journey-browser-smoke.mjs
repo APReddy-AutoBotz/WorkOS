@@ -168,6 +168,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const receipt = await body(w);
         assert.equal(receipt.candidate.amount, '12345678901234.1234');
         assert.equal(writes.length, 1);
+        const checkSource = async (area, expected) => {
+          const checkbox = area.getByLabel('Confirm this unapproved candidate', {exact:true});
+          const hint = area.getByText(expected, {exact:true});
+          await hint.waitFor();
+          assert.ok(await hint.getAttribute('id'));
+          assert.equal(await checkbox.getAttribute('aria-describedby'), await hint.getAttribute('id'));
+        };
         const reviewWindow = async (area, width) => {
           const count = writes.length;
           await p.setViewportSize({width, height: 900});
@@ -192,6 +199,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await end.fill(last);
           await area.getByText('Choose an end date on or after the start date.').waitFor();
           assert.ok(!await confirm.isChecked() && await confirm.isDisabled() && await save.isDisabled());
+          await checkSource(area, area === billing ? 'Contract rate · SYN-UI-RATE' : 'Worker cost · SYNTHETIC-COMMERCIAL-LOCAL');
+          const reset = area.getByRole('button', {name:'Start a separate candidate', exact:true});
+          const [first, second] = await Promise.all([save.boundingBox(), reset.boundingBox()]);
+          assert.ok(first && second && second.height >= 44);
+          assert.ok(second.y >= first.y + first.height + 8 || second.x >= first.x + first.width + 8);
           const form = start.locator('xpath=ancestor::fieldset[1]');
           assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
           for (const control of [start, end, save, area.getByLabel('Exact rate amount', {exact:true})]) {
@@ -250,6 +262,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.deepEqual(missing.body.candidates,[]);
         const denied = await request(base + '/candidates?' + mismatchedSource,{identity:ids.denied});
         assert.equal(denied.status,403);
+        await billing.getByLabel('Candidate source', {exact:true}).selectOption('engagement:' + engagement.id);
+        assert.equal(await billing.getByText('Contract rate · SYN-UI-RATE', {exact:true}).count(), 0);
+        w = reply(base + '/candidates');
+        await billing.getByRole('button', {name:'Load candidates', exact:true}).click();
+        await body(w);
+        await checkSource(billing, 'Engagement rate · Synthetic UI engagement');
         await p.getByRole('link', { name: 'Directory', exact: true }).click();
         await p.getByLabel('Directory search', { exact: true }).fill('SYNTHETIC-COMMERCIAL-LOCAL');
         w = reply('/api/v1/workforce-directory');
