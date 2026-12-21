@@ -11,18 +11,20 @@ import {
   type RateCandidate,
   type RateInput,
   type Binding,
-  type RateKind,
 } from '../services/rateCandidates';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Choice = { id: string; label: string; type: 'contract' | 'engagement' };
-type Props = { kind: RateKind; workerId?: string; choices?: Choice[] };
+type Props =
+  | { kind: 'cost'; workerId: string; workerCode: string; choices?: never }
+  | { kind: 'billing'; choices: Choice[]; workerId?: never; workerCode?: never };
 function firstStart(today: string, prior: RateCandidate | null) {
   if (!prior || prior.effectiveTo < today) return today;
   return prior.effectiveTo === '9999-12-31' ? null : shiftCapacityDate(prior.effectiveTo, 1);
 }
 
-export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
+export const RateCandidates = ({ kind, workerId, workerCode, choices = [] }: Props) => {
+  const sourceHint = useId();
   const windowHint = useId();
   const startInput = useRef<HTMLInputElement>(null);
   const [ownerCandidate, setOwnerCandidate] = useState<string | null>(null),
@@ -148,7 +150,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
   };
   const selected =
     kind === 'cost' && workerId
-      ? { type: 'worker' as Binding, id: workerId }
+      ? { type: 'worker' as Binding, id: workerId, label: workerCode }
       : choices.find((x) => x.type + ':' + x.id === selection);
   const sourceId = kind === 'cost' ? workerId : previewSource;
   const load = (starts: string[] = []) => {
@@ -306,7 +308,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
             <>
               <p>Candidate history · Page {pageStarts.length + 1}</p>
               {(truncated || pageStarts.length > 0) && (
-                <nav aria-label="Candidate history pages">
+                <nav aria-label="Candidate history pages" className="flex flex-wrap gap-3">
                   <button type="button" disabled={!pageStarts.length || busy || !!pending || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate}
                     onClick={() => load(pageStarts.slice(0, -1))}>Newer candidates</button>
                   <button type="button" disabled={!truncated || busy || !!pending || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate}
@@ -315,9 +317,14 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
               )}
               <ul className="space-y-3">
                 {rows.map((x) => (
-                  <li key={x.id} className="space-y-2 rounded-lg border border-border-light p-3">
-                    {x.effectiveFrom}–{x.effectiveTo} · {x.currency} {x.amount}/{x.unit} · priority{' '}
-                    {x.priority} · {x.reason}{' '}
+                  <li key={x.id} className="flex flex-wrap items-start gap-3 rounded-lg border border-border-light p-3 [overflow-wrap:anywhere] [&>button]:min-h-11 [&>:not(button)]:w-full">
+                    <div className="space-y-1">
+                      <p className="font-semibold text-heading">
+                        <span className="text-primary-strong">Version {x.sequence}</span> · {x.currency} {x.amount}/{x.unit}
+                      </p>
+                      <p>{x.effectiveFrom}–{x.effectiveTo} · priority {x.priority}</p>
+                      <p>{x.reason}</p>
+                    </div>
                     <button
                       type="button"
                       disabled={
@@ -400,7 +407,7 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                   </li>
                 ))}
               </ul>
-              {write && (
+              {write && selected && (
                 <fieldset className="space-y-3 border-t border-border-light pt-3"
                   disabled={
                     busy || Boolean(pending) || !!ownerCandidate || !!approvalCandidate || !!adoptionCandidate
@@ -511,31 +518,40 @@ export const RateCandidates = ({ kind, workerId, choices = [] }: Props) => {
                       }}
                     />
                   </label>
-                  <label className="flex min-h-11 items-center gap-2">
-                    <input className="size-4 shrink-0 accent-primary" type="checkbox" disabled={!datesReady} checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
-                    Confirm this unapproved candidate
-                  </label>
-                  <button
-                    type="button"
-                    className="btn-primary min-h-11"
-                    onClick={submit}
-                    disabled={
-                      !confirm ||
-                      !datesReady ||
-                      !currency ||
-                      !unit ||
-                      !amount ||
-                      !/^\d+$/.test(priority) ||
-                      !reason
-                    }
-                  >
-                    Record candidate
-                  </button>
-                  {prior && (
-                    <button type="button" onClick={() => selectVersion(null)}>
-                      Start a separate candidate
+                  <div className="rounded-lg border border-border-light bg-primary-soft px-3 py-2">
+                    <p id={sourceHint} className="font-semibold text-heading [overflow-wrap:anywhere]">
+                      <span className="text-primary-strong">
+                        {selected.type === 'worker' ? 'Worker cost' : selected.type === 'contract' ? 'Contract rate' : 'Engagement rate'}
+                      </span> · {selected.label}
+                    </p>
+                    <label className="flex min-h-11 items-center gap-2">
+                      <input className="size-4 shrink-0 accent-primary" type="checkbox" aria-describedby={sourceHint} disabled={!datesReady} checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
+                      Confirm this unapproved candidate
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      className="btn-primary min-h-11"
+                      onClick={submit}
+                      disabled={
+                        !confirm ||
+                        !datesReady ||
+                        !currency ||
+                        !unit ||
+                        !amount ||
+                        !/^\d+$/.test(priority) ||
+                        !reason
+                      }
+                    >
+                      Record candidate
                     </button>
-                  )}
+                    {prior && (
+                      <button type="button" className="min-h-11" onClick={() => selectVersion(null)}>
+                        Start a separate candidate
+                      </button>
+                    )}
+                  </div>
                 </fieldset>
               )}
             </>

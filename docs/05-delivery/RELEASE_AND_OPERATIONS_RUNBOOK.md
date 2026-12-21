@@ -2140,6 +2140,8 @@ Open Workforce directory with the employee viewing permission. Search and paging
 
 ## Commercial rate candidates
 
+Before recording a rate, match the contract number, engagement name or worker code beside the confirmation checkbox to the intended source. Switching sources must remove the previous confirmation. Reload the history and check the version, dates, amount and reason. Stop if the source is missing or differs from the selection. Recording a proposal does not approve or adopt the rate.
+
 Load the authorized contract or worker history and choose **Append after version**. Check the proposed start against the previous inclusive end and the current UTC date. Supply a new end date and review the amount, currency, unit, priority and reason before confirming. An earlier start or reversed interval must prevent confirmation. **Start a separate candidate** creates a different stream and can introduce competing priorities.
 
 If the date changes during editing or another version is recorded, reload the candidate list after a definitive refusal. If the outcome is uncertain, use **Read original candidate receipt** before making another request. Verify with `npm run test:rate-candidate-journey` against a disposable database. Reverting the client leaves stored versions and review history intact.
