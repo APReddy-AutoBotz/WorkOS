@@ -2152,6 +2152,16 @@ Open Workforce directory with the employee viewing permission. Search and paging
 
 ## Commercial rate candidates
 
+### Check proposal ownership
+
+Select **Change owner** for the intended version, then **Inspect change owner**. Search loaded results by name, employee code or role. Use **Load more owners** if available. Confirm the worker code and role before recording a reason. Avoid temporary accounts for continuing responsibilities. Inspect the saved version again to verify eligibility.
+
+Search requires workforce visibility and permission to change this proposal's owner. The server lists only eligible pairs in scope. On an older server, or without workforce viewing access, an authorized editor can still enter a known account ID and role. Do not broaden permissions to populate the list. After a refused change, inspect again. If a write outcome is uncertain, read the original receipt before trying another change.
+
+Roll back the client and API to their previous tested versions if necessary. No schema change is required. Preserve recorded events and correct an assignment with a new authorized owner version.
+
+### Check rate versions
+
 Before recording a rate, match the contract number, engagement name or worker code beside the confirmation checkbox to the intended source. Switching sources must remove the previous confirmation. Reload the history and check the version, dates, amount and reason. Stop if the source is missing or differs from the selection. Recording a proposal does not approve or adopt the rate.
 
 Load the authorized contract or worker history and choose **Append after version**. Check the proposed start against the previous inclusive end and the current UTC date. Supply a new end date and review the amount, currency, unit, priority and reason before confirming. An earlier start or reversed interval must prevent confirmation. **Start a separate candidate** creates a different stream and can introduce competing priorities.

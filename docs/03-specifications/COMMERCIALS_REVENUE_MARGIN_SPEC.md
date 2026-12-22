@@ -21,6 +21,12 @@ Billing and confidential worker cost proposals use inclusive UTC dates. When a u
 
 These checks guide entry. The server still checks the current date, scope and latest version on every write. An unconfirmed request must be reconciled through its original receipt. A proposal alone has no effect on valuation or billing.
 
+### Choosing a proposal owner
+
+Inspect the selected version before a change. Owner editors with workforce viewing access can search eligible account and role pairs by visible employee name, code or role. Apply the candidate's organization, legal entity, source visibility and management checks, the caller's workforce scope and the existing owner eligibility rule. Only the caller's own eligible account can appear without a visible worker label. Return pages of up to 50 eligible accounts. Filter loaded results locally and indicate when more are available.
+
+Require a deliberate selection and reason. Changing the search or entry method clears the selected pair. Keep direct entry of an existing account ID and role available under the same write checks. Revalidate the source, current owner version, account and role at save time. Ownership identifies a recipient and confers no approval or financial permission.
+
 ## Calculation paths
 
 - T&M: approved eligible quantity × resolved rate, subject to caps/exclusions/rounding.

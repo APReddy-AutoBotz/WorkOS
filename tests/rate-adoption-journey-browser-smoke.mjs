@@ -209,6 +209,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await owner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
         await body(w);
         await owner.getByText('No owner has been assigned.').waitFor();
+        await owner.getByRole('button', { name: 'Enter a known account ID and role' }).click();
         await owner.getByLabel('Existing owner account ID', { exact: true }).fill(ids.manager.id);
         await owner.getByLabel('Existing owner role', { exact: true }).fill('Admin');
         await owner.getByLabel('Owner change reason', { exact: true }).fill('Synthetic owner assignment');
@@ -549,6 +550,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         w = reply(base + '/owners/' + costReceipt.candidate.id);
         await costOwner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
         await body(w);
+        await costOwner.getByRole('button', { name: 'Enter a known account ID and role' }).click();
         await costOwner.getByLabel('Existing owner account ID', { exact: true }).fill(ids.manager.id);
         await costOwner.getByLabel('Existing owner role', { exact: true }).fill('Admin');
         await costOwner
