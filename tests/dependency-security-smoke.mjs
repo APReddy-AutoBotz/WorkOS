@@ -21,6 +21,7 @@ const atLeast = (actual, minimum) => {
 test('lockfile retains patched versions for every affected package instance', () => {
   const floors = {
     'body-parser': '1.20.9', 'proxy-addr': '2.0.8', qs: '6.16.2',
+    'es-toolkit': '1.53.1', // GHSA-mc5p-3gj7-h877 (Recharts dependency)
     'source-map-js': '1.2.2', zod: '4.6.6',
   };
   for (const [name, floor] of Object.entries(floors)) {

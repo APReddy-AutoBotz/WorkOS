@@ -746,6 +746,8 @@ WOS-GOV-005: [current product-direction task](../tasks/WOS-00-CURRENT-PRODUCT-DI
 
 ## 1. Traceability rules
 
+WOS-NFR-SEC-011, WOS-OPS-007 and WOS-GOV-005. The [chart dependency repair](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#chart-dependency-audit) updates the Recharts dependency tree for GHSA-mc5p-3gj7-h877. The [lockfile regression](../../tests/dependency-security-smoke.mjs) checks every resolved es-toolkit instance. The [forecast browser test](../../tests/forecast-utilization-browser-smoke.mjs) checks chart rendering, scoped data and exports.
+
 WOS-NFR-SEC-011 and WOS-GOV-005: [main dependency audit repair](../tasks/WOS-03-MAIN-DEPENDENCY-REPAIR.md) updates advisory-affected locked dependencies and adds negative parser, proxy-scope and application-schema regression evidence. This prerequisite does not accept the unmerged feature stack.
 
 Every accepted requirement must link to:
@@ -1832,6 +1834,10 @@ WOS-WKF-007, WOS-RPT-002 and WOS-TIM-010 reuse personal report and work-action p
 ## Private Teams weekly assistance
 
 WOS-INT-001/002/003/004/005, WOS-WKF-007, WOS-RPT-002 and WOS-TIM-001/003/004/005/006/008/009/010/012 cover [personal Teams operation](../tasks/WOS-07-PERSONAL-TEAMS.md). The [connector](../../server/modules/integrations/teams-connector.mjs) and [scoped handler](../../server/modules/integrations/personal-teams-service.mjs) use [migration 243](../../server/migrations/243_wos07_personal_teams.sql). The [daily check](../../server/modules/integrations/personal-week.mjs) is voluntary and independent of protected submission and approval events. Evidence includes [connector checks](../../tests/personal-teams-smoke.mjs), [PostgreSQL and API](../../tests/personal-teams-postgres-smoke.mjs) and [employee review](../../tests/work-capture-role-journey-browser-smoke.mjs). Buyer acceptance requires a real tenant rehearsal.
+
+## Native review receipt compatibility
+
+WOS-09 and WOS-NFR-SEC-008. The [controller policy](../tasks/WOS-CONTINUOUS-CONTROLLER.md#native-connector-protocol-v1) accepts two complete v1 receipt footers. [Controller tests](../../.github/scripts/test-workos-continuous-controller.cjs) cover compact receipts in both orders and every listed closing on both footers, including the observed exact `Bravo.` closing, and reject wrong revisions, unresolved findings, altered whitespace, truncated markup and extra content. See [operating checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review).
 
 ## Lifecycle refresh after commercial drafting
 
