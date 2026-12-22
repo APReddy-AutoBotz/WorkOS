@@ -113,19 +113,20 @@ export function WorklogEntries(p:Props) {
           <span className="block text-xs">{c.row.workReferences?.[c.day]}</span></div>
         <div className="w-44 max-w-full">{cell(c)}</div>
       </div>) :
-      <div className="overflow-x-auto" tabIndex={0} aria-label="Weekly entries">
-        <table className="w-full min-w-[62rem] table-fixed text-left tabular-nums">
+      <div>
+        <table aria-label="Weekly entries" className="worklog-week w-full table-fixed text-left tabular-nums">
           <thead className="bg-bg-secondary text-xs"><tr><th className="w-48 px-4 py-3">Assignment or activity</th>
             {labels.map(label=><th className="px-1" key={label}>{label}</th>)}<th className="w-20">Total</th></tr></thead>
           <tbody>{lines.map(line=><tr key={line[0].row.id+':'+line[0].day} className="border-t border-border-light">
-            <td className="sticky left-0 bg-white px-4 py-3">{title(line[0])}</td>
+            <th scope="row" className="bg-white py-3 font-normal @min-[64rem]:px-4">{title(line[0])}</th>
             {p.days.map(day=>{
               const item = line.find(c=>c.day===day);
               const {row,name} = line[0];
               const date = p.catalogs[day].date;
               const project = onDate(p.projects,row.projectId,date)[0];
               const add = p.editable && !p.invalid && date <= p.today && project;
-              return <td className="px-1 py-2" key={day}>{item ? cell(item) : add ?
+              return <td className={item || add ? 'week-date' : 'week-date week-empty'} key={day}>
+                <span aria-hidden="true">{labels[day]}</span>{item ? cell(item) : add ?
                 <button aria-label={'Add time to '+name+' on '+labels[day]}
                   className="min-h-11 w-full rounded-lg border border-dashed border-border-light hover:bg-primary-soft"
                   onClick={()=>setAdding({days:[day],initial:{type:'Project Work',projectId:project.id,label:project.name,code:project.code}})}>
@@ -134,8 +135,8 @@ export function WorklogEntries(p:Props) {
             })}
             <td className="font-semibold">{sumHours(line.map(c=>c.hours))}h</td>
           </tr>)}</tbody>
-          <tfoot className="bg-bg-secondary font-semibold"><tr><th className="px-4 py-3">Total hours</th>
-            {p.totals.map((t,i)=><td key={i}>{t}h</td>)}<td>{p.total}h</td></tr></tfoot>
+          <tfoot className="bg-bg-secondary font-semibold"><tr><th className="py-3 @min-[64rem]:px-4">Total hours</th>
+            {p.totals.map((t,i)=><td key={i} className="week-date"><span aria-hidden="true">{labels[i]}</span>{t}h</td>)}<td>{p.total}h</td></tr></tfoot>
         </table>
       </div>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light bg-bg-secondary p-4">

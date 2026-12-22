@@ -1839,4 +1839,6 @@ WOS-CTR-001, WOS-CTR-003, WOS-ENG-002, WOS-IAM-005 and WOS-NFR-UX-001/005 link t
 
 ## Client-configured Day and Week entries
 
+WOS-TIM-001 and WOS-NFR-UX-001/002 also cover the narrow weekly review. [Weekly entry tests](../../tests/work-entry-browser-smoke.mjs) check the visibility of saved hours and the table width in the [worklog](../../src/components/WorklogEntries.tsx) at phone, tablet and desktop widths, including a read-only week.
+
 WOS-04 / PR-008 covers WOS-TIM-001 through WOS-TIM-004 and WOS-NFR-UX-001/002/004/006. [Entry planning](../../src/services/workEntryPlan.ts) resolves the intersection of permitted choices for the [entry dialog](../../src/components/AddWorkTime.tsx). The [worklog](../../src/components/WorklogEntries.tsx) uses the existing whole-week save and review controls. [Plan tests](../../tests/work-entry-plan-smoke.mjs) check scope and date failures. The [employee journey](../../tests/work-entry-browser-smoke.mjs) verifies distinct billing choices and internal activities through React, the API, PostgreSQL and reload. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-worklog-activity-choices).
