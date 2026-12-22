@@ -1080,6 +1080,12 @@ Before accepting PR41 against updated main, run its existing browser, migration,
 
 Provide a repeatable buyer-owned release, deployment, verification, rollback and operating process. Provider-specific commands will be added with implementation artifacts; this document defines mandatory control flow.
 
+## Chart dependency audit
+
+[GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877) affects es-toolkit 1.46.0 in the earlier Recharts tree. The updated lockfile resolves 1.54.0 within the existing dependency range. Require a stable 1.x version at or above 1.53.1 for every instance.
+
+Run `npm ci`, `npm run test:dependency-security`, `npm audit --audit-level=high`, `npm run test:forecast-utilization-read` and `npm run build`. With the browser fixture server running, use `npm run test:forecast-utilization-browser` to check the chart, limited visibility and export behavior. Refresh any pending merge evidence against the repaired lockfile. If the upgrade regresses, hold the release and test another patched version instead of reinstating 1.46.0.
+
 ## Release preparation
 
 The [main dependency repair](../tasks/WOS-03-MAIN-DEPENDENCY-REPAIR.md) documents the locked versions and negative regression checks required after the 2026-11-14 audit failure. Install with `npm ci`, run `npm run test:dependency-security` and the existing application/production/migration gates, and retain a current `npm audit` result. Do not disable the high/critical audit gate to merge documentation or reuse passing checks from an unmerged feature branch. Reverting the repaired lockfile reintroduces known advisory exposure; prefer a tested forward repair.

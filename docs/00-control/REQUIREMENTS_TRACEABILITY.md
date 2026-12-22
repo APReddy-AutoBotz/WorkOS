@@ -746,6 +746,8 @@ WOS-GOV-005: [current product-direction task](../tasks/WOS-00-CURRENT-PRODUCT-DI
 
 ## 1. Traceability rules
 
+WOS-NFR-SEC-011, WOS-OPS-007 and WOS-GOV-005. The [chart dependency repair](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#chart-dependency-audit) updates the Recharts dependency tree for GHSA-mc5p-3gj7-h877. The [lockfile regression](../../tests/dependency-security-smoke.mjs) checks every resolved es-toolkit instance. The [forecast browser test](../../tests/forecast-utilization-browser-smoke.mjs) checks chart rendering, scoped data and exports.
+
 WOS-NFR-SEC-011 and WOS-GOV-005: [main dependency audit repair](../tasks/WOS-03-MAIN-DEPENDENCY-REPAIR.md) updates advisory-affected locked dependencies and adds negative parser, proxy-scope and application-schema regression evidence. This prerequisite does not accept the unmerged feature stack.
 
 Every accepted requirement must link to:
