@@ -47,6 +47,7 @@ const scope = { organizationId: 'synthetic-org', legalEntityId: 'synthetic-legal
 reset();
 const {
   rateCandidateService: s,
+  candidateOwnerService,
   captureRateContext: capture,
   rateCandidateInput,
 } = await import('../src/services/rateCandidates.ts');
@@ -183,6 +184,46 @@ for (const mutate of [
 }
 reset();
 change = () => {};
+const choices = () => candidateOwnerService.choices(event.id, 'billing', capture());
+const beforeChoices = calls.length;
+await assert.rejects(choices(), { status: 403 });
+assert.equal(calls.length, beforeChoices);
+u.permissions.push('employees.view', 'commercial.contracts.manage');
+reset();
+status = 200;
+const user = { id: actor, name: null, code: null, roles: ['Admin'] };
+const page = { ...base, candidateId: event.id, kind: 'billing', users: [user], nextUser: null };
+raw = page;
+assert.deepEqual(await choices(), page);
+const users = Array.from({ length: 51 }, () => randomUUID()).sort().map((id, i) => ({
+  id, name: 'Synthetic recipient', code: 'SYN-' + i, roles: ['Employee'],
+}));
+const cursor = users[49].id;
+raw = { ...page, users: users.slice(0, 50), nextUser: cursor };
+assert.equal((await choices()).nextUser, cursor);
+raw = { ...page, users: [users[50]] };
+assert.deepEqual(await candidateOwnerService.choices(event.id, 'billing', capture(), cursor), raw);
+assert.ok(calls.at(-1).url.endsWith('/choices?afterUser=' + cursor));
+raw = { ...page, users: [users[49]] };
+await assert.rejects(candidateOwnerService.choices(event.id, 'billing', capture(), cursor), { status: 503 });
+for (const patch of [
+  { organizationId: 'foreign' },
+  { candidateId: randomUUID() },
+  { kind: 'cost' },
+  { users: [user, user] },
+  { users: [{ ...user, id: randomUUID() }] },
+  { users: [{ ...user, roles: ['Admin', 'Admin'] }] },
+  { users: [{ ...user, email: 'unexpected' }] },
+  { nextUser: actor },
+]) {
+  raw = { ...page, ...patch };
+  await assert.rejects(choices(), { status: 503 });
+}
+raw = page;
+change = () => values.set('workos_organization_scope', JSON.stringify({ ...scope, legalEntityId: 'other' }));
+await assert.rejects(choices(), { status: 403 });
+change = () => {};
+reset();
 const n = calls.length;
 globalThis.fetch = async () => {
   calls.push({});

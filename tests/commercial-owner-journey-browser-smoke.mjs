@@ -180,8 +180,25 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await owner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
         await body(w);
         await owner.getByText('No owner has been assigned.').waitFor();
-        await owner.getByLabel('Existing owner account ID', { exact: true }).fill(ids.manager.id);
-        await owner.getByLabel('Existing owner role', { exact: true }).fill('Admin');
+        const search = owner.getByRole('searchbox', { name: 'Find an eligible owner' });
+        const me = owner.getByRole('radio', { name: 'My account · Admin', exact: true });
+        await me.waitFor();
+        assert.equal(await me.isChecked(), false);
+        await search.fill('no such owner');
+        await owner.getByText(/No matching eligible owner/).waitFor();
+        assert.equal(await me.count(), 0);
+        await search.fill('adMin');
+        await me.check();
+        await owner.getByRole('button', { name: 'Enter a known account ID and role' }).click();
+        assert.equal(await owner.getByLabel('Existing owner account ID').inputValue(), '');
+        await owner.getByRole('button', { name: 'Search eligible owners' }).click();
+        assert.equal(await me.isChecked(), false);
+        await p.setViewportSize({ width: 375, height: 812 });
+        await me.focus();
+        await p.keyboard.press('Space');
+        assert.equal(await me.isChecked(), true);
+        assert.ok(await owner.evaluate(e => e.scrollWidth <= e.clientWidth));
+        await p.setViewportSize({ width: 1800, height: 1400 });
         await owner.getByLabel('Owner change reason', { exact: true }).fill('Synthetic owner assignment');
         w = reply(base + '/owners', 'POST');
         await owner.getByRole('button', { name: 'Record change owner', exact: true }).click();
@@ -192,6 +209,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const ownerView = await body(w);
         assert.equal(ownerView.current.eligible, true);
         await owner.getByText(/Currently eligible/).waitFor();
+        await me.waitFor();
+        const choicesUrl = '**' + base + '/owners/' + receipt.candidate.id + '/choices';
+        await p.route(choicesUrl, route => route.fulfill({ status: 404, json: { error: 'Unavailable' } }), { times: 1 });
+        await owner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
+        await owner.getByText(/Owner search is unavailable/).waitFor();
+        assert.equal(await owner.getByLabel('Existing owner account ID').inputValue(), '');
+        assert.equal(await me.count(), 0);
+        assert.equal(await owner.getByRole('button', { name: 'Record change owner' }).isEnabled(), false);
         await owner.getByRole('button', { name: 'Close owner editor', exact: true }).click();
         await billing.getByLabel('Engagement for preview', { exact: true }).selectOption(engagement.id);
         await billing.getByLabel('Preview as-of UTC', { exact: true }).fill(fx.today);
@@ -227,8 +252,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         w = reply(base + '/owners/' + costReceipt.candidate.id);
         await costOwner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
         await body(w);
-        await costOwner.getByLabel('Existing owner account ID', { exact: true }).fill(ids.manager.id);
-        await costOwner.getByLabel('Existing owner role', { exact: true }).fill('Admin');
+        await costOwner.getByRole('radio', { name: 'My account · Admin', exact: true }).check();
         await costOwner
           .getByLabel('Owner change reason', { exact: true })
           .fill('Synthetic confidential owner');

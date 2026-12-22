@@ -315,7 +315,40 @@ const ownerCurrent = (c: RateContext | null, k: RateKind) => {
     throw new ApiClientError('Current commercial administration is required.', { status: 403 });
   return ctx;
 };
+const ownerChoices = z.object({
+  ...envelope,
+  candidateId: uuid,
+  kind,
+  users: z.array(z.object({
+    id: uuid,
+    name: z.string().min(1).nullable(),
+    code: z.string().min(1).nullable(),
+    roles: z.array(z.string().min(1).max(200)).min(1),
+  }).strict()).max(50),
+  nextUser: uuid.nullable(),
+}).strict();
+export type OwnerChoices = z.infer<typeof ownerChoices>;
+export const canAssignOwner = (k: RateKind) =>
+  hasRatePermission(k === 'billing' ? 'commercial.rate_candidates.manage' : 'commercial.cost_candidates.manage') &&
+  (k !== 'billing' || hasRatePermission('commercial.contracts.manage'));
 export const candidateOwnerService = {
+  choices: async (id: string, k: RateKind, c: RateContext | null, after: string | null = null) => {
+    ownerCurrent(c, k);
+    if (!hasRatePermission('employees.view') || !uuid.safeParse(id).success ||
+        (after !== null && !uuid.safeParse(after).success)) return bad();
+    const path = '/owners/' + id + '/choices' + (after ? '?afterUser=' + after : '');
+    const raw = await call('GET', path, undefined, c, k, true);
+    ownerCurrent(c, k);
+    const p = ownerChoices.safeParse(raw);
+    if (!p.success || p.data.candidateId !== id || p.data.kind !== k) return bad();
+    const { users, nextUser, actorUserId } = p.data;
+    if (users.some((u, i) =>
+      u.id <= (i ? users[i - 1].id : after ?? '') ||
+      ((!u.name || !u.code) && u.id !== actorUserId) ||
+      new Set(u.roles).size !== u.roles.length
+    ) || (nextUser && (users.length !== 50 || nextUser !== users.at(-1)?.id))) return bad();
+    return p.data;
+  },
   inspect: async (id: string, k: RateKind, c: RateContext | null) => {
     const raw = await call('GET', '/owners/' + id, undefined, c, k),
       p = z

@@ -77,6 +77,51 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           201,
         ).candidate;
       assert.equal(ok(await request(base + '/owners/' + billing.id)).current, null);
+      const lookup = base + '/owners/' + billing.id + '/choices';
+      const self = { id: fx.identities.manager.id, name: null, code: null, roles: ['Admin'] };
+      const first = await request(lookup);
+      assert.deepEqual(ok(first).users, [self]);
+      assert.equal(first.response.headers.get('cache-control'), 'no-store');
+      assert.equal(first.body.nextUser, null);
+      assert.deepEqual(ok(await request(lookup + '?afterUser=' + self.id)).users, []);
+      assert.equal((await request(lookup + '?ownerRole=Admin')).status, 400);
+      assert.equal((await request(lookup + '?afterUser=invalid')).status, 400);
+      assert.equal((await request(lookup, { authenticated: false })).status, 401);
+      assert.equal((await request(lookup, { identity: fx.identities.reader })).status, 403);
+      assert.equal((await request(lookup, { scope: { ...f, legalEntityId: 'unassigned' } })).status, 403);
+      assert.equal((await request(base + '/owners/' + randomUUID() + '/choices')).status, 404);
+      for (const key of ['employees.view', 'commercial.contracts.manage', 'commercial.rate_candidates.manage']) {
+        await pool.query("update role_permissions set enabled=false where role_name='Admin' and permission_key=$1", [key]);
+        assert.equal((await request(lookup)).status, 403);
+        await pool.query("update role_permissions set enabled=true where role_name='Admin' and permission_key=$1", [key]);
+      }
+      const reader = fx.identities.reader;
+      const grants = ['commercial.rate_candidates.view', 'notifications.view'];
+      const prior = (await pool.query(
+        "select permission_key,enabled from role_permissions where role_name='Employee' and permission_key=any($1)",
+        [grants],
+      )).rows;
+      await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+        select 'Employee',k,true from unnest($1::text[]) k
+        on conflict(role_name,permission_key) do update set enabled=true`, [grants]);
+      const pair = ok(await request(lookup)).users.find(u => u.id === reader.id);
+      assert.deepEqual(pair, {
+        id: reader.id, name: (await pool.query('select name from employees where id=$1', [f.ownerId])).rows[0].name,
+        code: reader.employeeId, roles: ['Employee'],
+      });
+      assert.deepEqual(ok(await request(base + '/owners/' + cost.id + '/choices')).users, [self]);
+      await pool.query('update user_organization_scopes set active=false where user_id=$1', [reader.id]);
+      assert.deepEqual(ok(await request(lookup)).users, [self]);
+      await pool.query('update user_organization_scopes set active=true where user_id=$1', [reader.id]);
+      await pool.query("update users set status='Disabled' where id=$1", [reader.id]);
+      assert.deepEqual(ok(await request(lookup)).users, [self]);
+      await pool.query("update users set status='Active' where id=$1", [reader.id]);
+      await pool.query("delete from role_permissions where role_name='Employee' and permission_key=any($1)", [grants]);
+      for (const row of prior) await pool.query(
+        "insert into role_permissions(role_name,permission_key,enabled) values('Employee',$1,$2)",
+        [row.permission_key, row.enabled],
+      );
+      assert.deepEqual(ok(await request(lookup)).users, [self]);
       const cmd = {
         requestId: randomUUID(),
         candidateId: billing.id,

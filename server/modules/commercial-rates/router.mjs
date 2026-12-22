@@ -411,6 +411,40 @@ export const createRateCandidateRouter = (o) => {
     }),
   );
   router.get(
+    '/owners/:id/choices',
+    handle(false, async (c, r) => {
+      const candidateId = parse(uuid, r.params.id);
+      const { afterUser } = parse(z.object({ afterUser: uuid.optional() }).strict(), r.query);
+      const candidate = await ownerCandidate(c, r, candidateId, true);
+      await assertCommercialAuthority(c, r, 'employees.view');
+      // Return only visible worker labels and eligible account/role pairs. The actor can
+      // identify their own account even when it has no corresponding employee record.
+      const params = [...scope(r), candidateId, r.user.sub, afterUser ?? null];
+      const visible = o.buildEmployeeScopeWhere(r, params, 'e');
+      const { rows } = await c.query(
+        `select u.id, e.name, e.employee_id as code,
+                array_agg(role.name order by role.name) as roles
+           from commercial_rate_candidates candidate
+           join user_organization_scopes s on s.organization_id=candidate.organization_id
+             and s.legal_entity_id=candidate.legal_entity_id and s.active
+           join users u on u.id=s.user_id and u.status='Active'
+           join user_roles ur on ur.user_id=u.id
+           join roles role on role.id=ur.role_id
+           left join employees e on e.id=u.employee_record_id and (${visible})
+          where candidate.organization_id=$1 and candidate.legal_entity_id=$2 and candidate.id=$3
+            and (e.id is not null or u.id=$4) and ($5::uuid is null or u.id>$5)
+            and valid_candidate_owner($1,$2,candidate,u.id,role.name)
+          group by u.id,e.name,e.employee_id order by u.id limit 51`,
+        params,
+      );
+      const users = rows.slice(0, 50);
+      return {
+        ...(await context(c, r)), candidateId, kind: candidate.kind, users,
+        nextUser: rows.length > users.length ? users.at(-1).id : null,
+      };
+    }),
+  );
+  router.get(
     '/owner-receipts/:id',
     handle(false, async (c, r) => {
       parse(z.object({}).strict(), r.query);

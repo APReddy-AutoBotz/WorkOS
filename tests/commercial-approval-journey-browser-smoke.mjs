@@ -339,8 +339,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await owner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
         await body(w);
         await owner.getByText('No owner has been assigned.').waitFor();
-        await owner.getByLabel('Existing owner account ID', { exact: true }).fill(ids.manager.id);
-        await owner.getByLabel('Existing owner role', { exact: true }).fill('Admin');
+        await owner.getByRole('searchbox', { name: 'Find an eligible owner' }).fill(managerWorker);
+        await owner.getByRole('radio', {
+          name: 'Synthetic commercial change owner · ' + managerWorker + ' · Admin', exact: true,
+        }).check();
         await owner.getByLabel('Owner change reason', { exact: true }).fill('Synthetic owner assignment');
         w = reply(base + '/owners', 'POST');
         await owner.getByRole('button', { name: 'Record change owner', exact: true }).click();
@@ -910,8 +912,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         w = reply(base + '/owners/' + costReceipt.candidate.id);
         await costOwner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
         await body(w);
-        await costOwner.getByLabel('Existing owner account ID', { exact: true }).fill(ids.manager.id);
-        await costOwner.getByLabel('Existing owner role', { exact: true }).fill('Admin');
+        await costOwner.getByRole('searchbox', { name: 'Find an eligible owner' }).fill(managerWorker);
+        await costOwner.getByRole('radio', {
+          name: 'Synthetic commercial change owner · ' + managerWorker + ' · Admin', exact: true,
+        }).check();
         await costOwner
           .getByLabel('Owner change reason', { exact: true })
           .fill('Synthetic confidential owner');
