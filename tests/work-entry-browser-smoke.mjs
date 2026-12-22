@@ -96,6 +96,26 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/day.png',fullPage:true});
       await button('Week').click();
       await page.getByRole('table').getByText('4h',{exact:true}).first().waitFor();
+      const week=page.getByRole('region',{name:'Time entries'}).getByRole('table');
+      const fitsWeek=async width=>{
+        await page.setViewportSize({width,height:812});
+        assert.ok(await week.evaluate(table=>table.parentElement.scrollWidth<=table.parentElement.clientWidth),
+          'Weekly entries must fit without sideways scrolling at '+width);
+        assert.equal(await week.getByRole('textbox').count(),3);
+        const labels=week.locator('tfoot td span:visible');
+        assert.equal(await labels.count(),width<1024?7:0);
+        for (const input of await week.getByRole('textbox').all()) {
+          if (width<1024) {
+            const day=await input.locator('xpath=ancestor::td').locator('span:visible').first().innerText();
+            assert.ok(day && (await input.getAttribute('aria-label')).endsWith(day));
+          }
+          assert.ok(await input.evaluate(el=>{
+            const box=el.getBoundingClientRect();
+            return box.width>0 && box.left>=0 && box.right<=innerWidth;
+          }));
+        }
+      };
+      for (const width of [320,375,768,1280]) await fitsWeek(width);
       if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/week.png',fullPage:true});
       await page.setViewportSize({width:375,height:812});
       await start();
@@ -113,6 +133,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await page.getByText(/No capture modes enabled/).waitFor();
       const entries=page.getByRole('region',{name:'Time entries'});
       await entries.getByText('Internal tooling',{exact:true}).first().waitFor();
+      await fitsWeek(375);
       assert.equal(await entries.getByText('Priority support',{exact:true}).count(),2);
       assert.equal(await entries.getByRole('textbox').count(),3);
       for (const input of await entries.getByRole('textbox').all()) assert.equal(await input.isEditable(),false);

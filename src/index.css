@@ -445,6 +445,48 @@
     container-type: inline-size;
   }
 
+  .worklog-week .week-date {
+    @apply px-1 py-2;
+  }
+
+  .worklog-week .week-date > span {
+    display: none;
+  }
+
+  @container (width < 64rem) {
+    .worklog-week, .worklog-week tbody, .worklog-week tfoot {
+      display: block;
+    }
+
+    .worklog-week thead {
+      @apply sr-only;
+    }
+
+    .worklog-week :is(tbody, tfoot) > tr {
+      @apply grid items-center gap-x-3 px-4 pb-3;
+      grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    }
+
+    .worklog-week tr > td:last-child {
+      @apply text-right text-heading;
+      grid-area: 1 / 2;
+    }
+
+    .worklog-week .week-date {
+      @apply grid items-center gap-2 border-t border-border-light px-0 py-1 text-right;
+      grid-column: 1 / -1;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 10rem);
+    }
+
+    .worklog-week .week-date > span {
+      @apply block text-left text-xs font-medium;
+    }
+
+    .worklog-week .week-empty {
+      @apply sr-only;
+    }
+  }
+
   .entry-period-actions {
     @apply flex flex-wrap items-center gap-2;
   }

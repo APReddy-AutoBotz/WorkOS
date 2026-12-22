@@ -71,6 +71,8 @@ Historical timesheets remain readable and map to neutral work periods/entries. S
 
 ## Assignment and activity selection
 
+On a narrow screen, Week groups dated hours under the assignment or activity. It shows the subtotal for each group and the seven daily totals without horizontal scrolling. The same fields and permissions apply in the wide grid.
+
 Day and Week share one draft. Add time lists assignments by their actual names and codes. The employee chooses an activity separately from the active catalog for the dates, work context and assignment. An assignment name never determines the activity or billing request. An internal project can use any permitted activity. Client support may be requested as billable or left unbilled when a buyer-defined project activity permits that choice. Work without an assignment cannot request billing.
 
 Weekly additions preview the affected days and hours before changing the draft. Incompatible dates must be entered separately. Different notes, references, categories and billing choices stay distinct. The detailed editor remains available for source identity, evidence, reassignment and correction. The server rechecks dates, eligibility, category and billing constraints on save.
