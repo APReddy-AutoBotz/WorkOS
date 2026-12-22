@@ -37,5 +37,5 @@ workCaptureWorkspaceService.save = input => new Promise(resolve => saves.push({r
   },
   releaseSave(index: number, sequence: number) {saves[index].resolve({writeToken:crypto.randomUUID(),workAssurance:assurance(sequence)});},
 };
-const Fixture=()=>{const [revision,setRevision]=useState(0);return <><button onClick={()=>{identity=identity==='synthetic-worker-a'?'synthetic-worker-b':'synthetic-worker-a';setRevision(revision+1);}}>Replace identity</button><MyTimesheet /></>;};
+const Fixture=()=>{const [revision,setRevision]=useState(0);return <><button onClick={()=>{identity=identity==='synthetic-worker-a'?'synthetic-worker-b':'synthetic-worker-a';setRevision(revision+1);}}>Replace identity</button><MyTimesheet initialLayout="detailed"/></>;};
 renderRoutedFixture(<Fixture />);

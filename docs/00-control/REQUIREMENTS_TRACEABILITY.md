@@ -1836,3 +1836,7 @@ WOS-INT-001/002/003/004/005, WOS-WKF-007, WOS-RPT-002 and WOS-TIM-001/003/004/00
 ## Lifecycle refresh after commercial drafting
 
 WOS-CTR-001, WOS-CTR-003, WOS-ENG-002, WOS-IAM-005 and WOS-NFR-UX-001/005 link the [draft and lifecycle views](../03-specifications/ENGAGEMENT_AND_CONTRACT_SPEC.md#draft-and-lifecycle-views) to the [paired workspace](../../src/pages/CommercialWorkspace.tsx). The [commercial browser journey](../../tests/commercial-drafting-browser-smoke.mjs) covers a late initial snapshot, preservation of an unfinished project, failed refresh recovery, and suppression of refresh on an uncertain save. See [operator recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#refreshing-lifecycle-records-after-drafting).
+
+## Client-configured Day and Week entries
+
+WOS-04 / PR-008 covers WOS-TIM-001 through WOS-TIM-004 and WOS-NFR-UX-001/002/004/006. [Entry planning](../../src/services/workEntryPlan.ts) resolves the intersection of permitted choices for the [entry dialog](../../src/components/AddWorkTime.tsx). The [worklog](../../src/components/WorklogEntries.tsx) uses the existing whole-week save and review controls. [Plan tests](../../tests/work-entry-plan-smoke.mjs) check scope and date failures. The [employee journey](../../tests/work-entry-browser-smoke.mjs) verifies distinct billing choices and internal activities through React, the API, PostgreSQL and reload. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-worklog-activity-choices).

@@ -1,3 +1,5 @@
+import {WorklogEntries} from '../components/WorklogEntries';
+import type {TimeAddition} from '../components/AddWorkTime';
 import {categoryContext} from '../../shared/work-category.mjs';
 import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
 import { UnsavedWorkReview } from '../components/UnsavedWorkReview';
@@ -67,27 +69,30 @@ const currentOwner = () => {
   return JSON.stringify([user?.id, user?.role, getToken(), scope?.organizationId, scope?.legalEntityId]);
 };
 
-export const MyTimesheet = () => {
+export const MyTimesheet = ({initialLayout = 'compact'}: {initialLayout?: 'compact' | 'detailed'}) => {
+  const [detailed,setDetailed] = useState(initialLayout === 'detailed');
   useContext(TerminologyRevision);
   const [params] = useSearchParams();
   const savedWeek = params.get('savedWeek');
   if (savedWeek !== null && (!validCapabilityDate(savedWeek) || new Date(`${savedWeek}T00:00:00Z`).getUTCDay() !== 5)) {
     return <p role="alert">Invalid saved timesheet week. <Link to="/timesheets">Open current week</Link></p>;
   }
-  return <Fragment key={savedWeek ?? 'current'}><TimesheetWeek savedWeek={savedWeek} /></Fragment>;
+  return <Fragment key={savedWeek ?? 'current'}><TimesheetWeek layout={{detailed,setDetailed}} savedWeek={savedWeek} /></Fragment>;
 };
 
-const TimesheetWeek = ({savedWeek}: {savedWeek: string | null}) => {
+type EditorLayout = {detailed:boolean;setDetailed:(value:boolean)=>void};
+const TimesheetWeek = ({savedWeek,layout}: {savedWeek: string | null;layout:EditorLayout}) => {
   const [currentWeek, setCurrentWeek] = useState(() => getWeekStart(savedWeek ? new Date(`${savedWeek}T00:00:00Z`) : new Date()));
   const owner = currentOwner();
   const aligned = useRef(savedWeek !== null);
   const [visit, setVisit] = useState(0);
   // History can return before React unmounts this route. Always retire the discarded editor.
   const retire = () => startTransition(() => setVisit(value => value + 1));
-  return <Fragment key={`${owner}:${toIsoDate(currentWeek)}:${visit}`}><TimesheetEditor onDeparture={retire} aligned={aligned} owner={owner} savedWeek={savedWeek} currentWeek={currentWeek} setCurrentWeek={setCurrentWeek} /></Fragment>;
+  return <Fragment key={`${owner}:${toIsoDate(currentWeek)}:${visit}`}><TimesheetEditor layout={layout} onDeparture={retire} aligned={aligned} owner={owner} savedWeek={savedWeek} currentWeek={currentWeek} setCurrentWeek={setCurrentWeek} /></Fragment>;
 };
 
-const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned, onDeparture}: {
+const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned, onDeparture, layout}: {
+  layout: EditorLayout;
   onDeparture: () => void;
   aligned: {current: boolean}; owner: string; savedWeek: string | null; currentWeek: Date; setCurrentWeek: Dispatch<SetStateAction<Date>>;
 }) => {
@@ -106,9 +111,10 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [writeToken,setWriteToken]=useState<string|null>(null);
   const [loadedOwner,setLoadedOwner]=useState<WorkCaptureContext|null>(null);
   const loadedContext=useRef<WorkCaptureContext|null>(null),blocked=useRef(false);
-  const visibleIndices=mode==='daily'?[dailyIndex]:[2,3,4,5,6];
-  const isFutureWeek = currentWeek > currentSystemWeek;
   const [status, setStatus] = useState<'Draft' | 'Submitted' | 'Approved' | 'Rejected'>('Draft');
+  const detailed = layout.detailed || !!teamsPreview || status === 'Rejected';
+  const visibleIndices=mode==='daily'?[dailyIndex]:detailed?[2,3,4,5,6]:[0,1,2,3,4,5,6];
+  const isFutureWeek = currentWeek > currentSystemWeek;
 
   const [captureWarnings,setCaptureWarnings]=useState<OvertimeWarning[]|undefined>();
   const [historyHeader,setHistoryHeader]=useState<string|undefined>();
@@ -190,7 +196,11 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           startsOn:a.startDate > project.startDate ? a.startDate : project.startDate,
           endsOn:a.endDate < project.endDate ? a.endDate : project.endDate};
       });
-      setAssignedProjects(assigned);setModes(projection);setMode(previous=>previous&&projection.enabledModes.includes(previous)?previous:projection.enabledModes[0]||null);
+      setAssignedProjects(assigned);setModes(projection);setMode(previous=>{
+        if (previous && projection.enabledModes.includes(previous)) return previous;
+        if (!detailed && projection.enabledModes.includes('daily')) return 'daily';
+        return projection.enabledModes[0] || null;
+      });
       setDailyIndex(Math.max(0,Math.min(6,Math.floor((Date.parse(projection.serverDate+'T00:00:00Z')-Date.parse(gridStart+'T00:00:00Z'))/86400000))));
       const existing=timesheets.find(t=>t.employeeId===user.id&&t.weekEnding===weekEnding);
       if (savedWeek === weekEnding && !existing) {
@@ -470,6 +480,46 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const addRow = (type: WorkType = 'Project Work') => {
     if (editable()) setRows([...rows, emptyRow(type, assignedProjects[0])]);
   };
+  const addTime = ({target,items,client,note,reference}:TimeAddition) => {
+    if (!editable() || items.some(item=>!visibleIndices.includes(item.day))) return;
+    const project=assignedProjects.find(p=>p.id===target.projectId);
+    if (target.type==='Project Work' && !project) return;
+    let next=rows;
+    const drafts={...hourDrafts};
+    let fresh:any = emptyRow(target.type,project);
+    fresh.clientName=client;
+    fresh.categoryCodes=Array(7).fill(null);
+    fresh.categoryLabels=Array(7).fill(null);
+    fresh.billables=Array(7).fill(null);
+    let appended=false;
+    for (const {day,hours,category,billable} of items) {
+      // Merge only an unambiguous match with the same evidence. Never overwrite
+      // a recorded source or fold a different category into an existing entry.
+      const matches=next.filter(row=>row.workType===target.type && (row.projectId||'')===(project?.id||'')
+        && (row.clientName||'')===client && (row.categoryCodes?.[day]??null)===(category?.code??null)
+        && (row.billables?.[day]??row.billable)===billable && (row.remarks[day]||'')===note
+        && (row.workReferences?.[day]||'')===reference && !row.evidenceUrls?.[day]
+        && !row.sourceIdentities?.[day] && !row.sourceIdentityRecorded?.[day]
+        && captureCellPresent(row,day,drafts));
+      if (matches.length===1) {
+        const row=matches[0];
+        const total=sumHours([captureCellHours(row,day,drafts),hours]);
+        next=next.map(r=>r===row?setCaptureRowHours(r,day,total):r);
+        delete drafts[row.id+':'+day];
+      } else {
+        fresh=setCaptureRowHours(fresh,day,hours);
+        fresh.categoryCodes[day]=category?.code??null;
+        fresh.categoryLabels[day]=category?.label??null;
+        fresh.billables[day]=billable;
+        fresh.remarks[day]=note;
+        fresh.workReferences[day]=reference||null;
+        appended=true;
+      }
+    }
+    setRows(appended?[...next,fresh]:next);
+    setHourDrafts(drafts);
+    setNotice(null);
+  };
   const applyQuickEntries = (items: ReviewedEntry[]) => {
     if (!editable() || isFutureWeek || hasInvalidHours) return;
     const additions = items.map(({day,project,hours,reference,category}) => {
@@ -504,10 +554,14 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     ...preservedEntries.filter(entry => entry.workType === 'Non-client Work').map(entry => entry.hoursExact ?? entry.hours),
     ...rows.filter(row => row.workType === 'Non-client Work').map(rowTotal),
   ]);
+  const dayTotals = allDays.map((_,i)=>sumHours([
+    ...rows.map(row=>captureCellHours(row,i,hourDrafts)),
+    ...preservedEntries.filter(entry=>entry.date===categoryDays[i]?.date).map(entry=>entry.hoursExact??entry.hours)
+  ]));
   const canSave = !isFutureWeek && editable() && !unlinkedRemark && !hasInvalidHours && !hasInvalidEvidence && !hasInvalidReference && !hasInvalidSource;
   const weekOpen = getWeekEnding(currentWeek) > serverDate;
   const showAssuranceFirst = status !== 'Draft' || Boolean(workAssurance || duplicateEntryCheck?.groups.length);
-  const assurancePanel = loaded && <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} />;
+  const assurancePanel = loaded && (detailed || showAssuranceFirst) && <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} />;
 
   if (user?.role === 'CountryDirector') {
     return <Navigate to="/timesheets/approval" replace />;
@@ -540,7 +594,16 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         />
       )}
       <PageHeader title={`My ${termTitle('worklog')}`}
-        subtitle="Record hours and supporting details by day. Saving or submitting includes the entire week." />
+        actions={loaded && !teamsPreview && status !== 'Rejected' && (detailed ?
+          <button type="button" className="entry-add" disabled={saving} onClick={()=>layout.setDetailed(false)}>Compact editor</button> :
+          mode && <div role="group" aria-label="Capture mode" className="flex rounded-xl border border-border-light bg-white p-1">
+            {(['daily','weekly'] as const).filter(m=>modes?.enabledModes.includes(m)).map(m=>
+              <button key={m} type="button" aria-pressed={mode===m} disabled={saving}
+                className="min-h-10 rounded-lg px-5 font-semibold text-heading aria-pressed:bg-heading aria-pressed:text-white"
+                onClick={()=>{if(loadedOwner && isWorkCaptureContextCurrent(loadedOwner))setMode(m);}}>
+                {m==='daily'?'Day':'Week'}</button>)}
+          </div>)}
+        subtitle={detailed?'Record hours and supporting details by day. Saving or submitting includes the entire week.':undefined} />
       <section aria-label="Work period" className="rounded-2xl border border-border-light bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -563,7 +626,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           </div>
           <div className="entry-period-actions">
             <button className="btn-secondary min-h-11 px-3" disabled={saving} onClick={() => requestNavigation(0)}>Reload work</button>
-            {(status === 'Draft' || status === 'Rejected') && <>
+            {!detailed && loaded && <strong className="text-lg text-heading">Week total · {totalHours}h</strong>}
+            {detailed && (status === 'Draft' || status === 'Rejected') && <>
               <button onClick={handleSaveDraft} disabled={!canSave} className="btn-secondary inline-flex min-h-11 items-center gap-2 px-3">
                 <Save size={15} /> Save Draft
               </button>
@@ -573,7 +637,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
             </>}
           </div>
         </div>
-        {loaded && (
+        {loaded && detailed && (
           <dl aria-label="Weekly hours" className="entry-weekly-hours">
             {[
               ['Total hours', totalHours],
@@ -589,6 +653,19 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           </dl>
         )}
       </section>
+      {!detailed && loaded && !mode && <p role="status">No capture modes enabled. Ask an administrator to enable work entry.</p>}
+      {!detailed && loaded && <WorklogEntries
+        rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
+        today={serverDate} days={visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
+        totals={dayTotals} save={handleSaveDraft} submit={handleSubmit} canSave={canSave} dirty={hasEdits()}
+        details={(button,rowId,dayIdx)=>{remarkTrigger.current=button;setActiveRemark({rowId,dayIdx});}}
+        remove={(id,day)=>{
+          if(!editable() || rows.find(row=>row.id===id)?.sourceIdentityRecorded?.[day])return;
+          const next=removeVisibleCaptureRow(rows,hourDrafts,id,[day]);setRows(next.rows);setHourDrafts(next.drafts);
+        }}
+        change={updateHours} apply={addTime} selectDay={setDailyIndex}
+        editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
+        advanced={()=>layout.setDetailed(true)}/>}
       {loaded && editable() && weekOpen && (
         <p className="text-sm">Save a draft now. Submission opens on {getWeekEnding(currentWeek)} (UTC).</p>
       )}
@@ -598,7 +675,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         </p>
       )}
       {loaded&&<WorkCaptureWarnings warnings={captureWarnings}/>}
-      {loaded&&!saving&&!['Submitted','Approved'].includes(status)&&<SubmissionDeadlinePreview dates={[getWeekEnding(currentWeek),...preservedEntries.map(entry=>entry.date),...rows.flatMap(row=>row.hours.flatMap((_,index)=>captureCellPresent(row,index,hourDrafts)?[toIsoDate(shiftDate(currentWeek,index-2))]:[]))]}/>}
+      {loaded&&!saving&&!['Submitted','Approved'].includes(status)&&<SubmissionDeadlinePreview compact={!detailed} dates={[getWeekEnding(currentWeek),...preservedEntries.map(entry=>entry.date),...rows.flatMap(row=>row.hours.flatMap((_,index)=>captureCellPresent(row,index,hourDrafts)?[toIsoDate(shiftDate(currentWeek,index-2))]:[]))]}/>}
       {showAssuranceFirst && assurancePanel}
       {loaded&&historyHeader&&status==='Submitted'&&!saving&&
         <MyTimesheetApprovalRecovery key={historyHeader+':'+writeToken} timesheetId={historyHeader} reloadWork={reloadWork}/>}
@@ -622,7 +699,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
               <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
             </div>
           </div>
-          {correctionTargets.length > 0 && (
+          {detailed && correctionTargets.length > 0 && (
             <div className="p-4 sm:p-5">
               <h3 className="mb-2 font-semibold text-heading">Jump to hours in this view</h3>
               <div className="grid max-h-64 gap-2 overflow-y-auto p-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
@@ -644,6 +721,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         </section>
       )}
 
+      {detailed && <>
       <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
         <label className="w-full min-w-0 text-xs font-medium sm:w-44">Capture mode <select className="entry-control mt-1" aria-label="Capture mode" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={mode||''} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setMode(event.target.value as CaptureMode);}}>
           {!mode&&<option value="">Not configured</option>}{modes?.enabledModes.map(value=><option key={value} value={value}>{value==='weekly'?'Weekly grid':'Daily entry'}</option>)}
@@ -799,12 +877,13 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           ))}
         </section>
       )}
+      </>}
       {hasInvalidHours&&<p role="alert">Correct invalid hours before saving. Use a decimal quantity from 0 to 24; invalid values have not changed the work totals.</p>}
       {hasInvalidSource&&<p role="alert">Provide both exact source identity fields, or leave both blank before capture. Recorded source-linked content is create-only.</p>}
       {hasInvalidReference&&<p role="alert">Use a single-line work reference of at most 200 characters without control characters.</p>}
       {hasInvalidEvidence&&<p role="alert">Use an absolute HTTP or HTTPS evidence URL of at most 2048 characters without embedded credentials.</p>}
       {preservedEntries.length>0&&<section aria-label="Preserved off-grid entries" className="mt-4 rounded-xl border p-4"><p>{preservedEntries.length} existing entries are outside this compatibility grid or have zero hours. They are retained unchanged on save and included in totals.</p>{preservedEntries.map(entry=><p key={entry.id}>{entry.date}: {canonicalHours(entry.hoursExact??entry.hours)}h, {entry.projectName||entry.clientName||entry.workType}, {entry.remark||'No comment'} <WorkCategory value={entry.categoryReference} code={entry.categoryCode}/><WorkSourceIdentity value={entry.sourceIdentity}/><WorkReference value={entry.workReference}/><EvidenceLink value={entry.evidenceUrl}/></p>)}</section>}
-      {hiddenCells.length>0&&<section aria-label="Preserved unseen entries" className="mt-4 rounded-xl border p-4"><p>These cells are outside the current view and remain in the same whole-header save. Change their context only in a view that includes their dates.</p>{hiddenCells.map(({row,index})=><p key={`${row.id}:${index}`}>{toIsoDate(shiftDate(currentWeek,index-2))}: {captureCellText(row,index,hourDrafts)}h, {row.projectName||row.clientName||row.workType}, {row.category||'No category'}, {row.remarks[index]||'No comment'} <WorkCategory value={row.categoryReferences?.[index]} code={row.categoryCodes?.[index]}/><WorkSourceIdentity value={row.sourceIdentities?.[index]}/><WorkReference value={row.workReferences?.[index]}/><EvidenceLink value={row.evidenceUrls?.[index]}/></p>)}</section>}
+      {detailed&&hiddenCells.length>0&&<section aria-label="Preserved unseen entries" className="mt-4 rounded-xl border p-4"><p>These cells are outside the current view and remain in the same whole-header save. Change their context only in a view that includes their dates.</p>{hiddenCells.map(({row,index})=><p key={`${row.id}:${index}`}>{toIsoDate(shiftDate(currentWeek,index-2))}: {captureCellText(row,index,hourDrafts)}h, {row.projectName||row.clientName||row.workType}, {row.category||'No category'}, {row.remarks[index]||'No comment'} <WorkCategory value={row.categoryReferences?.[index]} code={row.categoryCodes?.[index]}/><WorkSourceIdentity value={row.sourceIdentities?.[index]}/><WorkReference value={row.workReferences?.[index]}/><EvidenceLink value={row.evidenceUrls?.[index]}/></p>)}</section>}
       {!showAssuranceFirst && assurancePanel}
       {!loaded && !notice && <p role="status">Loading work entries…</p>}
       {saving&&<p role="status">Saving work…</p>}

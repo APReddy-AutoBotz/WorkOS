@@ -3027,3 +3027,11 @@ In the managed-service margin portfolio, select the month and choose Show organi
 After saving a contract, version or engagement, check its status in the lifecycle panel. Activation still requires separate permission, valid dates and the correct parent version. Term proposals await a decision. Bounded lists may omit records.
 
 If the panel reports changed records, finish or cancel the open edit first. Reloading clears unsaved input and the current inspection. If a command outcome is uncertain, check server history before taking any further action. If a confirmed save is followed by a read failure, use **Reload lifecycle workspace** without resubmitting. For a rollback, restore the previous client and reload this panel manually after each save. Server records and permissions remain in place.
+
+## Check worklog activity choices
+
+Run npm run test:work-category-journey with the disposable local PostgreSQL and Chromium test setup. Verify both permitted capture modes and the saved activity, hours and billing choice after reload. With no capture policy, confirm saved hours remain visible across the week, the detailed view is reachable and new entry and save actions are unavailable.
+
+For a buyer who needs both paid and courtesy support, use the existing work category settings. Choose a buyer-defined activity with the buyer's own label, project context and project-bound billability. Confirm the assignment and contract permit billing. Permit internal delivery or other buyer activities in project context for assigned internal projects, or in the no-client context for unassigned work. Adopt catalog changes only through the authorized effective-dated process. A missing activity may reflect scope, assignment dates or the effective catalog. Do not change historical records to fill the list.
+
+For UI rollback, use Detailed editor or restore the preceding frontend bundle. No database change is required. Unsaved additions are local to the editor until the employee saves or submits the week.

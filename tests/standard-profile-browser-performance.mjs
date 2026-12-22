@@ -78,6 +78,7 @@ async function verifyDelayedLabels(page, spec) {
       assert.ok(selected);
       await main.getByRole('region', {name:'Exception review'}).locator('p').filter({hasText:selected}).first().waitFor();
     } else if (spec.path === '/timesheets') {
+      await main.getByRole('button',{name:'Detailed editor',exact:true}).click();
       await main.getByRole('button',{name:'Add Client Misc Task'}).click();
       input = main.getByLabel(/^Client for entry /).last();
       await input.fill('Unsaved task');

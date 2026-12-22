@@ -76,7 +76,7 @@ const runJourney = () => withCommercialDatabase(async({pool,databaseUrl})=>{awai
  assert.equal(await history.getByRole('listitem').count(),7);
  await fits(320);
  await fits(1800);
- await worker.p.goto(baseUrl+'/tests/fixtures/work-category.html');const ready=()=>worker.p.getByRole('button',{name:'Save Draft',exact:true}).waitFor({state:'visible'});await ready();await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('daily');const opts=await worker.p.getByLabel('Work date',{exact:true}).locator('option').allTextContents();const selected=await worker.p.getByLabel('Work date',{exact:true}).inputValue();
+ await worker.p.goto(baseUrl+'/tests/fixtures/work-category.html');const ready=()=>worker.p.getByRole('button',{name:'Save Draft',exact:true}).waitFor({state:'visible'});await ready();await worker.p.getByRole('button',{name:'Detailed editor',exact:true}).click();await worker.p.getByLabel('Capture mode',{exact:true}).selectOption('daily');const opts=await worker.p.getByLabel('Work date',{exact:true}).locator('option').allTextContents();const selected=await worker.p.getByLabel('Work date',{exact:true}).inputValue();
  const selectedDay = opts[Number(selected)] ?? '';
  if (!selectedDay.includes(today)) await checkFixtureDate();
  assert.match(selectedDay,new RegExp(today));
