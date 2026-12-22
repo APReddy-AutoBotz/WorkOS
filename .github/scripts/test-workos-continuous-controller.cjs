@@ -935,15 +935,17 @@ async function verifyNativeReviewGate() {
   assert.equal((await inspect(unresolvedCompact)).clean, false);
   for (const ending of [
     ':+1:', ':rocket:', ':tada:', 'Already looking forward to the next diff.', 'Another round soon, please!',
-    'Breezy!', "Can't wait for the next one!", "Chef's kiss.", 'Delightful!', 'Hooray!', 'Keep it up!',
+    'Bravo.', 'Breezy!', "Can't wait for the next one!", "Chef's kiss.", 'Delightful!', 'Hooray!', 'Keep it up!',
     'Keep them coming!', 'More of your lovely PRs please.', 'Swish!', 'What shall we delve into next?',
     "You're on a roll.",
   ]) {
-    const alternate = pair();
-    alternate[1].body = receipt.replace('Keep it up!', ending);
-    assert.equal((await inspect(alternate)).clean, true);
-    alternate[1].body = receipt.replace('Keep it up!', ending + ' Blocked.');
-    assert.equal((await inspect(alternate)).clean, false);
+    for (const template of [receipt, compact]) {
+      const alternate = pair();
+      alternate[1].body = template.replace('Keep it up!', ending);
+      assert.equal((await inspect(alternate)).clean, true);
+      alternate[1].body = template.replace('Keep it up!', ending + ' Blocked.');
+      assert.equal((await inspect(alternate)).clean, false);
+    }
   }
   for (const change of [
     items => items.pop(),
