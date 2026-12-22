@@ -911,6 +911,28 @@ async function verifyNativeReviewGate() {
   };
   assert.equal((await inspect(pair())).clean, true);
   assert.equal((await inspect(pair().reverse())).clean, true);
+  // The compact v1 help footer ends after two blank lines. Keep the rest
+  // of the receipt, including its exact commit prefix and closing tag.
+  const compact = [...receipt.split('\n').slice(0, 17), '</details>'].join('\n');
+  const compactPair = pair();
+  compactPair[1].body = compact.replace('Keep it up!', 'Delightful!');
+  assert.equal((await inspect(compactPair)).clean, true);
+  assert.equal((await inspect([...compactPair].reverse())).clean, true);
+  for (const body of [
+    compact.replace('aaaaaaaaaa', 'cccccccccc'),
+    compact.replace('</details>', 'P2 pending\n</details>'),
+    compact.replace('</details>', '\n</details>'),
+    compact.replace('</details>', ''),
+    compact + '\nextra',
+  ]) {
+    const items = pair();
+    items[1].body = body;
+    assert.equal((await inspect(items)).clean, false);
+  }
+  const unresolvedCompact = pair();
+  unresolvedCompact[1].body = compact;
+  unresolvedCompact[0].body = summary.replace('false', 'true');
+  assert.equal((await inspect(unresolvedCompact)).clean, false);
   for (const ending of [
     ':+1:', ':rocket:', ':tada:', 'Already looking forward to the next diff.', 'Another round soon, please!',
     'Breezy!', "Can't wait for the next one!", "Chef's kiss.", 'Delightful!', 'Hooray!', 'Keep it up!',

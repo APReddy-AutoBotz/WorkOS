@@ -6,6 +6,8 @@ const {createHash} = require('node:crypto');
 // footer so extra Markdown, additional findings or a new format require review.
 const SUMMARY_FOOTER = '7e277a5c63cdde7ab0cb13984addc23279cbf0ac0e8acb6e195b5a8c3c4ca7a9';
 const RECEIPT_FOOTER = '6e42523215374ee4b3a62e2c36457d241c092b0613faf23d3c72c0676fa2f27c';
+// The other observed v1 footer omits the optional follow-up help paragraph.
+const COMPACT_RECEIPT_FOOTER = '6a014890f86b0c292d36c0982cd9adb075e75932a51d8a0053be90e5ef2bc604';
 const endings = new Set([
   ':+1:', ':rocket:', 'Another round soon, please!', "Chef's kiss.", 'Delightful!', 'Swish!',
   'What shall we delve into next?', 'More of your lovely PRs please.',
@@ -30,10 +32,13 @@ function connectorComment(comment) {
 function matchesReceipt(lines, head) {
   const prefix = "Codex Review: Didn't find any major issues. ";
   const ending = lines[2]?.slice(prefix.length);
-  return endings.has(ending) && matchesTemplate(lines, [
+  if (!endings.has(ending)) return false;
+  const expected = [
     '<!-- codex-review-receipt:v1 -->', '', prefix + ending, '',
     '**Reviewed commit:** `' + head.slice(0, 10) + '`',
-  ], RECEIPT_FOOTER);
+  ];
+  return matchesTemplate(lines, expected, RECEIPT_FOOTER)
+    || matchesTemplate(lines, expected, COMPACT_RECEIPT_FOOTER);
 }
 
 function matchesSummary(lines, head, requested, updated, issued) {

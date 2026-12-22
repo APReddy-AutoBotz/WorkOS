@@ -1837,6 +1837,10 @@ WOS-INT-001/002/003/004/005, WOS-WKF-007, WOS-RPT-002 and WOS-TIM-001/003/004/00
 
 WOS-CTR-001, WOS-CTR-003, WOS-ENG-002, WOS-IAM-005 and WOS-NFR-UX-001/005 link the [draft and lifecycle views](../03-specifications/ENGAGEMENT_AND_CONTRACT_SPEC.md#draft-and-lifecycle-views) to the [paired workspace](../../src/pages/CommercialWorkspace.tsx). The [commercial browser journey](../../tests/commercial-drafting-browser-smoke.mjs) covers a late initial snapshot, preservation of an unfinished project, failed refresh recovery, and suppression of refresh on an uncertain save. See [operator recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#refreshing-lifecycle-records-after-drafting).
 
+## Native review receipt compatibility
+
+WOS-09 and WOS-NFR-SEC-008. The [controller policy](../tasks/WOS-CONTINUOUS-CONTROLLER.md#native-connector-protocol-v1) accepts two complete v1 receipt footers. [Controller tests](../../.github/scripts/test-workos-continuous-controller.cjs) cover compact receipts in both orders and reject wrong revisions, unresolved findings, altered whitespace, truncated markup and extra content. See [operating checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review).
+
 ## Client-configured Day and Week entries
 
 WOS-TIM-001, WOS-TIM-006 and WOS-NFR-UX-001/002. [Employee worklog tests](../../tests/work-entry-browser-smoke.mjs) simulate submitted and approved statuses for a saved draft to check both editors when no entry modes are configured. The [worklog](../../src/pages/MyTimesheet.tsx) explains the review or approval state, keeps saved hours visible and offers no editing actions. Drafts still show setup guidance.
