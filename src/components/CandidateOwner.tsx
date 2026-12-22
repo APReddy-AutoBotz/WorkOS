@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -12,6 +12,15 @@ import {
 import { isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Current = Awaited<ReturnType<typeof candidateOwnerService.inspect>>['current'];
+const refusalMessage = ({ status, code }: ApiClientError) => {
+  if (status === 409 && code === 'OWNER_STALE')
+    return 'The owner changed while you were editing. Reload to review the latest assignment before making another change.';
+  if (status === 409 && code === 'OWNER_UNAVAILABLE')
+    return 'The selected account and role are no longer eligible. Reload and choose another owner or role.';
+  if (status === 403) return 'You no longer have access to change this owner. Check your active role and scope.';
+  return 'The owner change was declined. Reload and check the account, role and reason before trying again.';
+};
+
 export const CandidateOwner = ({
   candidateId,
   kind,
@@ -30,9 +39,12 @@ export const CandidateOwner = ({
     [ownerRole, setOwnerRole] = useState(''),
     [reason, setReason] = useState(''),
     [pending, setPending] = useState<OwnerCommand | null>(null),
+    [refusal, setRefusal] = useState(''),
     [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false);
-  const generation = useRef(0),
+  const refusalId = useId(),
+    inspectButton = useRef<HTMLButtonElement>(null),
+    generation = useRef(0),
     mounted = useRef(false),
     inFlight = useRef(false),
     owner = useRef<RateContext | null>(null);
@@ -48,9 +60,13 @@ export const CandidateOwner = ({
     setOwnerRole('');
     setReason('');
     setPending(null);
+    setRefusal('');
     setBusy(false);
     setNotice(message);
   };
+  useEffect(() => {
+    if (refusal && !busy && document.activeElement === document.body) inspectButton.current?.focus();
+  }, [refusal, busy]);
   useEffect(() => {
     mounted.current = true;
     const reset = () => clear('Account, role or scope changed. Reload the owner.');
@@ -85,6 +101,7 @@ export const CandidateOwner = ({
     owner.current = c;
     inFlight.current = true;
     setBusy(true);
+    setRefusal('');
     setNotice('');
     try {
       await fn(c);
@@ -153,11 +170,15 @@ export const CandidateOwner = ({
         setNotice('Owner version ' + x.sequence + ' recorded. Reload before another change.');
       } catch (e) {
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
+          if (!isRateContextCurrent(c)) return;
           setPending(null);
           setCurrent(undefined);
+          setChoices(null);
+          setQuery('');
           setOwnerUserId('');
           setOwnerRole('');
-          setNotice('Owner change refused. Reload before a deliberate new request.');
+          setReason('');
+          setRefusal(refusalMessage(e));
           return;
         }
         throw e;
@@ -202,8 +223,14 @@ export const CandidateOwner = ({
         </button>
       </div>
       <p>The owner receives follow-up requests. Ownership gives no approval or financial permissions.</p>
-      <button type="button" onClick={inspect} disabled={locked}>
-        Inspect change owner
+      {refusal && (
+        <p id={refusalId} role="alert" className="rounded-lg bg-primary-soft p-3 text-primary-strong">
+          {refusal}
+        </p>
+      )}
+      <button ref={inspectButton} type="button" onClick={inspect} disabled={locked}
+        aria-describedby={refusal ? refusalId : undefined}>
+        {refusal ? 'Reload owner' : 'Inspect change owner'}
       </button>
       {busy && <p role="status">Checking ownership…</p>}
       {current !== undefined && (
