@@ -141,7 +141,7 @@ export function WorklogEntries(p:Props) {
       </div>}
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light bg-bg-secondary p-4">
       <div><button className="min-h-8 font-medium text-heading underline" disabled={p.disabled} onClick={p.advanced}>Detailed editor</button>
-        <p className="text-xs">Change assignments and categories, manage sources or use quick entry.</p></div>
+        <p className="text-xs">{p.editable ? 'Change assignments and categories, manage sources or use quick entry.' : 'View assignment, category and source details.'}</p></div>
       {p.editable && <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs">{p.dirty?'Unsaved changes · ':''}Entire week · {p.total}h</span>
         <button className={p.opening?'entry-submit':'entry-add'} disabled={!p.canSave} onClick={p.save}>Save Draft</button>

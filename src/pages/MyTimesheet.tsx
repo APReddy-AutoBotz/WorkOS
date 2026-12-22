@@ -560,6 +560,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   ]));
   const canSave = !isFutureWeek && editable() && !unlinkedRemark && !hasInvalidHours && !hasInvalidEvidence && !hasInvalidReference && !hasInvalidSource;
   const weekOpen = getWeekEnding(currentWeek) > serverDate;
+  const readOnlyWeek = status === 'Submitted' || status === 'Approved';
   const showAssuranceFirst = status !== 'Draft' || Boolean(workAssurance || duplicateEntryCheck?.groups.length);
   const assurancePanel = loaded && (detailed || showAssuranceFirst) && <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} />;
 
@@ -653,7 +654,10 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           </dl>
         )}
       </section>
-      {!detailed && loaded && !mode && <p role="status">No capture modes enabled. Ask an administrator to enable work entry.</p>}
+      {loaded && readOnlyWeek && <p role="status">
+        {status === 'Approved' ? 'This week is approved. Hours are read-only.' : 'This week is under review. Hours are read-only.'}
+      </p>}
+      {!detailed && loaded && !mode && !readOnlyWeek && <p role="status">No capture modes enabled. Ask an administrator to enable work entry.</p>}
       {!detailed && loaded && <WorklogEntries
         rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
         today={serverDate} days={visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
@@ -722,14 +726,14 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       )}
 
       {detailed && <>
-      <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
+      {(!readOnlyWeek || mode) && <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
         <label className="w-full min-w-0 text-xs font-medium sm:w-44">Capture mode <select className="entry-control mt-1" aria-label="Capture mode" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={mode||''} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setMode(event.target.value as CaptureMode);}}>
           {!mode&&<option value="">Not configured</option>}{modes?.enabledModes.map(value=><option key={value} value={value}>{value==='weekly'?'Weekly grid':'Daily entry'}</option>)}
         </select></label>
         {mode==='daily'&&<label className="w-full min-w-0 text-xs font-medium sm:w-60">Work date <select className="entry-control mt-1" aria-label="Work date" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={dailyIndex} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setDailyIndex(Number(event.target.value));}}>{allDays.map((day,index)=><option key={day} value={index}>{day} {toIsoDate(shiftDate(currentWeek,index-2))}</option>)}</select></label>}
-        <p className="min-w-[min(100%,14rem)] flex-1 self-center leading-6">Use the note button beside each day for remarks, references and evidence. Client misc tasks require remarks.</p>
+        {!readOnlyWeek && <p className="min-w-[min(100%,14rem)] flex-1 self-center leading-6">Use the note button beside each day for remarks, references and evidence. Client misc tasks require remarks.</p>}
         {loaded&&!mode&&<p role="status">No capture modes enabled. Ask an authorized administrator to configure modes explicitly.</p>}
-      </section>
+      </section>}
       {editable() && !isFutureWeek && !hasInvalidHours &&
         <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}><WeeklyQuickEntry
           teamsPreview={teamsPreview} workerId={currentUserId}
