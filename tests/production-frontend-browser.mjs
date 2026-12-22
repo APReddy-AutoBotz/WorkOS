@@ -271,7 +271,10 @@ async function verifyStartupRecovery(browser,origin,provider) {
   });
   await page.route('**/api/health/ready',async route=>{
     reads++;
-    if (gateway==='slow') await new Promise(resolve=>{release=resolve;});
+    if (gateway==='slow') {
+      await new Promise(resolve=>{release=resolve;});
+      return route.fulfill({json:ready});
+    }
     if (gateway===200) return route.fulfill({json:ready});
     return route.fulfill({status:gateway,body:'unavailable'});
   });
@@ -405,6 +408,52 @@ async function verifyStartupRecovery(browser,origin,provider) {
   await page.goto('about:blank');
   await clock.fastForward(60000);
   assert.deepEqual([reads,configs],[30,30]);
+
+  const stall = async delay=>{
+    gateway='slow';
+    const pending=page.waitForResponse(origin+'/api/auth/entra/config');
+    if (delay) await clock.fastForward(delay);
+    else await page.reload();
+    await pending;
+    await clock.fastForward(8000);
+  };
+  // A gateway refusal followed by two deadlines already consumed 27 seconds.
+  gateway=502;
+  await page.goto(origin+'/login');
+  await waiting(1);
+  await stall(3000);
+  await waiting(2);
+  release();
+  await stall(8000);
+  await waiting(3);
+  release();
+  gateway=200;
+  await clock.fastForward(5000);
+  assert.deepEqual([reads,configs],[33,33]);
+  await clock.fastForward(5000);
+  await enter.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[34,34]);
+
+  // Three deadlines leave only a second to the target. Preserve the minimum gap.
+  await stall(0);
+  await waiting(1);
+  release();
+  await stall(3000);
+  await waiting(2);
+  release();
+  await stall(8000);
+  await waiting(3);
+  release();
+  gateway=200;
+  config={...provider,enabled:false};
+  await clock.fastForward(1000);
+  assert.deepEqual([reads,configs],[37,37]);
+  await clock.fastForward(2500);
+  await retry.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.equal(await enter.count(),0);
+  assert.deepEqual([reads,configs],[38,38]);
   assert.deepEqual(starts,[]);
   await page.close();
 }

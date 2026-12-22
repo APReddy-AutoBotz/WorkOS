@@ -89,7 +89,11 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
       window.clearTimeout(timer);
       if (result === 'transient' && index < retryDelays.length) {
         setState(index + 1);
-        timer = window.setTimeout(()=>void probe(index + 1),retryDelays[index]);
+        // Count slow responses towards a 36s fourth check, keeping the usual backoff for fast failures.
+        const delay = index === retryDelays.length - 1
+          ? Math.min(retryDelays[index], Math.max(3000, 36000 - (performance.now() - started)))
+          : retryDelays[index];
+        timer = window.setTimeout(()=>void probe(index + 1),delay);
         return;
       }
       if (result === 'transient' && index === retryDelays.length) {
