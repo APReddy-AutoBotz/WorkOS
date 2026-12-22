@@ -1845,6 +1845,8 @@ WOS-CTR-001, WOS-CTR-003, WOS-ENG-002, WOS-IAM-005 and WOS-NFR-UX-001/005 link t
 
 ## Commercial proposal owner selection
 
+WOS-COM-001/002, WOS-IAM-003/005 and WOS-NFR-UX-001/002. The [owner editor](../../src/components/CandidateOwner.tsx) distinguishes a newer assignment from lost eligibility. The [browser journey](../../tests/commercial-owner-journey-browser-smoke.mjs) checks keyboard recovery at mobile width, refusal messages, access denial, cleared fields and read-only reload. See [proposal ownership recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-proposal-ownership).
+
 WOS-06 / PR-010, WOS-COM-001/002, WOS-IAM-003/005/010 and WOS-NFR-SEC-004/005, WOS-NFR-PRV-002, WOS-NFR-UX-001/002. The [owner editor](../../src/components/CandidateOwner.tsx) uses the [scoped choices route](../../server/modules/commercial-rates/router.mjs). [API tests](../../tests/commercial-owner-postgres-smoke.mjs) check authorization and eligibility. [Client tests](../../tests/rate-candidate-service-smoke.mjs) reject stale or malformed pages. [Owner](../../tests/commercial-owner-journey-browser-smoke.mjs), [approval](../../tests/commercial-approval-journey-browser-smoke.mjs) and [adoption](../../tests/rate-adoption-journey-browser-smoke.mjs) journeys cover keyboard selection, linked employees, billing and cost ownership and manual entry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-proposal-ownership).
 
 ## Client-configured Day and Week entries

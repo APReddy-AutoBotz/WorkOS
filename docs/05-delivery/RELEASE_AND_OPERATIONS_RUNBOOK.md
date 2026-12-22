@@ -2156,7 +2156,9 @@ Open Workforce directory with the employee viewing permission. Search and paging
 
 Select **Change owner** for the intended version, then **Inspect change owner**. Search loaded results by name, employee code or role. Use **Load more owners** if available. Confirm the worker code and role before recording a reason. Avoid temporary accounts for continuing responsibilities. Inspect the saved version again to verify eligibility.
 
-Search requires workforce visibility and permission to change this proposal's owner. The server lists only eligible pairs in scope. On an older server, or without workforce viewing access, an authorized editor can still enter a known account ID and role. Do not broaden permissions to populate the list. After a refused change, inspect again. If a write outcome is uncertain, read the original receipt before trying another change.
+Search requires workforce visibility and permission to change this proposal's owner. The server lists only eligible pairs in scope. On an older server, or without workforce viewing access, an authorized editor can still enter a known account ID and role. Do not broaden permissions to populate the list.
+
+After a refusal, select **Reload owner**. For `OWNER_STALE`, review the latest assignment and decide whether a change is still needed. For `OWNER_UNAVAILABLE`, choose a different eligible account or role. If access was denied, check the active role and scope first. Verify that reloading clears the old reason and leaves no selection or new owner event. If the outcome is uncertain, use **Read original owner receipt** before trying another change.
 
 Roll back the client and API to their previous tested versions if necessary. No schema change is required. Preserve recorded events and correct an assignment with a new authorized owner version.
 

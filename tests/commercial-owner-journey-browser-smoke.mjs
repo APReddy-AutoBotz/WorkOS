@@ -198,6 +198,44 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await p.keyboard.press('Space');
         assert.equal(await me.isChecked(), true);
         assert.ok(await owner.evaluate(e => e.scrollWidth <= e.clientWidth));
+        const saveOwner = owner.getByRole('button', { name: 'Record change owner', exact: true });
+        const reload = owner.getByRole('button', { name: 'Reload owner', exact: true });
+        const reason = owner.getByLabel('Owner change reason', { exact: true });
+        const ownerWrites = [];
+        p.on('request', q => {
+          if (q.method() === 'POST' && new URL(q.url()).pathname === base + '/owners')
+            ownerWrites.push(q.postDataJSON().requestId);
+        });
+        for (const [status, code, message] of [
+          [409, 'OWNER_STALE', /owner changed while you were editing/],
+          [409, 'OWNER_UNAVAILABLE', /choose another owner or role/],
+          [409, 'OWNER_KEY_CONFLICT', /check the account, role and reason/],
+          [403, 'OWNER_STALE', /Check your active role and scope/],
+        ]) {
+          await reason.fill('Synthetic assignment attempt');
+          const count = ownerWrites.length;
+          await p.route('**' + base + '/owners', route => route.fulfill({
+            status,
+            json: { error: { code, message: 'Private account data' } },
+          }), { times: 1 });
+          await saveOwner.press('Enter');
+          await owner.getByRole('alert').filter({ hasText: message }).waitFor();
+          assert.ok(await reload.evaluate(el => el === document.activeElement));
+          assert.ok(await owner.evaluate(el => el.scrollWidth <= el.clientWidth));
+          assert.equal(await owner.getByText(/Private account data/).count(), 0);
+          assert.equal(await saveOwner.count(), 0);
+          assert.equal(await owner.getByText(/Read original owner receipt/).count(), 0);
+          w = reply(base + '/owners/' + receipt.candidate.id);
+          await reload.press('Enter');
+          assert.equal((await body(w)).current, null);
+          await me.waitFor();
+          assert.equal(await owner.getByRole('alert').count(), 0);
+          assert.equal(await me.isChecked(), false);
+          assert.equal(await reason.inputValue(), '');
+          assert.equal(await saveOwner.isEnabled(), false);
+          assert.equal(ownerWrites.length, count + 1);
+          await me.check();
+        }
         await p.setViewportSize({ width: 1800, height: 1400 });
         await owner.getByLabel('Owner change reason', { exact: true }).fill('Synthetic owner assignment');
         w = reply(base + '/owners', 'POST');
@@ -210,6 +248,27 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(ownerView.current.eligible, true);
         await owner.getByText(/Currently eligible/).waitFor();
         await me.waitFor();
+        // The server commits, but the browser loses the reply. Recovery must only read the receipt.
+        const beforeLoss = ownerWrites.length;
+        await me.check();
+        await reason.fill('Confirm continued responsibility');
+        await p.route('**' + base + '/owners', async route => {
+          const accepted = await route.fetch();
+          assert.equal(accepted.status(), 201, await accepted.text());
+          await route.abort('failed');
+        }, { times: 1 });
+        await saveOwner.click();
+        const readReceipt = owner.getByRole('button', { name: 'Read original owner receipt' });
+        await readReceipt.waitFor();
+        assert.equal(await reload.count(), 0);
+        assert.equal(await saveOwner.isEnabled(), false);
+        assert.equal(await owner.getByRole('button', { name: 'Inspect change owner' }).isEnabled(), false);
+        w = reply(base + '/owner-receipts/' + ownerWrites.at(-1));
+        await readReceipt.click();
+        const confirmed = await body(w);
+        assert.equal(confirmed.owner.previousId, assigned.owner.id);
+        await owner.getByText('Original owner version 2 confirmed by read-only receipt.').waitFor();
+        assert.equal(ownerWrites.length, beforeLoss + 1);
         const choicesUrl = '**' + base + '/owners/' + receipt.candidate.id + '/choices';
         await p.route(choicesUrl, route => route.fulfill({ status: 404, json: { error: 'Unavailable' } }), { times: 1 });
         await owner.getByRole('button', { name: 'Inspect change owner', exact: true }).click();
@@ -325,6 +384,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             decimalExact: true,
             previewOnly: true,
             lostAckReadOnly: true,
+            ownerReceiptReadOnly: true,
+            ownerRefusalKeyboardRecovery: true,
             scopeChangeClears: true,
             acceptedLateOwnerSuppressed: true,
             priorEvidenceRetained: true,

@@ -27,6 +27,8 @@ Inspect the selected version before a change. Owner editors with workforce viewi
 
 Require a deliberate selection and reason. Changing the search or entry method clears the selected pair. Keep direct entry of an existing account ID and role available under the same write checks. Revalidate the source, current owner version, account and role at save time. Ownership identifies a recipient and confers no approval or financial permission.
 
+If the owner changed during editing, prompt the editor to review the latest assignment. If the selected account and role lost eligibility, prompt the editor to choose another pair. Announce the refusal and provide a keyboard-accessible reload action. Discard the old selection and reason. Reload must only read the current assignment and eligible choices. An uncertain write still requires a receipt lookup.
+
 ## Calculation paths
 
 - T&M: approved eligible quantity × resolved rate, subject to caps/exclusions/rounding.
