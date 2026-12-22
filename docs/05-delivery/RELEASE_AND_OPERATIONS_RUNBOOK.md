@@ -1767,6 +1767,8 @@ MyTimesheet displays assurance only after the selected worker/week loads. Changi
 
 An authorized scoped settings manager must explicitly enable weekly grid, daily entry or both; no default mode or permission is installed. Both presentations save the same complete weekly header. Daily entry reaches all seven Saturday-Friday dates and does not create daily approval. Hidden dates, distinct contexts and preserved entries remain part of the complete save.
 
+Check the week status before changing entry settings. Submitted and approved weeks are read-only even when entry modes are enabled. Both editors explain the week status. An employee reviewing a closed submission does not need an administrator to enable a mode. For a draft or a returned week with no mode, confirm the employee's legal entity and review its entry settings. Run `npm run test:work-category-journey` with Chromium and disposable PostgreSQL to check these messages and controls.
+
 A stale work revision or changed mode policy rejects the command. Reload authoritative work before reconciling another edit; never manufacture a write token or retry an uncertain save as an unconditional legacy command. If scope changes during an in-flight operation, wait for settlement before using Reload work. Existing period locks, capture rules, approval and retained evidence still govern the whole header.
 
 Retain migration046 and immutable mode history on rollback, with the documented legacy API compatibility contract. This package does not add categories, evidence, overtime, deadline or reopen policy. Buyer configuration and full release acceptance remain separate.

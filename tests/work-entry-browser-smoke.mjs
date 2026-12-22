@@ -141,6 +141,31 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button('Detailed editor').click();
       await button('Compact editor').click();
       await entries.getByText('4h',{exact:true}).first().waitFor();
+      // Project the two read-only statuses without mutating submission history.
+      for (const [status,reason] of [['Submitted','under review'],['Approved','approved']]) {
+        const projectStatus=async route=>{
+          const response=await route.fetch();
+          const weeks=await response.json();
+          await route.fulfill({response,json:weeks.map(week=>({...week,status}))});
+        };
+        await page.route('**/api/timesheets',projectStatus);
+        await page.reload();
+        await entries.getByText('4h',{exact:true}).first().waitFor();
+        const verifyLocked=async()=>{
+          assert.equal(await page.getByText(/No capture modes enabled/).count(),0);
+          assert.equal(await page.getByText('This week is '+reason+'. Hours are read-only.',{exact:true}).count(),1);
+          for (const label of ['Add time','Save Draft','Review week','Submit for Approval']) assert.equal(await button(label).count(),0);
+        };
+        await verifyLocked();
+        await entries.getByText('View assignment, category and source details.',{exact:true}).waitFor();
+        assert.equal(await entries.locator('input:not([readonly])').count(),0);
+        await button('Detailed editor').click();
+        await button('Compact editor').waitFor();
+        await verifyLocked();
+        assert.equal(await page.getByText(/Use the note button/).count(),0);
+        assert.equal(await page.getByRole('combobox',{name:'Capture mode'}).count(),0);
+        await page.unroute('**/api/timesheets',projectStatus);
+      }
       assert.deepEqual(errors,[]);
     } finally {
       await browser?.close();
