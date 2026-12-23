@@ -114,7 +114,7 @@ An interrupted request or any other HTTP 503 can have an unknown outcome. Read t
 
 ## Verify milestone draft access
 
-Run `node tests/milestone-invoice-source-smoke.mjs` to check the same single milestone permission lookup at 0, 1 and 101 retained lines. Run `node tests/milestone-invoice-postgres-smoke.mjs` with disposable PostgreSQL and the locked browser. Removing milestone view access must deny inspection of both empty and populated drafts. Restoring access must allow a fresh read.
+Run `node tests/milestone-invoice-source-smoke.mjs` to check the same single milestone permission lookup at 0, 1 and 101 retained lines. Run `node tests/milestone-invoice-postgres-smoke.mjs` with disposable PostgreSQL and the locked browser. Removing a separate reader's milestone view access must deny inspection of both empty and populated drafts. Keep the owner's authority intact. Restoring a lost permission does not erase a recorded ownership loss.
 
 When diagnosing slow reservations, compare authority query counts separately from end-to-end response times. The incoming item still requires its own check. Roll back by restoring the preceding server build. No database changes or new grants are needed.
 

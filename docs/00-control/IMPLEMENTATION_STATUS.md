@@ -73,6 +73,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Recovered delivery signals | [Verify restored delivery monitoring](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring) |
 | Database transport | [Verify the PostgreSQL connection](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover) |
 | Contract version comparison | [Verify the contract directory](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-contract-directory) |
+| Milestone invoice drafts | [Check scoped access](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-draft-access) |
 | Invoice decisions | [Review or withdraw](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions) · [Cancel before export](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-cancellation) |
 | Integrated candidate verification | [Verify an integrated candidate](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-integrated-candidate) |
 | Release security | [Review the threat model](../02-architecture/SECURITY_ARCHITECTURE.md#release-threat-model) · [Verify integrated security evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-integrated-security-evidence) |
