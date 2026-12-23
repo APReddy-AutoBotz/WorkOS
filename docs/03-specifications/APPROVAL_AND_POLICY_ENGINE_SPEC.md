@@ -2,6 +2,12 @@
 
 **Governing requirements:** WOS-CORE-003, WOS-CORE-005; WOS-ORG-009; WOS-IAM-003, WOS-IAM-005, WOS-IAM-010; WOS-APR-001 through WOS-APR-008; WOS-INT-002.
 
+## Select workers for staged review
+
+An administrator can search the loaded directory by worker name or code and show selected workers only. Searching, paging and changing the view must preserve every draft selection, including workers outside the current page. Count all selections toward the existing limit of 200. Show any workers that still need loading or cannot be displayed in the current scope without exposing hidden identifiers. Removing an unavailable selection requires explicit action. Keep the existing confirmation for a version covering no workers.
+
+Explain the project and direct-report requirements of the selected reviewers before adoption. Showing a held role does not establish eligibility for a particular week. The server checks scope and permissions at submission and decision time.
+
 ## Review retained work
 
 Individual and batch reviewers must see each submitted date, work context, exact hours, source billability, notes and available references together in the original order. Keep each date on one line. On narrow panels stack the fields within each entry and retain their accessible column headings. Changing the available width must preserve the current submission, decision and evidence links.

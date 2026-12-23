@@ -2,6 +2,7 @@ import type { ReversalInspection } from '../services/reversalReviewDecisions';
 import {canActAtStage} from '../services/canonicalDelegations';
 import {CanonicalDelegationEvidence} from './CanonicalDelegationEvidence';
 import { WorkNoticeCard } from './WorkNoticeCard';
+import {WorkPolicyWorkers} from './WorkPolicyWorkers';
 import { useEffect, useRef, useState } from 'react';
 import { APPROVAL_EVENT_KEYS, validWorkApprovalPolicy, approvalUuid } from '../../shared/work-approval.mjs';
 import { compareCapabilityIds, validCapabilityDate } from '../../shared/workforce-capabilities.mjs';
@@ -48,6 +49,9 @@ function RoutingReview({ choices, latest, draft, effective }: {
     const workers = new Map(choices.workers.map(w => [w.id, w]));
     const previous = new Set(latest?.definition.workerIds);
     const selected = new Set(draft.workerIds);
+    const roles = new Set(draft.stages.filter(stage =>
+        choices.users.some(u => u.id === stage.userId && u.roles.includes(stage.role))
+    ).map(stage => stage.role));
     const groups = [
         { label: 'Added', ids: draft.workerIds.filter(id => !previous.has(id)) },
         { label: 'Retained', ids: draft.workerIds.filter(id => previous.has(id)) },
@@ -97,11 +101,18 @@ function RoutingReview({ choices, latest, draft, effective }: {
                 <p>{draft.stageDueMinutes ? `${draft.stageDueMinutes} minutes per stage.` : 'No stage deadline.'}</p>
             </div>
         </div>
+        {selected.size > 0 && (roles.has('TeamLead') || roles.has('ProjectManager')) &&
+            <aside aria-label="Reviewer requirements" className="space-y-1 rounded-lg bg-primary-soft p-3">
+                <h4 className="font-semibold text-primary-strong">Check every selected worker</h4>
+                {roles.has('ProjectManager') && <p>Each project manager must manage a project in the submitted week. A week of internal work without a project cannot go through this route.</p>}
+                {roles.has('TeamLead') && <p>Each worker must report directly to the team lead on the review stage.</p>}
+            </aside>}
         <p>Only the workers selected here will use these stages for new submissions. Reviewer access and reporting relationships are checked at submission and decision time.</p>
     </section>;
 }
 
 export const WorkApprovalPolicyEditor = () => {
+    const [draftVersion, setDraftVersion] = useState(0);
     const [dueSubject,setDueSubject]=useState(''),[dueBody,setDueBody]=useState('');
     const [escalationUserId,setEscalationUserId]=useState('');
     const [reminderLeadMinutes, setReminderLeadMinutes] = useState('');
@@ -140,7 +151,7 @@ export const WorkApprovalPolicyEditor = () => {
         setReason('');
         lease.setNotice('Prospective policy version recorded. Existing instances retain their policy and history.');
     } });
-    const copy = (p: WorkPolicy) => { setWorkerIds(p.definition.workerIds); setStages(p.definition.stages.map(s => ({ ...s }))); setReminderLeadMinutes(String(p.definition.reminderLeadMinutes ?? '')); setStageDueMinutes(String(p.definition.stageDueMinutes ?? '')); setEscalationUserId(p.definition.escalationUserId ?? ''); setDueSubject(p.definition.overdueTemplate?.subject ?? ''); setDueBody(p.definition.overdueTemplate?.body ?? ''); setLocale(p.definition.locale); setTemplates(p.definition.templates.map(t => ({ ...t }))); setCompletion(p.definition.completionInApp ? 'enabled' : 'disabled'); setEffective(''); setEmptyConfirmed(false); };
+    const copy = (p: WorkPolicy) => { setDraftVersion(v => v + 1); setWorkerIds(p.definition.workerIds); setStages(p.definition.stages.map(s => ({ ...s }))); setReminderLeadMinutes(String(p.definition.reminderLeadMinutes ?? '')); setStageDueMinutes(String(p.definition.stageDueMinutes ?? '')); setEscalationUserId(p.definition.escalationUserId ?? ''); setDueSubject(p.definition.overdueTemplate?.subject ?? ''); setDueBody(p.definition.overdueTemplate?.body ?? ''); setLocale(p.definition.locale); setTemplates(p.definition.templates.map(t => ({ ...t }))); setCompletion(p.definition.completionInApp ? 'enabled' : 'disabled'); setEffective(''); setEmptyConfirmed(false); };
     if (!captureWorkApprovalContext('configure'))
         return null;
     const ready = lease.phase === 'ready' && Boolean(choices);
@@ -170,12 +181,14 @@ export const WorkApprovalPolicyEditor = () => {
         {showConfiguration && <>
         <h3>New routing version</h3>
         <p>Selecting no workers excludes all future submissions from this version.</p>
-        {choices.nextWorker && <button disabled={!ready} onClick={() => void moreChoices('worker')}>More policy workers</button>}
         {choices.nextUser && <button disabled={!ready} onClick={() => void moreChoices('user')}>More stage accounts</button>}
  <form onSubmit={e => { e.preventDefault(); if (ready && valid)
         void save(); }}><fieldset disabled={!ready} className="space-y-3"><label className="block">Policy effective date<input aria-label="Policy effective date" type="date" min={choices.today} aria-invalid={Boolean(dateError)} aria-describedby={dateError ? "work-routing-date-error" : undefined} value={effective} onChange={e => setEffective(e.target.value)}/></label>
         {dateError && <p id="work-routing-date-error" role="alert">{dateError}</p>}
-        <label className="block">Policy workers<select aria-label="Policy workers" multiple value={workerIds} onChange={e => { setWorkerIds(Array.from(e.currentTarget.selectedOptions, (o: HTMLOptionElement) => o.value)); setEmptyConfirmed(false); }}>{choices?.workers.map(w => <option key={w.id} value={w.id}>{w.name} · {w.code}</option>)}</select></label>{workerIds.length === 0 && <label><input type="checkbox" checked={emptyConfirmed} onChange={e => setEmptyConfirmed(e.target.checked)}/>Confirm no future workers match this version</label>}
+        <WorkPolicyWorkers key={draftVersion} workers={choices.workers} more={Boolean(choices.nextWorker)}
+            selected={workerIds} change={ids => { setWorkerIds(ids); setEmptyConfirmed(false); }}
+            loadMore={() => void moreChoices('worker')} />
+        {workerIds.length === 0 && <label><input type="checkbox" checked={emptyConfirmed} onChange={e => setEmptyConfirmed(e.target.checked)}/>Confirm no future workers match this version</label>}
  {stages.map((stage, i) => <fieldset key={i} className="rounded border p-2"><legend>Stage {i + 1}</legend><label>Stage {i + 1} account<select aria-label={`Stage ${i + 1} account`} value={stage.userId} onChange={e => setStages(v => v.map((s, n) => n === i ? { userId: e.target.value, role: '' } : s))}><option value="">Select existing account</option>{choices?.users.filter(u => u.roles.length > 0).map(u => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label><label>Stage {i + 1} role<select aria-label={`Stage ${i + 1} role`} value={stage.role} onChange={e => setStages(v => v.map((s, n) => n === i ? { ...s, role: e.target.value } : s))}><option value="">Select held decision role</option>{choices?.users.find(u => u.id === stage.userId)?.roles.map(role => <option key={role}>{role}</option>)}</select></label>{stages.length > 1 && <button type="button" onClick={() => setStages(v => v.filter((_, n) => n !== i))}>Remove stage {i + 1}</button>}</fieldset>)}<button type="button" disabled={stages.length >= 10} onClick={() => setStages(v => [...v, { userId: '', role: '' }])}>Add approval stage</button>
  <label className="block">Time allowed per approval stage (minutes, optional)<input type="number" min="1" step="1" value={stageDueMinutes} onChange={e => setStageDueMinutes(e.target.value)}/></label>
  {stageDueMinutes && <label className="block">Remind approver before deadline (minutes, optional)<input type="number" min="1" step="1" value={reminderLeadMinutes} onChange={e=>setReminderLeadMinutes(e.target.value)}/></label>}
