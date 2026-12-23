@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Verify an assignment across a project hold
+
+In a disposable database, run `npm run test:work-assignment-policy`, `npm run test:work-assignment-postgres` and `npm run test:work-assignment-journey`. If the check spans midnight UTC, compare the original work date with the hold event's UTC date. The earlier work keeps its original references. A direct assignment on the hold date must return HTTP 422 with `WORK_LIFECYCLE_INACTIVE`. The import preview must have zero valid rows and the browser must display the refusal. A successful write on the hold date is a failure even if the work was submitted on a different day.
+
+Reverting the test and guidance requires no migration or change to existing assignments.
+
 ## Verify a portfolio export across midnight
 
 For a portfolio with aging enabled, preview the report before midnight UTC and request the CSV after the date changes. Expect a stale report warning and no file. Reload the same scope, dates and sources. Compare control totals by currency and check whether another day has brought any items past the threshold. Review changes before requesting a new export.

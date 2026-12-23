@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {runMigrations} from '../server/migrate.mjs';
 import {commercialFixture as f,commercialServerDir,withCommercialDatabase,withPreCommercialMigrations,migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {amendmentToday,addUtcDays,grantAmendmentPermissions,createAmendmentHierarchy,amendmentTransition,seedApplicableAmendmentVersion,amendmentWorkspace,amendmentInput,amendmentApply} from './support/commercial-amendments-test.mjs';
-import {grantWorkPermissions,seedWorkPeriods,workAllocation,workInput,workSnapshot,workPost,workImport,workImportRow} from './support/work-assignment-test.mjs';
+import {grantWorkPermissions,holdWorkProject,seedWorkPeriods,workAllocation,workInput,workSnapshot,workPost,workImport,workImportRow} from './support/work-assignment-test.mjs';
 import {verifyClosureWorkforceAdmission} from './support/closure-workforce-admission-journey.mjs';
 const migration='044_wos04_work_submission_evidence';
 const quiet={log(){}};
@@ -98,9 +98,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     const beyond=await request('/api/allocations',{method:'POST',body:workAllocation(roots.project.id,'2100-01-01')});assert.equal(beyond.status,422);
     assert.deepEqual((await pool.query('select entries from work_submission_evidence where timesheet_id=$1 order by sequence',[submitted.id])).rows,acceptedBefore);
     // Lifecycle hold is effective authority for all writer paths, not just a UI filter.
-    await amendmentTransition(request,'Project',roots.project.id,1,roots.pin,'On Hold');
-    const held=await request('/api/allocations',{method:'POST',body:workAllocation(roots.project.id,today)});assert.equal(held.status,422);assert.equal(held.body.code,'WORK_LIFECYCLE_INACTIVE');
-    const heldImport=await request('/api/v1/imports/allocations/apply',{method:'POST',headers:{'Idempotency-Key':randomUUID()},body:{fileName:'synthetic-held.csv',schemaVersion:'allocation-control/1',dryRun:true,rows:[{employeeId:f.ownerId,projectId:roots.project.id,startDate:today,endDate:today,percentage:1,billable:true}]}});
+    const heldOn=await holdWorkProject(pool,request,roots);
+    const held=await request('/api/allocations',{method:'POST',body:workAllocation(roots.project.id,heldOn)});assert.equal(held.status,422);assert.equal(held.body.code,'WORK_LIFECYCLE_INACTIVE');
+    const heldImport=await request('/api/v1/imports/allocations/apply',{method:'POST',headers:{'Idempotency-Key':randomUUID()},body:{fileName:'synthetic-held.csv',schemaVersion:'allocation-control/1',dryRun:true,rows:[{employeeId:f.ownerId,projectId:roots.project.id,startDate:heldOn,endDate:heldOn,percentage:1,billable:true}]}});
     assert.equal(heldImport.status,200);assert.equal(heldImport.body.validRows,0);assert(heldImport.body.errors.some(x=>x.code==='WORK_LIFECYCLE_INACTIVE'));
     // Ending remains possible, preserves the valid future interval, and never
     // alters any retained work/terms; it does not grant a policy exception.

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,seedCommercialReferences,seedCommercialLegacyWork,seedCommercialIdentities,withCommercialApi} from './support/commercial-drafting-test.mjs';
-import {amendmentPermissions,amendmentScope,amendmentToday,grantAmendmentPermissions,createAmendmentHierarchy,amendmentTransition} from './support/commercial-amendments-test.mjs';
-import {workPermissions,grantWorkPermissions,seedWorkPeriods} from './support/work-assignment-test.mjs';
+import {amendmentPermissions,amendmentScope,amendmentToday,grantAmendmentPermissions,createAmendmentHierarchy} from './support/commercial-amendments-test.mjs';
+import {workPermissions,grantWorkPermissions,holdWorkProject,seedWorkPeriods} from './support/work-assignment-test.mjs';
 const {chromium}=await import('playwright');
 const rootDir=fileURLToPath(new URL('../',import.meta.url));
 const hostile='<script>window.syntheticWorkExecuted=true</script>';
@@ -12,10 +12,10 @@ const hostile='<script>window.syntheticWorkExecuted=true</script>';
 await withCommercialDatabase(async({pool,databaseUrl})=>{
   await migrateCommercialDatabase(pool);await seedCommercialReferences(pool);await seedCommercialLegacyWork(pool);
   const identities=await seedCommercialIdentities(pool);await grantAmendmentPermissions(pool);await grantWorkPermissions(pool);
-  const today=await amendmentToday(pool);await seedWorkPeriods(pool,today);
   const baselineLegacy=(await pool.query('select to_jsonb(t) value from timesheet_entries t where id=$1',[f.workId])).rows;
   await withCommercialApi({databaseUrl,identities,timeZone:'America/Los_Angeles'},async({baseUrl:apiUrl,request,tokenFor})=>{
     const roots=await createAmendmentHierarchy(request,'SYN-WORK-BROWSER');
+    const today=await amendmentToday(pool);await seedWorkPeriods(pool,today);
     // Fail at the actual dependency, rather than timing out on an empty select.
     // These are real scoped HTTP reads, not browser interception or mocks.
     for(const path of ['/api/employees','/api/projects','/api/allocations','/api/timesheets','/api/settings','/api/role-definitions','/api/country-directors']){
@@ -52,8 +52,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await page.evaluate(()=>window.syntheticWorkExecuted),undefined,'submitted remarks are rendered as text, never executed');
       // Later lifecycle changes cannot rewrite submission references. They do
       // block a new assignment save and the form announces the server rejection.
-      await amendmentTransition(request,'Project',roots.project.id,1,roots.pin,'On Hold');
-      await page.getByRole('button',{name:'Plan assignment',exact:true}).click();await page.locator('select').nth(0).selectOption(f.ownerId);await page.locator('select').nth(1).selectOption(roots.project.id);await page.locator('input[type=date]').nth(0).fill(today);await page.locator('input[type=date]').nth(1).fill(today);
+      const heldOn=await holdWorkProject(pool,request,roots);
+      await page.getByRole('button',{name:'Plan assignment',exact:true}).click();await page.locator('select').nth(0).selectOption(f.ownerId);await page.locator('select').nth(1).selectOption(roots.project.id);await page.locator('input[type=date]').nth(0).fill(heldOn);await page.locator('input[type=date]').nth(1).fill(heldOn);
       const heldResponse=response('/api/allocations');await page.getByRole('button',{name:'Confirm Allocation',exact:true}).click();assert.equal((await heldResponse).status(),422);await page.getByText('The governed project and every parent must be active on each relevant date.',{exact:true}).waitFor();
       assert.deepEqual((await pool.query('select id,sequence,entries from work_submission_evidence where timesheet_id=$1',[header.id])).rows,retained);
       await page.getByRole('button',{name:'Import work',exact:true}).click();const blocked=await upload('synthetic-governed-work-replacement.csv','Draft');assert.equal(blocked.validRows,0);assert(blocked.errors.some(x=>x.code==='WORK_HISTORY_IMMUTABLE'));assert.equal(await page.getByRole('button',{name:'Apply Valid Rows',exact:true}).isDisabled(),true);

@@ -1,5 +1,18 @@
 import assert from 'node:assert/strict';
 import {commercialFixture as f} from './commercial-drafting-test.mjs';
+import {amendmentTransition} from './commercial-amendments-test.mjs';
+
+// The hold may commit on a different UTC date from the original submission.
+export const holdWorkProject=async(pool,request,roots)=>{
+  const hold=await amendmentTransition(request,'Project',roots.project.id,1,roots.pin,'On Hold');
+  const {rows}=await pool.query(`select effective_on::text as day, (created_at at time zone 'UTC')::date::text as recorded
+    from commercial_lifecycle_events where id=$1 and entity_type='Project' and entity_id=$2
+      and sequence=2 and state='On Hold'`,[hold.id,roots.project.id]);
+  assert.equal(hold.state,'On Hold');
+  assert.deepEqual(rows,[{day:hold.effectiveOn,recorded:hold.effectiveOn}]);
+  return hold.effectiveOn;
+};
+
 export const workPermissions=['allocations.manage','allocations.view','timesheets.submit','timesheets.approve','approvals.view','employees.view','projects.view','clients.view','imports.manage','settings.manage','audit.view','reports.export'];
 export const grantWorkPermissions=pool=>pool.query(`insert into role_permissions(role_name,permission_key,enabled) select 'Admin',key,true from unnest($1::text[]) key on conflict(role_name,permission_key) do update set enabled=true`,[workPermissions]);
 export const seedWorkPeriods=async(pool,today)=>{
