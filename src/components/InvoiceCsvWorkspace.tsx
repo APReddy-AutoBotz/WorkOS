@@ -494,7 +494,7 @@ const InvoiceCsvEngagement = ({
         {creditCursor && <button type="button" disabled={busy || !!pending} onClick={()=>loadCredits(creditCursor)}>Next credit page</button>}
       </section>}
 
-      {notice && <p role="status" className="rounded-lg border border-border-light bg-slate-50 p-3 text-heading">{notice}</p>}
+      {notice && !pendingCsv && <p role="status" className="rounded-lg border border-border-light bg-slate-50 p-3 text-heading">{notice}</p>}
       {lastRequestId && !pending && (
         <button type="button" disabled={busy} onClick={checkNotification}>
           Check invoice notification status
@@ -516,15 +516,18 @@ const InvoiceCsvEngagement = ({
         </section>
       )}
       {pendingCsv && (
-        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
-          <p>
-            Original export request {pendingCsv.requestId} may still be in flight; no write is retried
-            automatically.
-          </p>
+        <section aria-label="Invoice export recovery" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950 [overflow-wrap:anywhere]">
+          <h3 className="font-semibold">Check the export receipt</h3>
+          {notice && <p role="status">The operation could not be confirmed. The export may still be in flight.</p>}
+          <p>Reading the receipt will not send another export. If the receipt stays unavailable, ask Finance to check both IDs before submitting again.</p>
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt className="font-semibold">Batch ID</dt><dd className="font-mono text-xs leading-5">{pendingCsv.batchId}</dd></div>
+            <div><dt className="font-semibold">Request ID</dt><dd className="font-mono text-xs leading-5">{pendingCsv.requestId}</dd></div>
+          </dl>
           <button type="button" disabled={busy} onClick={reconcile}>
             Read original invoice export receipt
           </button>
-        </div>
+        </section>
       )}
       {verified && <VerifiedInvoiceFile artifact={verified.artifact} disabled={busy || !!pending} onDownload={download} />}
       {loaded && (
