@@ -931,15 +931,40 @@ try {
   const scopeAccessUrl = '**/api/auth/organization-scopes';
   const failDiscovery = () => page.route(scopeAccessUrl, route => route.fulfill({status:503,json:{error:deniedDetails}}), {times:1});
   await page.setViewportSize({width:320,height:844});
+  await page.clock.install();
+  const stallAccess = async (start, pending) => {
+    let held;
+    await page.route(scopeAccessUrl, route => { held = route; }, {times:1});
+    const sent = page.waitForRequest(scopeAccessUrl);
+    await start();
+    const request = await sent;
+    await pending.waitFor();
+    const cancelled = page.waitForEvent('requestfailed', {
+      predicate: failed => failed === request, timeout: 8000,
+    });
+    await page.clock.fastForward(12_000);
+    await cancelled;
+    await held.fulfill({json:[{organizationId:'late', legalEntityId:'late'}]});
+  };
+  const gate = page.getByTestId('organization-scope-gate');
+  await stallAccess(() => page.goto(gateUrl), gate.getByRole('status'));
+  const gateError = gate.getByRole('alert');
+  const retryAccess = gateError.getByRole('button',{name:'Try again'});
+  await retryAccess.waitFor();
+  assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
   await failDiscovery();
-  await page.goto(gateUrl);
-  const gateError = page.getByTestId('organization-scope-gate').getByRole('alert');
+  await retryAccess.click();
   await gateError.waitFor();
   assert.equal((await gateError.innerText()).includes(deniedDetails),false);
-  const retryAccess = gateError.getByRole('button',{name:'Try again'});
   await retryAccess.focus();
   await page.keyboard.press('Enter');
   const choose = page.getByTestId('organization-scope-option-org-synthetic-next-entity-synthetic-next');
+  await choose.waitFor();
+  await stallAccess(() => choose.click(),choose.getByRole('status'));
+  await retryAccess.waitFor();
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
+  await retryAccess.click();
   await choose.waitFor();
   await failDiscovery();
   await choose.focus();
@@ -977,6 +1002,13 @@ try {
   assert.equal(await reportButton.isEnabled(),true);
   assert.equal(await scopeSelector.inputValue(),selected);
   assert.equal(exportPaths.length,4,'recovery does not replay a prior export');
+  await stallAccess(() => scopeSelector.selectOption('org-synthetic:entity-synthetic'),scopeSelector);
+  await recovery.waitFor();
+  assert.equal(await scopeSelector.inputValue(),selected);
+  assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('workos_organization_scope')).legalEntityId),
+    'entity-synthetic-next');
+  assert.equal(await reportButton.isDisabled(),true);
+  assert.equal(exportPaths.length,4,'a timed-out workspace switch cannot replay an export');
   assert.deepEqual(pageErrors, []);
   console.log('Employee, project, client, allocation, and timesheet import browser smoke passed: first-result Employee retries, server preview gates, stable retries, fresh keys, saved diagnostics, and invalid-row no-apply cases.');
 } finally {

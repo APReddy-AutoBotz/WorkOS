@@ -798,6 +798,8 @@ Rollback restores the previous frontend bundle without changing records. Preserv
 
 Run `npm run test:organization-setup`, `npm run test:identity-access`, `npm run test:terminology-runtime` and the compiled `npm run test:project-import-ui-browser` fixture. Run `node tests/workspace-search-journey-browser-smoke.mjs`, `node tests/current-role-authority-postgres-smoke.mjs`, `node tests/session-revocation-postgres-smoke.mjs` and `npm run test:notification-diagnostics-browser` with isolated PostgreSQL.
 
+On a test client, delay the workspace list for more than 12 seconds at sign-in and again when confirming a choice. Both checks must stop and offer **Try again** without opening a workspace. Restore the connection and use Enter to request a fresh list. Delay a header switch the same way and confirm the previous selection stays in place and any invalidated download stays disabled.
+
 Confirm a failed initial choice keeps scoped content closed and offers a fresh access check. After a failed header switch, use **Reload workspace** to revalidate the stored selection. Verify the organization and legal entity before acting. Check prior receipts before repeating any operation. A replacement session must ignore late responses, including unauthorized responses. A current unauthorized response must still trigger sign-in.
 
 Rollback restores the last compatible frontend. It does not restore access grants, unsaved edits or expired sessions. Keep the existing API controls and session revocation checks in force.
