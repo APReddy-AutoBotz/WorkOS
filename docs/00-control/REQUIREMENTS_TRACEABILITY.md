@@ -1859,6 +1859,8 @@ WOS-06 / PR-010, WOS-COM-001/002, WOS-IAM-003/005/010 and WOS-NFR-SEC-004/005, W
 
 ## Client-configured Day and Week entries
 
+WOS-TIM-001, WOS-TIM-006 and WOS-NFR-UX-001/002. [Concurrent worklog saves](../../tests/work-entry-browser-smoke.mjs) verify that a confirmed version conflict in the [compact editor](../../src/components/WorklogEntries.tsx) preserves a read-only local week until explicit discard. The newer server draft survives, and denied access cannot open the review.
+
 WOS-TIM-001, WOS-TIM-006 and WOS-NFR-UX-001/002. [Employee worklog tests](../../tests/work-entry-browser-smoke.mjs) simulate submitted and approved statuses for a saved draft to check both editors when no entry modes are configured. The [worklog](../../src/pages/MyTimesheet.tsx) explains the review or approval state, keeps saved hours visible and offers no editing actions. Drafts still show setup guidance.
 
 WOS-TIM-001 and WOS-NFR-UX-001/002 also cover the narrow weekly review. [Weekly entry tests](../../tests/work-entry-browser-smoke.mjs) check the visibility of saved hours and the table width in the [worklog](../../src/components/WorklogEntries.tsx) at phone, tablet and desktop widths, including a read-only week.

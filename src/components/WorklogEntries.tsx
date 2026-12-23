@@ -23,7 +23,7 @@ type Props = {
   details: (button: HTMLButtonElement,id:string,day:number) => void;
   remove: (id:string,day:number) => void; change: (id:string,day:number,value:string) => void;
   apply: (entry:TimeAddition) => void; selectDay: (day:number) => void;
-  invalid: boolean; editable: boolean; reviewable: boolean; advanced: () => void;
+  invalid: boolean; editable: boolean; reviewable: boolean; reviewConflict: boolean; advanced: () => void;
 };
 
 function ReviewWeek({labels,totals,total,confirm,close}:{
@@ -94,6 +94,22 @@ export function WorklogEntries(p:Props) {
       {(c.row.billables?.[c.day]??c.row.billable) ? 'Billing requested' : 'No billing requested'}
     </span>}
   </div>;
+  if (p.reviewConflict) return <section aria-label="Local week" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
+    <h2 className="flex flex-wrap justify-between gap-2 bg-bg-secondary p-4 font-semibold">
+      Local week · Read-only <span className="tabular-nums">{p.total}h</span>
+    </h2>
+    {!lines.length && <p className="p-4">No entries remain in your local week.</p>}
+    {lines.flat().sort((a,b)=>a.day-b.day).map(c=>
+      <div key={c.row.id+':'+c.day} className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 border-t border-border-light p-4 sm:grid-cols-[7rem_1fr_1fr_auto]">
+        <span className="text-primary-strong">{labels[c.day]}</span>
+        {title(c)}
+        <div className="col-span-2 min-w-0 whitespace-pre-wrap sm:col-span-1">
+          <span>{c.row.remarks[c.day]}</span>
+          <span className="block text-xs">{c.row.workReferences?.[c.day]}</span>
+        </div>
+        <strong className="col-start-2 row-start-1 tabular-nums sm:col-start-4">{c.hours}h</strong>
+      </div>)}
+  </section>;
   return <section aria-label="Time entries" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
     {daily && <div className="grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
       {labels.map((label,i)=><button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}

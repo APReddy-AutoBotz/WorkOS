@@ -132,6 +132,12 @@ Stopping the browser read does not guarantee that a running database query has e
 
 To roll back the UI, revert and rebuild the frontend. No schema or permission changes are involved. To restore previously enabled views, an authorized operator can append the prior selection. Preserve the history. An installation with no prior version cannot return to that state through the editor.
 
+### Two tabs editing the same week
+
+If **Saved week changed** appears, the server rejected that save. Check the hours, notes, references and billing selections in the local week. Choose **Reload work** and then **Stay on this week** to keep reviewing. **Discard and reload** replaces local edits for the entire week with the latest server version. Check which entries are already present before re-entering any missing work. No entries are merged or retried automatically.
+
+An uncertain save or loss of access requires a fresh authorized read. Verify the saved week before retrying. To roll back the conflict view, restore the previous frontend. The server version check remains in force.
+
 ## Sign-in callback recovery
 
 If the app cannot confirm the session within 12 seconds of opening the completion page, it returns to sign-in. The health check and session read share one deadline. A health check that takes eight seconds leaves about four seconds for the session read. Other backend checks retain their three-second limit. Leaving the completion page cancels the active request. A disconnected database or denied session still ends the attempt immediately.
