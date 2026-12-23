@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Check a draft work approval route
+
+Load the policy, then use the saved version as a draft when changing coverage. Search by worker name or code. Search covers loaded workers only. Load further pages to reconcile any outstanding selections. Clear the search and choose **Selected only** to inspect the draft. Review additions, retained workers and removals before recording the version. Investigate unavailable workers before explicitly removing them. Confirm the empty selection only when intentionally disabling staged coverage for future submissions.
+
+Verify both a project week and an internal week for each proposed reviewer route. Reverting the client restores the previous picker. It cannot undo an adopted policy. Use a later effective version for any correction.
+
 ## Check retained work on small screens
 
 Inspect a pending week in the approvals inbox and in batch review. Check that each date stays intact and the note and references belong to the same entry at phone width. Widen the panel and compare the table against the same submission. If any evidence is unreadable, pause the decision and verify it on a wider screen. Restore the previous client if needed. This display change requires no database rollback.

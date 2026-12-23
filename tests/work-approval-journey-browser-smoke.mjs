@@ -67,12 +67,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }
             await a.setViewportSize({ width: 1600, height: 1200 });
             assert.deepEqual(writes, []);
-            await config.getByLabel('Policy workers', { exact: true }).locator('option').first().waitFor();
+            const participants = config.getByRole('region', {name:'Policy workers', exact:true});
+            const searchWorkers = participants.getByRole('searchbox', {name:'Search by name or worker code'});
+            await participants.getByRole('checkbox').first().waitFor();
             assert.equal(await config.getByLabel('Template locale', { exact: true }).inputValue(), '');
             assert.equal(await config.getByLabel('Informational completion in-app', { exact: true }).inputValue(), '');
             assert.equal(await config.getByRole('button', { name: 'Record prospective work approval policy', exact: true }).isDisabled(), true);
             const definition = stagedDefinition(identities);
-            await config.getByLabel('Policy workers', { exact: true }).selectOption(definition.workerIds);
+            const workerBox = id => participants.locator('input[type=checkbox][value="' + id + '"]');
+            for (const id of definition.workerIds) await workerBox(id).check();
             await config.getByLabel('Policy effective date', { exact: true }).fill(today);
             await config.getByLabel('Stage 1 account', { exact: true }).selectOption(identities.manager.id);
             await config.getByLabel('Stage 1 role', { exact: true }).selectOption('Admin');
@@ -93,9 +96,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await config.getByLabel('Informational completion in-app', { exact: true }).selectOption('enabled');
             await config.getByLabel('Policy adoption reason', { exact: true }).fill('Synthetic browser explicit staged policy');
             const review = config.getByRole('region', { name: 'Routing review' });
-            const participants = config.getByLabel('Policy workers', { exact: true });
             const record = config.getByRole('button', { name: 'Record prospective work approval policy', exact: true });
-            const selectedNames = await participants.evaluate(el => Array.from(el.selectedOptions, option => option.text));
+            const selectedNames = await participants.locator('input:checked').evaluateAll(items => items.map(el => el.labels[0].textContent));
             assert.equal(selectedNames.length, definition.workerIds.length);
             assert.match(await review.innerText(), /First routing version/);
             assert((await review.getByRole('status').innerText()).includes(today));
@@ -125,7 +127,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await reload.click();
             await config.getByText('Current access could not be confirmed. Reload explicitly.').waitFor();
             assert.equal(await config.getByRole('article').count(), 0);
-            assert.equal(await config.getByLabel('Policy workers', { exact: true }).count(), 0);
+            assert.equal(await participants.count(), 0);
             assert.equal(await review.count(), 0);
             assert.equal(await emptyPolicy.count(), 0);
             await reload.click();
@@ -548,16 +550,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert(await record.isDisabled());
             await dateField.fill(shiftCapacityDate(today, 1));
             assert(await record.isEnabled());
-            await participants.selectOption([definition.workerIds[0]]);
+            await searchWorkers.fill('No match for this search');
+            await searchWorkers.press('Enter');
+            await participants.getByText('No matches in this view.').waitFor();
+            assert.deepEqual(writes, initialWrites);
+            await searchWorkers.fill('');
+            for (const id of definition.workerIds.slice(1)) await workerBox(id).uncheck();
             assert.match(await review.innerText(), /Compared with version 1/);
             await review.getByText('Retained · 1', { exact: true }).waitFor();
             await review.getByText('Removed · ' + (selectedNames.length - 1), { exact: true }).waitFor();
-            await participants.selectOption([]);
+            await workerBox(definition.workerIds[0]).uncheck();
             assert.match(await review.innerText(), /No new submissions will enter staged review/);
             assert(await record.isDisabled());
             await config.getByLabel('Confirm no future workers match this version').check();
             assert(await record.isEnabled());
-            await participants.selectOption(definition.workerIds);
+            for (const id of definition.workerIds) await workerBox(id).check();
             assert.equal(await review.getByText(/Removed ·/).count(), 0);
             assert.deepEqual(writes, initialWrites);
             await config.getByLabel('Policy adoption reason', { exact: true }).fill('Synthetic late old-owner prospective version');
@@ -591,6 +598,63 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 blocker.release();
             }
             assert.equal((await pool.query('select count(*)::int n from work_approval_transitions where instance_id=$1', [instance.id])).rows[0].n, 2);
+            // Simulate a second directory page and role choices without changing a saved policy or account.
+            const beforePaging = [...writes];
+            const directory = Array.from({length: 201}, (_, i) => ({
+                id: 'picker-' + String(i).padStart(3, '0'), name: 'Sample worker ' + i,
+                code: 'QA-' + String(i).padStart(3, '0'), status: 'Active',
+            }));
+            await a.route(policyRoute, async route => {
+                const response = await route.fetch();
+                const body = await response.json();
+                body.policies[0].definition.workerIds = directory.slice(1).map(w => w.id);
+                await route.fulfill({response, json: body});
+            }, {times: 1});
+            await a.route(u => u.pathname === api + '/choices', async route => {
+                const response = await route.fetch();
+                const body = await response.json();
+                const cursor = new URL(route.request().url()).searchParams.get('afterWorker');
+                assert.ok(cursor === null || cursor === directory[199].id);
+                body.workers = cursor ? directory.slice(200) : directory.slice(0, 200);
+                body.nextWorker = cursor ? null : directory[199].id;
+                body.users.find(u => u.id === identities.manager.id).roles = ['Admin','ProjectManager','TeamLead'];
+                await route.fulfill({response, json: body});
+            }, {times: 2});
+            await reload.click();
+            await participants.getByText('0 of 200 selected').waitFor();
+            await searchWorkers.fill('qa-123');
+            await config.getByRole('button', {name:'Use policy 2 as draft'}).click();
+            assert.equal(await searchWorkers.inputValue(), '');
+            await participants.getByText('200 of 200 selected').waitFor();
+            await participants.getByText(/outside the loaded list/).waitFor();
+            const firstWorker = participants.getByRole('checkbox', {name:/QA-000$/});
+            assert.ok(await firstWorker.isDisabled());
+            await participants.getByRole('checkbox', {name:/QA-001$/}).uncheck();
+            await firstWorker.check();
+            await searchWorkers.fill('qa-200');
+            assert.equal(await participants.getByRole('checkbox').count(), 0);
+            await participants.getByRole('button', {name:'More policy workers'}).click();
+            const lastWorker = participants.getByRole('checkbox', {name:/QA-200$/});
+            await lastWorker.waitFor();
+            assert.ok(await lastWorker.isChecked());
+            assert.equal(await participants.getByText(/outside the loaded list/).count(), 0);
+            await review.getByText('Retained · 199', {exact:true}).waitFor();
+            await review.getByText('Removed · 1', {exact:true}).waitFor();
+            await review.getByText('Added · 1', {exact:true}).waitFor();
+            await searchWorkers.fill('Sample worker 1');
+            await participants.getByRole('button',{name:'Selected only'}).click();
+            assert.equal(await participants.getByRole('checkbox',{name:/QA-001$/}).count(), 0);
+            await searchWorkers.fill('');
+            assert.equal(await participants.getByRole('checkbox').count(), 200);
+            const stageRole = config.getByLabel('Stage 1 role', {exact:true});
+            await stageRole.selectOption('ProjectManager');
+            await review.getByText(/A week of internal work/).waitFor();
+            await stageRole.selectOption('TeamLead');
+            await review.getByText(/report directly/).waitFor();
+            assert.equal(await review.getByText(/A week of internal work/).count(), 0);
+            await stageRole.selectOption('Admin');
+            assert.equal(await review.getByLabel('Reviewer requirements').count(), 0);
+            assert.deepEqual(writes,beforePaging);
             assert.deepEqual(errors, []);
             assert.deepEqual(external, []);
             await ac.close();
