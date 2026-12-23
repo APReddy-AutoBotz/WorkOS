@@ -165,7 +165,11 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     return()=>{mounted.current=false;++generation.current;window.removeEventListener('workos:organization-scope-switch-requested',changed);window.removeEventListener('workos:organization-scope-changed',changed);window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
   },[]);
   const [assignedProjects, setAssignedProjects] = useState<AssignedWork[]>([]);
-  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean } | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean; routingRefused?: boolean } | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (notice?.routingRefused) noticeRef.current?.scrollIntoView({block:'nearest'});
+  }, [notice]);
 
   const [rejectionNote, setRejectionNote] = useState<string | undefined>(undefined);
 
@@ -372,6 +376,15 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       });
     } catch (error) {
       if(!current())return;
+      // These two refusals roll back submission. A draft still uses the loaded write token.
+      if (nextStatus === 'Submitted' && error instanceof ApiClientError && error.status === 409 &&
+          (error.code === 'WORK_APPROVAL_ACTOR_UNAVAILABLE' || error.code === 'WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE')) {
+        setNotice({
+          type: 'warning', routingRefused: true,
+          message: 'This week could not be sent for approval. Choose Save Draft to keep your changes. Ask an administrator to check the approval route before you submit again.',
+        });
+        return;
+      }
       const rejected=error instanceof ApiClientError&&([400,422].includes(error.status)||(error.status===409&&error.code?.startsWith('WORK_SOURCE_')));
       if(!rejected)setLoaded(false);
       if (error instanceof ApiClientError && error.status === 409 && error.code === 'WORK_CAPTURE_WRITE_CONFLICT') {
@@ -699,7 +712,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         <MyTimesheetApprovalRecovery key={historyHeader+':'+writeToken} timesheetId={historyHeader} reloadWork={reloadWork}/>}
       {loaded&&historyHeader&&!saving&&<div key={`${historyHeader}:${writeToken}`}><WorkSubmissionHistory timesheetId={historyHeader}/></div>}
       {notice && !reviewConflict && (
-        <div role={notice.type === 'success' ? 'status' : 'alert'}>
+        <div ref={noticeRef} role={notice.type === 'success' ? 'status' : 'alert'}>
           <NoticeBanner type={notice.type}
             title={termTitle('worklog')}
             message={notice.message}

@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Recover a refused work approval route
+
+Ask the employee to choose **Save Draft** and check for confirmation. Before retrying submission, verify each reviewer's active account, held role, inbox access and scope for the worker. A project manager stage requires a project that reviewer manages in the submitted week. Include an internal-only week in the pilot. If the route cannot cover that week, have the policy owner review the routing. Keep the actual work unchanged.
+
+Run `npm run test:work-approval-journey` in the disposable browser database. Check a missing second reviewer and missing reviewer permissions, a manual draft save and a successful submission after recovery. A service failure must still require a reload. To roll back, restore the previous client after employees have saved drafts. No schema or permission change is required.
+
 ## Verify an assignment across a project hold
 
 In a disposable database, run `npm run test:work-assignment-policy`, `npm run test:work-assignment-postgres` and `npm run test:work-assignment-journey`. If the check spans midnight UTC, compare the original work date with the hold event's UTC date. The earlier work keeps its original references. A direct assignment on the hold date must return HTTP 422 with `WORK_LIFECYCLE_INACTIVE`. The import preview must have zero valid rows and the browser must display the refusal. A successful write on the hold date is a failure even if the work was submitted on a different day.
