@@ -132,6 +132,12 @@ Stopping the browser read does not guarantee that a running database query has e
 
 To roll back the UI, revert and rebuild the frontend. No schema or permission changes are involved. To restore previously enabled views, an authorized operator can append the prior selection. Preserve the history. An installation with no prior version cannot return to that state through the editor.
 
+### Two tabs editing the same week
+
+If **Saved week changed** appears, the server rejected that save. Check the hours, notes, references and billing selections in the local week. Choose **Reload work** and then **Stay on this week** to keep reviewing. **Discard and reload** replaces local edits for the entire week with the latest server version. Check which entries are already present before re-entering any missing work. No entries are merged or retried automatically.
+
+An uncertain save or loss of access requires a fresh authorized read. Verify the saved week before retrying. To roll back the conflict view, restore the previous frontend. The server version check remains in force.
+
 ## Sign-in callback recovery
 
 If the app cannot confirm the session within 12 seconds of opening the completion page, it returns to sign-in. The health check and session read share one deadline. A health check that takes eight seconds leaves about four seconds for the session read. Other backend checks retain their three-second limit. Leaving the completion page cancels the active request. A disconnected database or denied session still ends the attempt immediately.
@@ -800,7 +806,7 @@ Rollback restores the previous frontend bundle without changing records. Preserv
 
 Run `npm run test:organization-setup`, `npm run test:identity-access`, `npm run test:terminology-runtime` and the compiled `npm run test:project-import-ui-browser` fixture. Run `node tests/workspace-search-journey-browser-smoke.mjs`, `node tests/current-role-authority-postgres-smoke.mjs`, `node tests/session-revocation-postgres-smoke.mjs` and `npm run test:notification-diagnostics-browser` with isolated PostgreSQL.
 
-On a test client, delay the workspace list for more than 12 seconds at sign-in and again when confirming a choice. Both checks must stop and offer **Try again** without opening a workspace. Restore the connection and use Enter to request a fresh list. Delay a header switch the same way and confirm the previous selection stays in place and any invalidated download stays disabled.
+On a test client, delay the workspace list for more than 12 seconds at sign-in and again when confirming a choice. Both checks must stop and offer **Try again** without opening a workspace. Make the first retry return HTTP 503. Check that the pending state replaces the previous alert and that no workspace opens. Restore the connection and use Enter on the new retry button. Verify a fresh HTTP 200 response and the workspace choices. Delay a header switch the same way and confirm the previous selection stays in place and any invalidated download stays disabled.
 
 Confirm a failed initial choice keeps scoped content closed and offers a fresh access check. After a failed header switch, use **Reload workspace** to revalidate the stored selection. Verify the organization and legal entity before acting. Check prior receipts before repeating any operation. A replacement session must ignore late responses, including unauthorized responses. A current unauthorized response must still trigger sign-in.
 

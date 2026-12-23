@@ -953,12 +953,23 @@ try {
   await retryAccess.waitFor();
   assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
-  await failDiscovery();
+  // The timeout and the failed retry share an alert. Hold the new response
+  // until the previous alert has gone so Enter targets the new retry button.
+  const deniedRetry = page.waitForResponse(scopeAccessUrl);
+  await page.route(scopeAccessUrl, async route => {
+    await gate.getByRole('status').waitFor();
+    await gateError.waitFor({state:'hidden'});
+    await route.fulfill({status:503,json:{error:deniedDetails}});
+  }, {times:1});
   await retryAccess.click();
+  assert.equal((await deniedRetry).status(),503);
   await gateError.waitFor();
   assert.equal((await gateError.innerText()).includes(deniedDetails),false);
-  await retryAccess.focus();
-  await page.keyboard.press('Enter');
+  assert.equal(await page.getByTestId('organization-scope-selected').count(),0);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('workos_organization_scope')),null);
+  const refreshed = page.waitForResponse(scopeAccessUrl);
+  await retryAccess.press('Enter');
+  assert.equal((await refreshed).status(),200);
   const choose = page.getByTestId('organization-scope-option-org-synthetic-next-entity-synthetic-next');
   await choose.waitFor();
   await stallAccess(() => choose.click(),choose.getByRole('status'));

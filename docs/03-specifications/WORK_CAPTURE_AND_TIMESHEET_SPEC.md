@@ -20,6 +20,8 @@ Use the full decimal quantity for weekly, row and visible daily totals. Keep uni
 
 Before following a link, going Back or Forward, or opening another saved week, review unsaved changes on a draft or rejected week. Check the entire Saturday through Friday period, including invalid text on a hidden day. A jump within the same editor preserves edits. Cancellation keeps the local values. Explicit discard retires the editor even on an immediate return. Reopen the week from the server without submitting, resubmitting or altering retained history.
 
+When the server rejects a stale week with `WORK_CAPTURE_WRITE_CONFLICT` (409), the compact editor shows the current worker their local entries across the week as read-only. Distinguish the local total from saved work. Allow review of notes, references and billing choices before discarding. Keep the existing navigation safeguards. Do not retry, merge, persist a new local copy or show this review after an access change, a different error or an uncertain response.
+
 During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
 
 ## Records and states

@@ -26,11 +26,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     let browser;
     try {
       browser=await chromium.launch();
-      const page=await browser.newPage({viewport:{width:1280,height:900}});
+      const context=await browser.newContext({viewport:{width:1280,height:900}});
+      const page=await context.newPage();
       page.setDefaultTimeout(12000);
       const errors=[];
       page.on('pageerror',e=>errors.push(e.message));
-      await page.addInitScript(({session,scope,token})=>{
+      await context.addInitScript(({session,scope,token})=>{
         sessionStorage.setItem('workos_session',JSON.stringify(session));
         sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
         sessionStorage.setItem('workos_api_token',token);
@@ -74,6 +75,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await dialog.getByRole('checkbox').check();
       await finish('Covered the contracted support window');
       await save();
+      // Leave a phone on the same saved week while the first tab records more work.
+      const phone=await context.newPage();
+      phone.setDefaultTimeout(12000);
+      phone.on('pageerror',e=>errors.push(e.message));
+      await phone.setViewportSize({width:320,height:812});
+      await phone.goto(page.url());
+      const tap=name=>phone.getByRole('button',{name,exact:true}).click();
+      await tap('Day');
+      await phone.getByText('Week total · 3.25h',{exact:true}).waitFor();
+      const editPhone=async()=>{
+        await tap('Add time');
+        const add=phone.getByRole('dialog',{name:'Add time'});
+        await tap('Show assignments');
+        await add.getByRole('option',{name:/legacy delivery/}).click();
+        await add.locator('input[inputmode=decimal]:enabled').fill('1.5');
+        await add.getByLabel('Activity category').selectOption('SERVICE');
+        await add.getByLabel('Note (optional)').fill('Follow-up call');
+        await add.getByLabel('Reference (optional)').fill('SYN-FOLLOW');
+        await add.getByRole('button',{name:'Add time',exact:true}).click();
+        await add.waitFor({state:'hidden'});
+      };
+      await editPhone();
       await button('Week').click();
       await start();
       await dialog.getByRole('option',{name:/legacy delivery/}).click();
@@ -82,6 +105,47 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await dialog.getByRole('checkbox').isChecked(),false);
       await finish('Courtesy follow-up');
       await save();
+      const conflict=phone.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
+      await tap('Save Draft');
+      assert.equal((await conflict).status(),409);
+      const local=phone.getByRole('region',{name:'Local week'});
+      await local.getByText('4.75h',{exact:true}).waitFor();
+      for (const text of ['1.5h','Follow-up call','SYN-FOLLOW','Billing requested','No billing requested'])
+        await local.getByText(text,{exact:true}).waitFor();
+      assert.equal(await local.locator('input,button,a,textarea,select').count(),0);
+      assert.equal(await phone.getByRole('button',{name:/Save Draft|Add time|Review week|Submit for Approval/}).count(),0);
+      assert.equal(await phone.evaluate(()=>document.documentElement.scrollWidth),320);
+      await tap('Reload work');
+      const discard=phone.getByRole('dialog',{name:'Discard unsaved work?'});
+      await discard.getByText(/Your changes were not saved/).waitFor();
+      await tap('Stay on this week');
+      await local.getByText('SYN-FOLLOW').waitFor();
+      await tap('Reload work');
+      await tap('Discard and reload');
+      await phone.getByText('Week total · 4h',{exact:true}).waitFor();
+      assert.equal(await local.count(),0);
+      // A different failure must never reveal the previous draft preview.
+      await tap('Week');
+      await editPhone();
+      await phone.route('**/api/timesheets',route=>route.request().method()==='POST'
+        ? route.fulfill({status:403,json:{code:'WORK_SCOPE_DENIED',error:'Work access denied.'}}) : route.continue());
+      await tap('Save Draft');
+      await phone.getByText(/Work access denied/).waitFor();
+      assert.equal(await local.count(),0);
+      assert.equal(await phone.getByText('SYN-FOLLOW').count(),0);
+      await phone.unroute('**/api/timesheets');
+      await phone.reload();
+      await tap('Week');
+      await editPhone();
+      await phone.route('**/api/timesheets',route=>route.request().method()==='POST'
+        ? route.fulfill({status:409,json:{code:'WORK_CAPTURE_WRITE_CONFLICT',error:'Version conflict'}}) : route.continue());
+      await tap('Save Draft');
+      await local.getByText('SYN-FOLLOW').waitFor();
+      await phone.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-changed')));
+      await phone.getByText(/Access or scope changed/).waitFor();
+      assert.equal(await local.count(),0);
+      assert.equal(await phone.getByText('SYN-FOLLOW').count(),0);
+      await phone.close();
       const stored=(await pool.query('select e.category,e.billable,e.hours from timesheet_entries e join timesheets t on e.timesheet_id=t.id where t.employee_id=$1 and e.work_date=$2 order by e.hours',[f.ownerId,today])).rows;
       assert.deepEqual(stored.map(r=>[r.category,r.billable,Number(r.hours)]),[
         ['Priority support',false,0.75],['Internal tooling',false,1.25],['Priority support',true,2],

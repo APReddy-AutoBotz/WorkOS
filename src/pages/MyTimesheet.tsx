@@ -165,7 +165,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     return()=>{mounted.current=false;++generation.current;window.removeEventListener('workos:organization-scope-switch-requested',changed);window.removeEventListener('workos:organization-scope-changed',changed);window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
   },[]);
   const [assignedProjects, setAssignedProjects] = useState<AssignedWork[]>([]);
-  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean } | null>(null);
 
   const [rejectionNote, setRejectionNote] = useState<string | undefined>(undefined);
 
@@ -374,6 +374,13 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       if(!current())return;
       const rejected=error instanceof ApiClientError&&([400,422].includes(error.status)||(error.status===409&&error.code?.startsWith('WORK_SOURCE_')));
       if(!rejected)setLoaded(false);
+      if (error instanceof ApiClientError && error.status === 409 && error.code === 'WORK_CAPTURE_WRITE_CONFLICT') {
+        setNotice({
+          type: 'warning', writeConflict: true,
+          message: 'Work changed since it was loaded. Your changes were not saved. Review your local entries before you reload the latest week.',
+        });
+        return;
+      }
       setNotice({
         type: 'danger',
         message: (error instanceof Error ? error.message : 'Timesheet could not be saved.')+(rejected?'':' Reload work before trying again.'),
@@ -561,6 +568,10 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const canSave = !isFutureWeek && editable() && !unlinkedRemark && !hasInvalidHours && !hasInvalidEvidence && !hasInvalidReference && !hasInvalidSource;
   const weekOpen = getWeekEnding(currentWeek) > serverDate;
   const readOnlyWeek = status === 'Submitted' || status === 'Approved';
+  // A version conflict leaves the tab's draft available for review only.
+  // Uncertain saves and access failures must never open this view.
+  const reviewConflict = Boolean(!loaded && notice?.writeConflict && !readOnlyWeek &&
+    loadedOwner && loadedContext.current === loadedOwner && !blocked.current && isWorkCaptureContextCurrent(loadedOwner));
   const showAssuranceFirst = status !== 'Draft' || Boolean(workAssurance || duplicateEntryCheck?.groups.length);
   const assurancePanel = loaded && (detailed || showAssuranceFirst) && <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} />;
 
@@ -590,6 +601,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           weekLabel={weekLabel}
           destination={departure === 0 ? null : getWeekEnding(shiftDate(currentWeek, departure))}
           needsReload={!loaded}
+          writeConflict={reviewConflict}
           onStay={() => setDeparture(null)}
           onDiscard={() => requestNavigation(departure, true)}
         />
@@ -658,9 +670,11 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         {status === 'Approved' ? 'This week is approved. Hours are read-only.' : 'This week is under review. Hours are read-only.'}
       </p>}
       {!detailed && loaded && !mode && !readOnlyWeek && <p role="status">No capture modes enabled. Ask an administrator to enable work entry.</p>}
-      {!detailed && loaded && <WorklogEntries
+      {reviewConflict && notice && <div role="alert"><NoticeBanner type="warning" title="Saved week changed" message={notice.message} /></div>}
+      {!detailed && (loaded || reviewConflict) && <WorklogEntries
         rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
-        today={serverDate} days={visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
+        today={serverDate} days={reviewConflict ? allDays.map((_,i)=>i) : visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
+        reviewConflict={reviewConflict}
         totals={dayTotals} save={handleSaveDraft} submit={handleSubmit} canSave={canSave} dirty={hasEdits()}
         details={(button,rowId,dayIdx)=>{remarkTrigger.current=button;setActiveRemark({rowId,dayIdx});}}
         remove={(id,day)=>{
@@ -684,7 +698,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       {loaded&&historyHeader&&status==='Submitted'&&!saving&&
         <MyTimesheetApprovalRecovery key={historyHeader+':'+writeToken} timesheetId={historyHeader} reloadWork={reloadWork}/>}
       {loaded&&historyHeader&&!saving&&<div key={`${historyHeader}:${writeToken}`}><WorkSubmissionHistory timesheetId={historyHeader}/></div>}
-      {notice && (
+      {notice && !reviewConflict && (
         <div role={notice.type === 'success' ? 'status' : 'alert'}>
           <NoticeBanner type={notice.type}
             title={termTitle('worklog')}
