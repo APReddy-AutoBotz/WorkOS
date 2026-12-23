@@ -52,7 +52,7 @@ Readiness is server-derived from completed records and validated provider/config
 
 ## Authorization and audit
 
-The initial chooser and header verify the organization and legal entity together against a current server response. Only the active selection for the initiating session can replace the stored pair. A failed choice at sign-in offers a new access check. A failed header switch offers an explicit reload, preserving the earlier stored selection for revalidation unless the session has expired. Neither path replays a write or resumes an invalidated export. Separately designated audit readers retain their existing scope-free read path.
+The initial chooser and header verify the organization and legal entity together against a current server response. Only the active selection for the initiating session can replace the stored pair. Each workspace list request has a 12-second deadline, including the response body. Show selection instructions only when choices are available. A failed or timed-out choice at sign-in offers a new access check. A failed header switch offers an explicit reload, preserving the earlier stored selection for revalidation unless the session has expired. Neither path replays a write or resumes an invalidated export. Separately designated audit readers retain their existing scope-free read path.
 
 Organization configuration, legal entities, permission templates and release settings use separate protected permissions. Reads/writes are organization scoped. Audit captures actor, active role, prior/new version and reason for high-risk changes.
 

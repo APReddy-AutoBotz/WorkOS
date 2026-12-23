@@ -106,8 +106,12 @@ export const readOrganizationScopes = async (current = () => true): Promise<Orga
       && context.scope?.organizationId === selected?.organizationId
       && context.scope?.legalEntityId === selected?.legalEntityId;
   };
+  // Bound both the response and its body. A retry must start a fresh scope read.
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 12_000);
   try {
-    const result = await api.requestWithContext<unknown>('GET', '/api/auth/organization-scopes', undefined, context);
+    const result = await api.requestWithContext<unknown>('GET', '/api/auth/organization-scopes', undefined, context, controller.signal);
+    controller.signal.throwIfAborted();
     return ownsRequest() ? scopeList.parse(result) : null;
   } catch (error) {
     if (!ownsRequest()) return null;
@@ -116,6 +120,8 @@ export const readOrganizationScopes = async (current = () => true): Promise<Orga
       if (window.location.pathname !== '/login') window.location.href = '/login';
     }
     throw error;
+  } finally {
+    clearTimeout(deadline);
   }
 };
 

@@ -155,10 +155,12 @@ export const OrganizationScopeGate = ({
     <main className="min-h-screen bg-bg-secondary px-4 py-8 sm:py-16" data-testid="organization-scope-gate">
       <section className="mx-auto max-w-xl rounded-2xl border border-border-light bg-white p-5 shadow-sm [overflow-wrap:anywhere] sm:p-8" aria-labelledby="organization-scope-title">
         <p className="text-xs font-bold uppercase tracking-widest text-primary">Secure workspace access</p>
-        <h1 id="organization-scope-title" className="mt-2 text-2xl font-black text-heading">Select organization and legal entity</h1>
-        <p className="mt-3 text-sm text-body">Choose the workspace you are authorized to use. No organization data is loaded until you select a scope.</p>
-
-        {status === 'checking' && <p className="mt-6 text-sm font-medium text-body" role="status">Checking your organization access…</p>}
+        <h1 id="organization-scope-title" className="mt-2 text-2xl font-black text-heading">
+          {status === 'checking' ? 'Checking workspace access' :
+            status === 'error' ? 'Workspace unavailable' : 'Select organization and legal entity'}
+        </h1>
+        {status === 'checking' && <p className="mt-3 text-sm text-body" role="status">Checking which workspaces you can open…</p>}
+        {status === 'choosing' && <p className="mt-3 text-sm text-body">Choose a workspace to continue.</p>}
 
         {status === 'choosing' && (
           <div className="mt-6 grid gap-3" role="group" aria-label="Available organization scopes">
@@ -176,7 +178,7 @@ export const OrganizationScopeGate = ({
                 >
                   <span className="block font-bold text-heading">{scope.organizationName || scope.organizationId}</span>
                   <span className="mt-1 block text-sm text-body">{scope.legalEntityName || scope.legalEntityId}</span>
-                  {selectingKey === key && <span className="mt-2 block text-sm text-body" role="status">Verifying scope…</span>}
+                  {selectingKey === key && <span className="mt-2 block text-sm text-body" role="status">Checking access…</span>}
                 </button>
               );
             })}
