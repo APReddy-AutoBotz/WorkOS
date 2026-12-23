@@ -5437,7 +5437,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
         'Missing reporting manager' as issue_type,
         coalesce(e.email, e.employee_id) as owner,
         'Approval routing and team views may be unreliable.' as impact,
-        'Assign a reporting manager in Employee Master.' as suggested_action
+        'Confirm whether this person should have a manager. If so, assign the approved manager.' as suggested_action
       from scoped_employees e
       where e.status = 'Active' and e.reporting_manager_id is null
 
@@ -5464,7 +5464,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
         'Missing Teams identity link',
         coalesce(e.email, e.employee_id),
         'Future Teams approvals and reminders cannot target this user.',
-        'Capture the Teams user link during identity onboarding.'
+        'If Teams delivery is required, verify the Teams link. Check sign-in separately.'
       from scoped_employees e
       where e.status = 'Active' and not exists (
         select 1 from teams_user_links tul where tul.employee_id = e.id and tul.status = 'Linked'
@@ -5479,7 +5479,7 @@ const getDataQualityPayload = async (req, db = pool, limit = qualityPageSize, of
         'Demo data remnant',
         coalesce(e.email, e.employee_id),
         'Production handover may still contain seeded demo records.',
-        'Replace demo user and employee records with company-owned data.'
+        'Confirm whether this is a test record. Review access and ownership before production handover.'
       from scoped_employees e
       where e.email ilike '%.demo' or e.email ilike '%@example.test'
 

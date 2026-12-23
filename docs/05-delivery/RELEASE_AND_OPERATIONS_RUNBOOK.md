@@ -20,6 +20,8 @@ If the browser cannot load a page module, check connectivity and choose **Reload
 
 ## Review Data Quality exceptions
 
+For a possible demo record, confirm its purpose and review access and ownership before handover. Retain audit history. An exception alone does not authorize replacing an account. Use the filtered report and an authorized CSV to verify that the guidance matches. During a staged upgrade the hosted report and CSV use the server revision. Reverting this guidance changes only the suggested actions and requires no data migration.
+
 Open **Review data quality** on the dashboard and compare open exceptions, employee count and confidence. A worker can have multiple issues. Check the impact and owner of each type. A missing Teams link concerns Teams delivery. Verify sign-in separately. Confirm whether a missing manager is an intentional reporting root before editing hierarchy.
 
 With more than 25 matches, use **Rows per page** and the page buttons. Check the displayed range after resizing. Use **Back to filters and pages** after a long list. A filter or refresh restarts the review at page one. A later read can reflect a changed population. If records have disappeared, return to the first page and refresh. If the workspace changes, reload in the intended scope.
