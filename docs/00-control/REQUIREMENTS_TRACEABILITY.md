@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Assignment holds across UTC midnight
+
+WOS-CORE-004 and WOS-TIM-004. The [dated policy check](../../tests/work-assignment-policy-smoke.mjs) retains the active project reference on the preceding day and rejects an assignment on the effective date of a hold. The [browser](../../tests/work-assignment-journey-browser-smoke.mjs) and [API and import checks](../../tests/work-assignment-postgres-smoke.mjs) use the [verified event date](../../tests/support/work-assignment-test.mjs) and preserve earlier submission evidence. See [assignment verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-assignment-across-a-project-hold).
+
 ## Portfolio export at the UTC date boundary
 
 WOS-RPT-007 and WOS-INV-007. The [PostgreSQL reconciliation check](../../tests/billing-reconciliation-postgres-smoke.mjs) requires the audit refusal to withhold the CSV and leave no export record. If the preview expires at midnight, it verifies the stale response, next UTC date, aging signal, scope and totals before exercising the same refusal with a fresh preview. See [export verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-portfolio-export-across-midnight).

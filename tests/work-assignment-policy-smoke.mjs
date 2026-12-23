@@ -19,6 +19,11 @@ const segments=policySegmentDates('2026-02-01','2026-03-01',record);assert(segme
 assert.deepEqual(policySegmentDates('9999-01-01','9999-12-31',{entities:[]},[{effective_from:'2020-01-01',effective_to:'9999-12-31'}]),['9999-01-01','9999-12-31'],'valid final ISO year must not overflow a next-day sentinel');
 assert.deepEqual(policySegmentDates(at,at,{entities:[]}),[at,at],'single-day assignment interval remains closed and inclusive');
 assert.throws(()=>segments.forEach(d=>resolveProjectDate(record,d)),WorkPolicyError,'endpoint-valid interval still rejects interior hold');
+// A new UTC day can separate the submitted assignment from its project hold.
+record=loaded();
+record.entities[0].lifecycle.push(life('Project','On Hold','2026-10-21',2));
+assert.equal(resolveProjectDate(record,'2026-10-20',{assignment:true}).references[0].lifecycleEventId,'life-Project-1');
+fails(()=>resolveProjectDate(record,'2026-10-21',{assignment:true}),'WORK_LIFECYCLE_INACTIVE');
 record=loaded();record.entities[0].root.ends_on='2026-10-19';fails(()=>resolveProjectDate(record,at),'WORK_TERMS_DATES');
 record=loaded();record.entities[0].lifecycle=[life('Project','Active','2026-10-21')];fails(()=>resolveProjectDate(record,at),'WORK_LIFECYCLE_INACTIVE');
 record=loaded();record.binding.model='internal';record.binding.billable=false;record.entities.pop();record.entities.forEach(x=>x.root.contract_version_id=null);
