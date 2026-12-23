@@ -134,9 +134,11 @@ To roll back the UI, revert and rebuild the frontend. No schema or permission ch
 
 ## Sign-in callback recovery
 
-If the app cannot confirm the session within 12 seconds of opening the completion page, it returns to sign-in. The deadline includes the initial health check. Wait for the Microsoft sign-in link and start again. A timeout does not confirm server logout. For repeated timeouts check gateway latency, API health and the duration of the session read. Never record cookies, callback parameters or response bodies.
+If the app cannot confirm the session within 12 seconds of opening the completion page, it returns to sign-in. The health check and session read share one deadline. A health check that takes eight seconds leaves about four seconds for the session read. Other backend checks retain their three-second limit. Leaving the completion page cancels the active request. A disconnected database or denied session still ends the attempt immediately.
 
-Run `node tests/production-frontend-browser.mjs` against a local build. Confirm that timeout and navigation cancel the session read, that a denied session shows the ordinary sign-in error and that a late response cannot populate the tab. The browser must neither restart Microsoft sign-in automatically nor offer local credentials. Roll back through a reviewed frontend release with the previous working API connection. No server, provider or database change is needed.
+Wait for the Microsoft sign-in link and start again. A timeout does not confirm server logout. For repeated timeouts compare the duration and status of `/api/health` and `/api/auth/me` with gateway timings. Distinguish these requests from the anonymous readiness and provider checks before sign-in. Never record cookies, callback parameters or response bodies.
+
+Run `node tests/production-frontend-browser.mjs` against a local build. Confirm that timeout and navigation cancel either request, that a denied session shows the ordinary sign-in error and that a late response cannot populate the tab. The browser must neither restart Microsoft sign-in automatically nor offer local credentials. Roll back through a reviewed frontend release with the previous working API connection. No server, provider or database change is needed.
 
 When a browser returns from Microsoft, HTTP 429 means the shared sign-in limit was reached. The page shows the wait from `Retry-After`. HTTP 503 from the login limiter means the security check could not complete. Wait for the indicated interval, choose **Back to sign-in** and start a fresh sign-in. Never refresh, copy or share the callback URL. Do not capture it in support screenshots or logs.
 

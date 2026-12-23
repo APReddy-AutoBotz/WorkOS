@@ -37,13 +37,13 @@ export const isDemoFallbackAllowed = () =>
 
 let _checkPromise: Promise<boolean> | null = null;
 
-export const checkBackend = (): Promise<boolean> => {
-  if (_checkPromise) return _checkPromise;
+export const checkBackend = (sessionSignal?: AbortSignal): Promise<boolean> => {
+  if (!sessionSignal && _checkPromise) return _checkPromise;
 
-  _checkPromise = (async () => {
+  const pending = (async () => {
     try {
       const res = await fetch('/api/health', {
-        signal: AbortSignal.timeout(3000),
+        signal: sessionSignal ?? AbortSignal.timeout(3000),
         credentials: 'include',
       });
       if (res.ok && (await res.json()).database === 'connected') return true;
@@ -56,7 +56,12 @@ export const checkBackend = (): Promise<boolean> => {
     return false;
   })();
 
-  return _checkPromise;
+  _checkPromise = pending;
+  // A cancelled callback must not leave a failed probe cached or clear a newer session's check.
+  if (sessionSignal) void pending.catch(() => {
+    if (_checkPromise === pending) _checkPromise = null;
+  });
+  return pending;
 };
 
 /** Start a fresh probe on the next read after a session change or explicit retry. */
