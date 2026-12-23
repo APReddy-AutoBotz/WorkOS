@@ -2,6 +2,10 @@
 
 **Governing requirements:** WOS-CORE-003 through WOS-CORE-005, WOS-CORE-008; WOS-COM-001 through WOS-COM-015; WOS-INV-001 through WOS-INV-008; WOS-GOV-001 through WOS-GOV-002.
 
+## Milestone invoice eligibility
+
+PostgreSQL may reuse the query plan for milestone invoice items. Each evaluation must still check the supplied batch, line source, retained evidence, current contract terms, caller and owner against the statement snapshot. A prepared query must reflect committed permission changes on its next read under read committed isolation. No permission result, amount or eligibility decision carries over to another statement.
+
 ## Milestone draft access
 
 After verifying the organization, legal entity and engagement model, check milestone billing view authority once per milestone draft inspection, including empty drafts. Each new inspection must resolve current access. Each retained worker snapshot still requires an individual scope check in line order. Reserving another item independently checks the incoming source, eligibility and occupancy.

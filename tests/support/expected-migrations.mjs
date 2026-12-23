@@ -270,6 +270,7 @@ const expected = [
   '241_wos06_managed_service_base_margin',
   '242_wos06_fixed_fee_base_project_costs',
   '243_wos07_personal_teams',
+  '244_wos06_milestone_invoice_item_plan',
 ];
 
 export function expectedMigrationsFrom(first, through = expected.at(-1)) {

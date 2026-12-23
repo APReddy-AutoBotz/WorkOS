@@ -10,6 +10,7 @@ import {addUtcDays, amendmentApply, amendmentInput, amendmentWorkspace, createAm
 import {readApprovalOwner, seedWorkApproval} from './support/work-approval-test.mjs';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
+import {verifyMilestoneItemUpgrade} from './support/milestone-item-upgrade.mjs';
 
 const route = '/api/v1/milestone-billing';
 const drafts = '/api/v1/invoice-drafts';
@@ -62,8 +63,10 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
     const stale = ok(await review(futureMilestone.id),201).approval;
     const [oldEvent] = (await pool.query('select billing_evidence from billing_eligibility_events where id=$1',[legacyFinal.eventId])).rows;
     assert.equal(oldEvent.billing_evidence.sourceVersion,1);
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,expectedMigrationsFrom('240_wos06_amended_milestone_billing'));
-    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
+    const through243 = rootDir => runMigrations({pool,rootDir,logger:{log(){}}});
+    const upgrade = await withCommercialMigrationsThrough(243,through243);
+    assert.deepEqual(upgrade.applied,expectedMigrationsFrom('240_wos06_amended_milestone_billing','243_wos07_personal_teams'));
+    assert.deepEqual((await withCommercialMigrationsThrough(243,through243)).applied,[]);
 
     const version = await seedApplicableAmendmentVersion(pool,manager,roots.contract,future,{endsOn:end,currency:'USD',value:'28000'});
     const adopt = async (type,id) => amendmentApply(request,type,id,amendmentInput(await amendmentWorkspace(request,type,id),version));
@@ -137,6 +140,10 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       ok(await post(drafts+'/batches/'+draft.batch.id+'/lines',{expectedOwnerKey:draft.ownerKey,itemId:item,itemVersion:1,expectedLineCount:index,
         reason:'Synthetic milestone invoice reservation'},manager),201);
     }
+    await verifyMilestoneItemUpgrade(pool, draft.batch.id, identities);
+    const remaining = expectedMigrationsFrom('244_wos06_milestone_invoice_item_plan').slice(1);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,remaining);
+    assert.deepEqual((await migrateCommercialDatabase(pool)).applied,[]);
     const retained = ok(await request(drafts+'/batches/'+draft.batch.id));
     assert.deepEqual(retained.lines.map(line=>line.evidence),[oldEvent.billing_evidence,registered.evidence]);
     const persisted = (await pool.query('select billing_evidence from billing_eligibility_events where id=$1',[legacyFinal.eventId])).rows[0];

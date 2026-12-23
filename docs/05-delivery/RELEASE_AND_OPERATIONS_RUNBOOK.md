@@ -112,6 +112,14 @@ Find the corresponding `POLICY_VALIDATION_DENIED_` entry in the protected server
 
 An interrupted request or any other HTTP 503 can have an unknown outcome. Read the original receipt or review history before trying again. A stale policy conflict still requires a fresh read of the latest revision. To roll back, restore the previous application build. This change adds no migration or database grant. The earlier build may describe a validator permission failure as a conflict.
 
+## Verify milestone invoice eligibility
+
+Before migration 244, capture a consistent backup and the definition, owner and grants of `public.milestone_invoice_item_current(invoice_draft_batches,uuid,uuid,text)`. Apply the release with `npm run api:migrate` in the approved migration window. Confirm the same signature, owner and grants, stable volatility and caller rights. Existing invoices and approval records require no rewrite.
+
+Use disposable PostgreSQL and Chromium for `node tests/milestone-amended-billing-postgres-smoke.mjs` and `node tests/milestone-invoice-postgres-smoke.mjs`. Verify original and amended evidence through export, concurrent permission withdrawal and recovery. For performance comparisons use the same number of lines, review stages and notice recipients. Compare export and confirmation times separately. Retain every visibility check.
+
+If validation fails, pause affected invoice actions and reconcile existing artifacts before retrying. Reverting the application alone leaves the new function installed. Use a reviewed forward migration restoring the captured SQL definition, verify permissions and rerun the checks. Keep the migration ledger intact. Use full backup recovery only with reconciliation of intervening writes.
+
 ## Verify milestone draft access
 
 Run `node tests/milestone-invoice-source-smoke.mjs` to check the same single milestone permission lookup at 0, 1 and 101 retained lines. Run `node tests/milestone-invoice-postgres-smoke.mjs` with disposable PostgreSQL and the locked browser. Removing a separate reader's milestone view access must deny inspection of both empty and populated drafts. Keep the owner's authority intact. Restoring a lost permission does not erase a recorded ownership loss.
