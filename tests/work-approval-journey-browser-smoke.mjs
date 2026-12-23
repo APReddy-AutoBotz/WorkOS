@@ -147,8 +147,69 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await w.getByPlaceholder('Describe your work for this day in detail...', { exact: true }).fill('Synthetic staged daily work for inspection');
             await w.getByRole('button', { name: 'Save Daily Remark', exact: true }).click();
             await w.getByLabel('Capture mode', { exact: true }).selectOption('weekly');
-            const submitted = w.waitForResponse(r => new URL(r.url()).pathname === '/api/timesheets' && r.request().method() === 'POST');
-            await w.getByRole('button', { name: 'Submit for Approval', exact: true }).click();
+            // A reviewer may lose access between policy adoption and submission.
+            // The employee must be able to save the same week without changing its work.
+            const employeeButton = name => w.getByRole('button', { name, exact: true });
+            const writeWeek = () => w.waitForResponse(r => new URL(r.url()).pathname === '/api/timesheets' && r.request().method() === 'POST');
+            const reviewerScope = active => pool.query('update user_organization_scopes set active=$1 where user_id=$2 and organization_id=$3 and legal_entity_id=$4',
+                [active, identities.second.id, f.organizationId, f.legalEntityId]);
+            const reviewerInbox = enabled => pool.query("update role_permissions set enabled=$1 where role_name='Admin' and permission_key='notifications.view'", [enabled]);
+            const refusedSubmission = async code => {
+                const message = w.getByRole('alert').filter({hasText:'This week could not be sent for approval.'});
+                assert.equal(await message.count(), 0);
+                const refused = writeWeek();
+                await employeeButton('Submit for Approval').click();
+                const failure = await refused;
+                assert.equal(failure.status(), 409);
+                assert.equal((await failure.json()).code, code);
+                await message.waitFor();
+                assert.match(await message.innerText(), /Save Draft.*approval route/);
+                assert.doesNotMatch(await message.innerText(), /reload/i);
+                assert.ok(await employeeButton('Save Draft').isEnabled());
+                await message.getByRole('button').click();
+            };
+            assert.equal((await reviewerScope(false)).rowCount, 1);
+            try {
+                await employeeButton('Compact editor').click();
+                await w.setViewportSize({width:375,height:812});
+                await employeeButton('Review week').click();
+                await refusedSubmission('WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE');
+                await w.getByText('Week total · 1.25h', {exact:true}).waitFor();
+                assert.equal((await pool.query('select 1 from timesheets where employee_id=$1', [workers.first])).rowCount, 0);
+            } finally {
+                await reviewerScope(true);
+            }
+            await w.setViewportSize({width:1600,height:1200});
+            await employeeButton('Detailed editor').click();
+            assert.equal((await reviewerInbox(false)).rowCount, 1);
+            try {
+                await refusedSubmission('WORK_APPROVAL_ACTOR_UNAVAILABLE');
+                const draft = writeWeek();
+                await employeeButton('Save Draft').click();
+                const saved = await draft;
+                assert.equal(saved.status(), 200, await saved.text());
+                await w.getByText('Draft timesheet saved.', {exact:true}).waitFor();
+                const sheet = (await saved.json()).id;
+                assert.deepEqual((await pool.query(`select t.status,e.hours::float8 hours,e.remark from timesheets t
+                    join timesheet_entries e on t.id=e.timesheet_id where t.id=$1`, [sheet])).rows,
+                    [{status:'Draft',hours:1.25,remark:'Synthetic staged daily work for inspection'}]);
+                for (const table of ['work_submission_evidence','work_approval_instances']) {
+                    assert.equal((await pool.query('select 1 from '+table+' where timesheet_id=$1', [sheet])).rowCount, 0);
+                }
+            } finally {
+                await reviewerInbox(true);
+            }
+            // The error code alone cannot establish rollback after a service failure.
+            await w.route('**/api/timesheets', route => route.fulfill({
+                status:503, json:{code:'WORK_APPROVAL_ACTOR_UNAVAILABLE',error:'Submission outcome unknown.'},
+            }), {times:1});
+            await employeeButton('Submit for Approval').click();
+            await w.getByText(/Submission outcome unknown.*Reload work/).waitFor();
+            assert.ok(await employeeButton('Save Draft').isDisabled());
+            await employeeButton('Reload work').click();
+            await ready();
+            const submitted = writeWeek();
+            await employeeButton('Submit for Approval').click();
             const reply = await submitted;
             assert.equal(reply.status(), 200, await reply.text());
             const timesheetId = (await reply.json()).id, instance = (await pool.query('select * from work_approval_instances where timesheet_id=$1', [timesheetId])).rows[0];

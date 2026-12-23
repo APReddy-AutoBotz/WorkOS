@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Preserve work when an approval route is unavailable
+
+WOS-TIM-001, WOS-TIM-006 and WOS-APR-002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md) keeps unsent work editable after a confirmed routing refusal. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) verifies both refusal codes, retained hours and remarks, a separate draft save, an uncertain response and a successful retry under the existing policy. See [route recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-refused-work-approval-route).
+
 ## Workforce exception guidance
 
 WOS-ORG-004, WOS-RPT-005 and WOS-RPT-006. The [Data Quality journey](../../tests/data-quality-export-browser-smoke.mjs) checks the guidance for missing managers, Teams links and possible demo records in the API, filtered report and audited CSV. It preserves the full breakdown and confidence score. See [reviewing exceptions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions).

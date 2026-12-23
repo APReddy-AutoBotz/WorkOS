@@ -1,5 +1,7 @@
 # Work Capture and Timesheet Specification
 
+When submission returns HTTP 409 with `WORK_APPROVAL_ACTOR_UNAVAILABLE` or `WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE`, the server has rolled back the attempt. Keep the employee’s entries, current revision and editing controls available in the same authorized workspace. Show how to save a draft and request a routing check. Never save automatically or suggest entering unrelated project hours. A later save still requires server validation. Access changes, stale revisions and uncertain responses retain their existing protections.
+
 Employee self-service links editable saved Friday weeks to work capture. The editor resolves the selected week against the current worker’s scoped timesheets. An unavailable saved week cannot initialize a new draft through that action.
 
 In Capacity and work, employees select 1 to 366 dates inclusive. The summary always shows the server totals for that period. Daily capacity opens in groups of up to seven consecutive dates starting on the selected start date. Changing the group leaves the totals and saved work untouched. A date change clears the previous results. Saved weeks show their own history and any available draft or correction action alongside the current status.
