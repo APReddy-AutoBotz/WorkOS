@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Recheck the reviewer after an unconfirmed transfer
+
+WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](../../tests/work-approval-journey-browser-smoke.mjs) restores the original reviewer’s authority before save, checks that stale controls disappear after a conflict and verifies a fresh inspection by keyboard. See the [pending review rules](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#reassign-a-pending-timesheet-reviewer) and [recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-unconfirmed-reviewer-transfer).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).

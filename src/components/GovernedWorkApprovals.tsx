@@ -355,12 +355,15 @@ function WorkStageReassignmentControl({page,reload}:{key?:string;page:WorkApprov
     });
     const save=()=>lease.run('read',true,async(c,live)=>{
         if (!inspection?.canReassign || !reviewer || reason.trim().length<3) return;
+        reset();
         await workApprovals.reassign(inspection,reviewer,reason,crypto.randomUUID(),c);
         if (live()) reload();
     });
     return <section aria-label="Pending stage reviewer reassignment" className="space-y-2">
         <button type="button" disabled={lease.waiting} onClick={()=>void load()}>Inspect pending stage reviewer</button>
-        {lease.notice && <p role="status">{lease.notice}</p>}
+        {lease.phase==='uncertain'
+            ? <p role="status">Reassignment could not be confirmed. Inspect the pending reviewer again before retrying.</p>
+            : lease.notice && <p role="status">{lease.notice}</p>}
         {inspection && <p>{inspection.reviewerAvailable ? 'The named reviewer has current authority.' :
             inspection.canReassign ? 'The current reviewer lost decision authority.' : 'A scoped administrator must reassign this stage.'}</p>}
         {inspection?.canReassign && <fieldset disabled={lease.waiting||lease.phase==='uncertain'} className="space-y-2">
