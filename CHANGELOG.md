@@ -1,5 +1,26 @@
 # Changelog
 
+## Enterprise pilot through PR #921
+
+### Recording and approving work
+
+- Search for an assignment and record a day or review the week. Client activities, internal work and requests for billing treatment remain separate choices. The active catalog determines the available categories. A billing request still requires the appropriate commercial decision.
+- Weekly hours stay beside their dates on small screens. Submitted and approved weeks explain why hours are read-only.
+- Administrators can review category changes, approval coverage and stage order before saving a policy. Reviewers see which work is in scope and can retry a failed inbox read.
+
+### Sign-in and access
+
+- Microsoft sign-in retries slow readiness checks within a bounded window. When the provider callback is unavailable, the user can return to sign-in. Late session replies no longer replace a newer result.
+- The account menu can refresh current permissions. A saved worker type confirmation survives a failed directory refresh. An unavailable page offers a keyboard-accessible reload.
+
+### Reporting and commercial controls
+
+- Utilization reports explain missing capacity and distinguish approved hours from excluded work. Dashboard planning uses the UTC report date.
+- Data Quality supports smaller pages while the authorized CSV covers all matching records. The suggested actions ask reviewers to verify reporting lines, Teams delivery needs and possible demo records before making changes.
+- Billing reconciliation and invoice receipts retain currency precision. Contract views refresh after a confirmed change. Rate proposals identify the source and eligible owner, and let reviewers recover when ownership changes or a confirmation is lost.
+
+See the [workforce acceptance checks](docs/04-quality/WOS_07_ACCEPTANCE_REVIEW.md#workforce-checks-for-the-enterprise-pilot) for the remaining deployment evidence.
+
 ## Late organization labels
 
 Work capture modes and Data Quality keep the current choice and keyboard focus if organization labels arrive after the page is usable. Updating labels no longer repeats the settings or report read.
