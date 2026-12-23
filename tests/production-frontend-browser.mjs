@@ -193,16 +193,22 @@ async function verifySessionRecovery(browser,origin,provider) {
   const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
   let reads = 0;
   let hold;
+  let holdHealth;
   await page.route('**/api/**',async route=>{
     const req = route.request(), path = new URL(req.url()).pathname;
     if (req.method() !== 'GET' || await req.headerValue('authorization')) unexpected.push(path);
+    if (path === '/api/health' && holdHealth) {
+      holdHealth(route);
+      return;
+    }
     if (path === '/api/health' || path === '/api/health/ready') return route.fulfill({json:ready});
     if (path === '/api/auth/entra/config') return route.fulfill({json:provider});
     if (path === '/api/organization-setup/login-brand') return route.fulfill({json:{}});
     if (path === '/api/auth/me') {
       reads++;
-      if (reads <= 2) {
+      if (hold) {
         hold(route);
+        hold=undefined;
         return;
       }
       return route.fulfill({status:401,json:{}});
@@ -243,6 +249,53 @@ async function verifySessionRecovery(browser,origin,provider) {
   await page.clock.fastForward(20_000);
   assert.equal(page.url(),origin+'/login?error=entra_session_failed');
   assert.equal(reads,3);
+
+  // A callback owns both requests. Navigation and the overall deadline must
+  // cancel even the first request, before the session endpoint can be read.
+  for (const leave of [true,false]) {
+    const pending = new Promise(resolve=>{ holdHealth=resolve; });
+    const aborted = page.waitForEvent('requestfailed',{
+      predicate:r=>r.url()===origin+'/api/health',timeout:5000,
+    });
+    await page.goto(origin+'/auth/entra/complete');
+    const health = await pending;
+    if (leave) {
+      await page.evaluate(()=>{
+        history.pushState(null,'','/login');
+        dispatchEvent(new PopStateEvent('popstate'));
+      });
+    } else {
+      await page.clock.fastForward(12_000);
+      await page.getByRole('alert').filter({hasText:'confirm your session in time'}).waitFor();
+    }
+    await aborted;
+    await enter.waitFor();
+    await health.fulfill({json:ready});
+    await page.clock.fastForward(15_000);
+    assert.equal(reads,3);
+    assert.equal(page.url(),origin+'/login'+(leave?'':'?error=entra_session_timeout'));
+  }
+
+  // Time on health counts towards the same twelve seconds as the session read.
+  const pendingHealth = new Promise(resolve=>{ holdHealth=resolve; });
+  const pendingSession = new Promise(resolve=>{ hold=resolve; });
+  await page.goto(origin+'/auth/entra/complete');
+  const health = await pendingHealth;
+  await page.clock.fastForward(8_000);
+  await health.fulfill({json:ready});
+  const session = await pendingSession;
+  const cancelled = page.waitForEvent('requestfailed',{
+    predicate:r=>r.url()===origin+'/api/auth/me',timeout:5000,
+  });
+  await page.clock.fastForward(4_000);
+  await cancelled;
+  await page.getByRole('alert').filter({hasText:'confirm your session in time'}).waitFor();
+  await session.fulfill({json:{id:'late',roles:['Employee'],activeRole:'Employee'}});
+  await enter.waitFor();
+  assert.equal(reads,4);
+  assert.equal(page.url(),origin+'/login?error=entra_session_timeout');
+  assert.ok(await page.evaluate(()=>!sessionStorage.getItem('workos_session') && !sessionStorage.getItem('workos_api_token')));
+  assert.equal(await page.locator('form,input').count(),0);
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
   await page.close();

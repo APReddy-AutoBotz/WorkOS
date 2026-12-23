@@ -185,7 +185,7 @@ export const authService = {
       clearToken();
       sessionStorage.removeItem(SESSION_KEY);
       localStorage.removeItem(STORAGE_KEYS.AUTH);
-      if (!(await checkBackend())) return null;
+      if (!(await checkBackend(signal))) return null;
       if (signal.aborted || generation !== authGeneration) return null;
       const res = await fetch('/api/auth/me', {
         method: 'GET',
