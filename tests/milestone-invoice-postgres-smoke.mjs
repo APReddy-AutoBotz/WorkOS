@@ -439,6 +439,31 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         reason: 'Synthetic invoice draft',
       };
       const uiDraft = ok(await request(drafts + '/batches', { method: 'POST', body: create }), 201);
+      // Revoking the owner's role permission would permanently invalidate the draft.
+      const readerGrants = [
+        'commercial.contracts.view', 'commercial.tm_billing.view', 'commercial.invoice_drafts.view',
+        'employees.view', 'notifications.view', 'commercial.milestone_billing.view',
+      ];
+      const verifyRevocation = async lineCount => {
+        const inspect = () => request(drafts + '/batches/' + uiDraft.batch.id, { identity: ids.reader });
+        const added = await pool.query(
+          'insert into user_permission_grants(user_id,permission_key) select $1,unnest($2::text[]) on conflict do nothing returning permission_key',
+          [ids.reader.id, readerGrants],
+        );
+        const remove = keys => pool.query(
+          'delete from user_permission_grants where user_id=$1 and permission_key=any($2::text[])',
+          [ids.reader.id, keys],
+        );
+        try {
+          assert.ok(added.rows.some(row => row.permission_key === 'commercial.milestone_billing.view'));
+          assert.equal(ok(await inspect()).lines.length, lineCount);
+          assert.equal((await remove(['commercial.milestone_billing.view'])).rowCount, 1);
+          assert.equal((await inspect()).status, 403);
+        } finally {
+          await remove(added.rows.map(row => row.permission_key));
+        }
+      };
+      await verifyRevocation(0);
       const vite = await startFixtureServer({
         root: fileURLToPath(new URL('../', import.meta.url)),
         fixtures: ['milestone-invoice-draft', 'milestone-invoice-confirmation', 'invoice-csv', 'commercial-lifecycle'],
@@ -493,6 +518,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         await ui.getByLabel('Invoice draft', { exact: true }).selectOption(uiDraft.batch.id);
         await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
         await ui.getByText(/Retained lines 1/).waitFor();
+        await verifyRevocation(1);
         await ui.getByText('Supporting evidence', { exact: true }).click();
         for (const assertion of evidence) {
           const link = ui.getByRole('link', { name: assertion.reference, exact: true });

@@ -2,6 +2,10 @@
 
 **Governing requirements:** WOS-CORE-003 through WOS-CORE-005, WOS-CORE-008; WOS-COM-001 through WOS-COM-015; WOS-INV-001 through WOS-INV-008; WOS-GOV-001 through WOS-GOV-002.
 
+## Milestone draft access
+
+After verifying the organization, legal entity and engagement model, check milestone billing view authority once per milestone draft inspection, including empty drafts. Each new inspection must resolve current access. Each retained worker snapshot still requires an individual scope check in line order. Reserving another item independently checks the incoming source, eligibility and occupancy.
+
 ## Outcome
 
 WorkOS deterministically resolves commercial terms, values approved evidence across supported engagement models, preserves snapshots, reports billable value/cost/margin and optional non-statutory operational earned-management revenue, and prepares traceable invoice-ready exports.

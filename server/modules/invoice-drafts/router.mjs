@@ -13,6 +13,7 @@ import {unbatchedAgingPolicy} from './unbatched-aging.mjs';
 import {addPortfolioBaseCurrency, portfolioCurrencyInput, validPortfolioCurrencyInput} from './reconciliation-base-currency.mjs';
 import { combinePortfolioReconciliation, readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
 import { milestoneBatchModel } from '../invoice-approval/milestone-batch.mjs';
+import { assertDraftSourceAccess } from './source-access.mjs';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -219,16 +220,7 @@ export const createInvoiceDraftRouter = (o) => {
     const isMilestone = await milestoneBatchModel(c, r, batchId);
     if (isMilestone !== (row.sourceType === 'MILESTONE_ACCEPTANCE'))
       throw fail(409, 'INVOICE_DRAFT_SOURCE', 'Invoice batch source does not match its engagement.');
-    if (isMilestone) await assertCommercialAuthority(c, r, 'commercial.milestone_billing.view');
-    const ids = (
-      await c.query('select snapshot_id from invoice_draft_lines where batch_id=$1 order by sequence', [
-        batchId,
-      ])
-    ).rows;
-    for (const x of ids) {
-      if (x.snapshot_id === null) await assertCommercialAuthority(c, r, 'commercial.milestone_billing.view');
-      else await worker(c, r, x.snapshot_id, lock);
-    }
+    await assertDraftSourceAccess(c, r, batchId, isMilestone, snapshotId => worker(c, r, snapshotId, lock));
     return batchView(row);
   };
   const lines = async (c, batchId) =>
