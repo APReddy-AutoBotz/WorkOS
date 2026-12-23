@@ -1,12 +1,59 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { milestoneInvoiceItemMatches } from '../shared/milestone-invoice-source.mjs';
+import { assertDraftSourceAccess } from '../server/modules/invoice-drafts/source-access.mjs';
 import {
   milestoneInvoiceCsvArtifact,
   MILESTONE_INVOICE_CSV_SCHEMA,
 } from '../server/modules/invoice-export/milestone-csv.mjs';
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+{
+  const request = {
+    headers: {},
+    user: { sub: id(1), activeRole: 'Admin' },
+    organizationScope: { organizationId: 'org', legalEntityId: 'entity' },
+  };
+  const calls = [];
+  let allowed = true;
+  const inspect = async (milestone, snapshots) => {
+    calls.length = 0;
+    const client = {
+      async query(sql, args) {
+        if (sql.includes('from invoice_draft_lines')) {
+          assert.deepEqual(args, [id(2)]);
+          calls.push('lines');
+          return { rows: snapshots.map(snapshot_id => ({ snapshot_id })) };
+        }
+        if (sql.includes('role_permissions')) {
+          assert.deepEqual(args, [id(1), 'Admin', 'commercial.milestone_billing.view']);
+          calls.push('permission');
+          return { rowCount: allowed ? 1 : 0 };
+        }
+        assert.match(sql, /select s\.organization_id, s\.legal_entity_id/);
+        calls.push('scope');
+        return { rows: [{ organization_id: 'org', legal_entity_id: 'entity' }] };
+      },
+    };
+    await assertDraftSourceAccess(client, request, id(2), milestone, async snapshot => {
+      calls.push(snapshot);
+      if (snapshot === id(5)) throw Error('Worker out of scope');
+    });
+  };
+  for (const size of [0, 1, 101]) {
+    await inspect(true, Array(size).fill(null));
+    assert.deepEqual(calls, ['scope', 'permission', 'lines']);
+  }
+  await inspect(false, [id(3), id(4)]);
+  assert.deepEqual(calls, ['lines', id(3), id(4)]);
+  await assert.rejects(inspect(true, [null, id(5)]), /Worker out of scope/);
+  await assert.rejects(inspect(false, [id(3), id(5)]), /Worker out of scope/);
+  allowed = false;
+  await assert.rejects(inspect(true, []), { code: 'COMMERCIAL_PERMISSION_DENIED' });
+  assert.deepEqual(calls, ['scope', 'permission']);
+  await assert.rejects(inspect(false, [null]), { code: 'COMMERCIAL_PERMISSION_DENIED' });
+}
+
 const draft = {
   clientId: '=synthetic-client',
   contractId: '@synthetic-contract',

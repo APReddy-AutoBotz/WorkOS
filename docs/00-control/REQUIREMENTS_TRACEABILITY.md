@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Inspect milestone invoice drafts
+
+WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-draft-access) applies once per milestone batch inspection. [Source checks](../../tests/milestone-invoice-source-smoke.mjs) cover query counts and worker scope. The [invoice journey](../../tests/milestone-invoice-postgres-smoke.mjs) verifies revocation on empty and populated drafts. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-draft-access).
+
 ## Select workers for staged work approval
 
 WOS-APR-002, WOS-NFR-UX-001 and WOS-NFR-UX-003. The [policy editor](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#select-workers-for-staged-review) preserves draft selections across searches and directory pages. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) verifies scoped adoption, the 200-worker limit, later-page selections, reviewer guidance and scope loss. See [routing checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-draft-work-approval-route).

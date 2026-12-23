@@ -439,6 +439,21 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         reason: 'Synthetic invoice draft',
       };
       const uiDraft = ok(await request(drafts + '/batches', { method: 'POST', body: create }), 201);
+      const verifyRevocation = async () => {
+        const path = drafts + '/batches/' + uiDraft.batch.id;
+        const setView = enabled => pool.query(
+          "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.milestone_billing.view'",
+          [enabled],
+        );
+        await setView(false);
+        try {
+          assert.equal((await request(path)).status, 403);
+        } finally {
+          await setView(true);
+        }
+        ok(await request(path));
+      };
+      await verifyRevocation();
       const vite = await startFixtureServer({
         root: fileURLToPath(new URL('../', import.meta.url)),
         fixtures: ['milestone-invoice-draft', 'milestone-invoice-confirmation', 'invoice-csv', 'commercial-lifecycle'],
@@ -493,6 +508,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         await ui.getByLabel('Invoice draft', { exact: true }).selectOption(uiDraft.batch.id);
         await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
         await ui.getByText(/Retained lines 1/).waitFor();
+        await verifyRevocation();
         await ui.getByText('Supporting evidence', { exact: true }).click();
         for (const assertion of evidence) {
           const link = ui.getByRole('link', { name: assertion.reference, exact: true });

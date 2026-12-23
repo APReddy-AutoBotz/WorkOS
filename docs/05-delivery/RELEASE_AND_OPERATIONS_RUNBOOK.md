@@ -112,6 +112,12 @@ Find the corresponding `POLICY_VALIDATION_DENIED_` entry in the protected server
 
 An interrupted request or any other HTTP 503 can have an unknown outcome. Read the original receipt or review history before trying again. A stale policy conflict still requires a fresh read of the latest revision. To roll back, restore the previous application build. This change adds no migration or database grant. The earlier build may describe a validator permission failure as a conflict.
 
+## Verify milestone draft access
+
+Run `node tests/milestone-invoice-source-smoke.mjs` to check the same single milestone permission lookup at 0, 1 and 101 retained lines. Run `node tests/milestone-invoice-postgres-smoke.mjs` with disposable PostgreSQL and the locked browser. Removing milestone view access must deny inspection of both empty and populated drafts. Restoring access must allow a fresh read.
+
+When diagnosing slow reservations, compare authority query counts separately from end-to-end response times. The incoming item still requires its own check. Roll back by restoring the preceding server build. No database changes or new grants are needed.
+
 ## Invoice draft read recovery
 
 Use **Load drafts and available items** after a failed register read. An empty draft list describes what the current account can see. It says nothing about the number of unbilled items. If inspection loses the draft, reload before choosing again. If access changes, verify the active role, legal entity, permissions and worker scope before reloading. Avoid expanding the reviewer’s role to make a draft visible.
