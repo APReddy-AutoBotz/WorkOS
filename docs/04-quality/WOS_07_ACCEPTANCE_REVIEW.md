@@ -1,5 +1,18 @@
 # WOS-07 engineering acceptance review
 
+## Workforce checks for the enterprise pilot
+
+Record the tested application revision, the deployed server revision, scope, UTC observation time and reviewer with each result. Keep named rosters and account references in the protected handover record. Repeat a comparison if the roster or permission set changes during the review.
+
+| Decision | Evidence to collect | Stop and investigate when |
+| --- | --- | --- |
+| Do the reporting lines match the approved roster? | Compare worker codes across every directory page. For each manager, reconcile the visible count and the actual members against the individual reporting links in the same scope. | Codes repeat, a link loops, a visible team differs or a manager is missing without an explanation. A manager hidden by scope does not establish a reporting root. |
+| Can each role see only authorized records? | Sign in separately as an employee, the assigned reviewer and a reviewer with no relevant assignment, delegation or other authority. Verify self access, the current approval stage and a denied out-of-scope read. | A preview is the only evidence, a restricted record is disclosed or a former reviewer can still decide. |
+| Can the operator resolve workforce exceptions safely? | Compare counts and confidence before and after filtering. Check each suggested action in the report and authorized CSV. Verify Teams delivery separately from Microsoft sign-in. | A filter changes the overall score, an export omits matches, or a possible demo record would be removed without confirming access and ownership. |
+| Do approved hours reach the correct report? | Reconcile approved, excluded and eligible hours against the effective capacity and work categories. Verify the measured population, exact percentage and displayed rounding. | A pending entry contributes, missing coverage appears as zero, or a billing decision is inferred from a work category. |
+
+Use the [directory journey](../../tests/workforce-directory-journey-browser-smoke.mjs) and [filtered export journey](../../tests/data-quality-export-browser-smoke.mjs) for repeatable engineering evidence. In the deployment, follow [dated worker type verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-dated-worker-type) and [Data Quality review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions). Keep the [buyer acceptance record](RELEASE_ACCEPTANCE_CRITERIA.md#buyerenvironment-acceptance) separate from synthetic results. Commercial inventory and provider checks below remain required.
+
 ## Deployment evidence still required
 
 Gate C accepted the commercial revision with limits on 18 December. [Verify mandatory commercial routing](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) on a current restored copy for every approved source. Compare the inventory with buyer records and test delivery, revocation and retry with the intended provider. Keep WOS-07 open until reporting, routing and integration evidence match the release revision and buyer scope.

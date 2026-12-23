@@ -1,5 +1,11 @@
 # WorkOS implementation status
 
+## Enterprise pilot through PR #921
+
+[Integrated source](https://github.com/APReddy-AutoBotz/WorkOS/commit/20b7b44b70ca72c6ba6e15dc5e1c33110d439dbd) covers the worklog, sign-in recovery and commercial review changes in the [changelog](../../CHANGELOG.md#enterprise-pilot-through-pr-921). The [PR workflow](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/51219974608) covered the same source tree. WOS-ORG-004, WOS-IAM-005 and WOS-RPT-005/006 still require [deployment checks](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#workforce-checks-for-the-enterprise-pilot).
+
+Gate D remains open. A directory review by an administrator cannot establish what a named employee, manager or Finance reviewer can see. Verify those sessions against the deployed revision. Confirm the commercial permissions, backup and recovery owners, monitoring, provider outcomes and final handover decisions under the [release criteria](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md#buyerenvironment-acceptance).
+
 The [late label check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#late-organization-labels) covers unsaved capture modes and filtered Data Quality results in an unchanged session. Deployment performance remains a separate acceptance step.
 
 The [returned worklog check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation) covers navigation from feedback through correction and resubmission. Hosted acceptance with separate employee and reviewer sessions remains open.
