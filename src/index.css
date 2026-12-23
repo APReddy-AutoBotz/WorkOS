@@ -322,6 +322,52 @@
     @apply bg-primary-soft;
   }
 
+  .work-source {
+    container-type: inline-size;
+  }
+
+  .work-source th {
+    @apply bg-primary-soft px-3 py-2 font-semibold text-heading;
+  }
+
+  .work-source td {
+    @apply border-b border-border-light px-3 py-3 align-top;
+  }
+
+  .work-source .work-note-label {
+    display: none;
+  }
+
+  @container (width < 44rem) {
+    .work-source thead {
+      @apply sr-only;
+    }
+
+    .work-source :is(table, caption, tbody, tr, td) {
+      display: block;
+    }
+
+    .work-source tbody tr {
+      @apply mb-3 rounded-lg border border-border-light bg-white;
+    }
+
+    .work-source td {
+      @apply border-0 px-3 py-1;
+    }
+
+    .work-source td:first-child {
+      @apply mb-1 rounded-t-lg bg-primary-soft py-2;
+    }
+
+    .work-source td:last-child {
+      @apply mt-1 border-t border-border-light py-2;
+    }
+
+    .work-source .work-note-label {
+      @apply mb-1 block text-xs font-semibold text-heading;
+    }
+  }
+
   .portfolio-controls {
     container-type: inline-size;
   }

@@ -1,5 +1,9 @@
 # WorkOS Release and Operations Runbook
 
+## Check retained work on small screens
+
+Inspect a pending week in the approvals inbox and in batch review. Check that each date stays intact and the note and references belong to the same entry at phone width. Widen the panel and compare the table against the same submission. If any evidence is unreadable, pause the decision and verify it on a wider screen. Restore the previous client if needed. This display change requires no database rollback.
+
 ## Recover a refused work approval route
 
 Ask the employee to choose **Save Draft** and check for confirmation. Before retrying submission, verify each reviewer's active account, held role, inbox access and scope for the worker. A project manager stage requires a project that reviewer manages in the submitted week. Include an internal-only week in the pilot. If the route cannot cover that week, have the policy owner review the routing. Keep the actual work unchanged.
