@@ -1,5 +1,7 @@
 # Reporting and Analytics Specification
 
+Data Quality flags a missing manager without deciding who should report to whom. Reviewers confirm the intended hierarchy before assigning a manager. A missing Teams link concerns delivery and does not establish a sign-in failure. A possible demo record requires verification before handover. Keep these findings in the counts and show the same suggested actions in the report and CSV.
+
 Data Quality opens with 25 rows per page. Reviewers can choose 50, 100 or 200 rows. Changing the size keeps the first previously visible row on screen. First, previous, next and last navigate the filtered matches. A new filter or refresh returns to the first page. The range describes visible rows within the current matches. Headline counts and confidence stay scoped to the full report.
 
 The interface uses only the current validated batch of up to 200 rows. It checks workspace identity before changing the view. Moving beyond that batch requires a new authorized report read. The server applies issue filters before pagination and independently authorizes and audits CSV exports of all current matches.

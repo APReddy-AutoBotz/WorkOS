@@ -2983,7 +2983,7 @@ const buildLocalDataQualityReport = async (): Promise<DataQualityReport> => {
         issueType: 'Missing reporting manager',
         owner: employee.email || employee.employeeId,
         impact: 'Approval routing and team views may be unreliable.',
-        suggestedAction: 'Assign a reporting manager in Employee Master.',
+        suggestedAction: 'Confirm whether this person should have a manager. If so, assign the approved manager.',
       })),
     ...employees
       .filter(employee => employee.status === 'Active' && (!employee.standardWeeklyHours || !employee.capacityType || !employee.contractType))
@@ -3005,7 +3005,7 @@ const buildLocalDataQualityReport = async (): Promise<DataQualityReport> => {
         issueType: 'Missing Teams identity link',
         owner: employee.email || employee.employeeId,
         impact: 'Future Teams approvals and reminders cannot target this user.',
-        suggestedAction: 'Capture the Teams user link during identity onboarding.',
+        suggestedAction: 'If Teams delivery is required, verify the Teams link. Check sign-in separately.',
       })),
     ...employees
       .filter(employee => employee.email.endsWith('.demo') || employee.email.includes('@example.test'))
@@ -3016,7 +3016,7 @@ const buildLocalDataQualityReport = async (): Promise<DataQualityReport> => {
         issueType: 'Demo data remnant',
         owner: employee.email || employee.employeeId,
         impact: 'Production handover may still contain seeded demo records.',
-        suggestedAction: 'Replace demo user and employee records with company-owned data.',
+        suggestedAction: 'Confirm whether this is a test record. Review access and ownership before production handover.',
       })),
     ...allocations
       .filter(allocation => {

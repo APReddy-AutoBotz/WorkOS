@@ -144,6 +144,20 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     assert.deepEqual((await previous.json()).issues,first.issues);
     assert.ok(!first.issues.some(issue=>issue.issue_type===assignmentIssue));
     const issueFilter = page.getByRole('combobox',{name:'Issue type'});
+    const workforceActions = new Map([
+      ['Missing reporting manager', 'Confirm whether this person should have a manager. If so, assign the approved manager.'],
+      ['Missing Teams identity link', 'If Teams delivery is required, verify the Teams link. Check sign-in separately.'],
+      ['Demo data remnant', 'Confirm whether this is a test record. Review access and ownership before production handover.'],
+    ]);
+    for (const [type, action] of workforceActions) {
+      const [response] = await Promise.all([reportPage(1), issueFilter.selectOption(type)]);
+      const report = await response.json();
+      assert.deepEqual(report.byType, first.byType);
+      assert.equal(report.score, first.score);
+      assert.ok(report.issues.some(issue => issue.entity_id === 'quality-1'));
+      assert.ok(report.issues.every(issue => issue.issue_type === type && issue.suggested_action === action));
+      await page.getByRole('cell', {name:action, exact:true}).first().waitFor();
+    }
     const [filtered] = await Promise.all([reportPage(1),issueFilter.selectOption(assignmentIssue)]);
     const filteredReport = await filtered.json();
     assert.deepEqual(filteredReport.issues,dateRows.filter(issue=>issue.issue_type===assignmentIssue));
@@ -164,6 +178,12 @@ await withImportAuditJourney(async ({pool,browserUrl,producerId,producer,reviewe
     const [download] = await Promise.all([page.waitForEvent('download'),button.click()]);
     const bytes = await readFile(await download.path());
     assert.match(bytes.toString('utf8'),/Synthetic refreshed export name/);
+    const [header, ...exported] = parseCsv(bytes.toString('utf8'));
+    for (const [type, action] of workforceActions) {
+      const matches = exported.filter(row => row[header.indexOf('issueType')] === type);
+      assert.equal(matches.length, first.byType[type]);
+      assert.ok(matches.every(row => row[header.indexOf('suggestedAction')] === action));
+    }
     assert.match(bytes.toString('utf8'),new RegExp(outsideProjectId));
     assert.match(bytes.toString('utf8'),new RegExp(missingAssignmentId));
     assert.match(bytes.toString('utf8'),new RegExp(lateIssue + '.*' + retained.id));

@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Workforce exception guidance
+
+WOS-ORG-004, WOS-RPT-005 and WOS-RPT-006. The [Data Quality journey](../../tests/data-quality-export-browser-smoke.mjs) checks the guidance for missing managers, Teams links and possible demo records in the API, filtered report and audited CSV. It preserves the full breakdown and confidence score. See [reviewing exceptions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions).
+
 ## Assignment holds across UTC midnight
 
 WOS-CORE-004 and WOS-TIM-004. The [dated policy check](../../tests/work-assignment-policy-smoke.mjs) retains the active project reference on the preceding day and rejects an assignment on the effective date of a hold. The [browser](../../tests/work-assignment-journey-browser-smoke.mjs) and [API and import checks](../../tests/work-assignment-postgres-smoke.mjs) use the [verified event date](../../tests/support/work-assignment-test.mjs) and preserve earlier submission evidence. See [assignment verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-an-assignment-across-a-project-hold).
