@@ -331,7 +331,36 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const ap = await load(a);
             assert.equal(await emptyList.count(), 0);
             assert.equal(await source.count(), 0);
-            await ap.getByRole('region', { name: 'Retained work for this approval', exact: true }).getByText('Synthetic staged daily work for inspection', { exact: true }).waitFor();
+            const retained = ap.getByRole('region', { name: 'Retained work for this approval', exact: true });
+            const retainedNote = retained.getByText('Synthetic staged daily work for inspection', { exact: true });
+            await retainedNote.waitFor();
+            const originalViewport = a.viewportSize();
+            const entries = retained.getByRole('table', { name: 'Exact retained entries for inspection before deciding' });
+            const entry = entries.getByRole('row').filter({ has: a.getByText('Synthetic staged daily work for inspection', { exact: true }) });
+            const cells = entry.getByRole('cell');
+            const contents = await cells.allTextContents();
+            assert.equal(contents.length, 4);
+            for (const width of [320, 375, 768, 1440]) {
+                await a.setViewportSize({width, height: 900});
+                assert.deepEqual(await cells.allTextContents(), contents);
+                assert.equal(await entries.getByRole('columnheader').count(), 4);
+                const layout = await entry.evaluate(row => {
+                    const [date, work, hours, notes] = [...row.cells].map(cell => cell.getBoundingClientRect());
+                    const range = document.createRange();
+                    range.selectNodeContents(row.cells[0]);
+                    return {
+                        lines: range.getClientRects().length,
+                        stacked: notes.top >= work.bottom && hours.top >= work.bottom,
+                        aligned: date.top === work.top && work.top === hours.top && hours.top === notes.top,
+                        fits: row.closest('section').scrollWidth <= row.closest('section').clientWidth,
+                    };
+                });
+                assert.equal(layout.lines, 1, 'Read the complete date at ' + width);
+                assert.ok(layout.fits, 'Keep the retained work in the panel at ' + width);
+                if (width <= 375) assert.ok(layout.stacked);
+                if (width === 1440) assert.ok(layout.aligned);
+            }
+            await a.setViewportSize(originalViewport);
             await stale.goto(url);
             await load(stale);
             assert.equal((await decide(a, 'Synthetic stage one approval')).status(), 201);

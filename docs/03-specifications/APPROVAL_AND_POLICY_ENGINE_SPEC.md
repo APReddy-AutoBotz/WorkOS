@@ -2,6 +2,10 @@
 
 **Governing requirements:** WOS-CORE-003, WOS-CORE-005; WOS-ORG-009; WOS-IAM-003, WOS-IAM-005, WOS-IAM-010; WOS-APR-001 through WOS-APR-008; WOS-INT-002.
 
+## Review retained work
+
+Individual and batch reviewers must see each submitted date, work context, exact hours, source billability, notes and available references together in the original order. Keep each date on one line. On narrow panels stack the fields within each entry and retain their accessible column headings. Changing the available width must preserve the current submission, decision and evidence links.
+
 ## Outcome
 
 A reusable engine routes work, leave, assignment, budget, commercial and invoice-ready decisions through scoped, auditable and configurable stages and emits one canonical notification-event family for approval work across all domains.

@@ -190,7 +190,37 @@ export const WorkApprovalPolicyEditor = () => {
 };
 export const WorkSource = ({ instance: v }: {
     instance: WorkApprovalInstance;
-}) => v.source ? <section aria-label="Retained work for this approval"><h3 className="font-semibold">Retained work · Period ending {v.source.weekEnding}</h3><p>{v.source.totalHoursExact}h total · {v.source.billableHoursExact}h marked billable in the source. Billability is not financial treatment.</p><p>Current header: {v.source.currentHeaderStatus} · {v.source.isCurrentSubmission ? 'This is the current submitted version.' : 'This is an earlier retained version.'}</p><table className="w-full text-left"><caption>Exact retained entries for inspection before deciding</caption><thead><tr><th>Date</th><th>Work and context</th><th>Hours</th><th>Recorded notes and references</th></tr></thead><tbody>{v.source.entries.map(e => <tr key={e.id}><td>{e.date}</td><td>{e.workType} · {e.category ?? 'Legacy category'}{e.projectId && ' · Project ' + e.projectId}{e.clientName && ' · ' + e.clientName}</td><td>{e.hoursExact}h · {e.billable ? 'Billable in source' : 'Non-billable'}</td><td>{e.remark ?? 'No note'}{e.evidenceUrl && <> · <a href={e.evidenceUrl} target="_blank" rel="noopener noreferrer">Evidence reference</a></>}{e.workReference && ' · ' + e.workReference}</td></tr>)}</tbody></table></section> : null;
+}) => v.source ? (
+    <section aria-label="Retained work for this approval" className="work-source my-4 min-w-0 [overflow-wrap:anywhere]">
+        <h3 className="font-semibold">Retained work · Period ending {v.source.weekEnding}</h3>
+        <p>{v.source.totalHoursExact}h total · {v.source.billableHoursExact}h marked billable in the source. Billability is not financial treatment.</p>
+        <p>Current header: {v.source.currentHeaderStatus} · {v.source.isCurrentSubmission ? 'This is the current submitted version.' : 'This is an earlier retained version.'}</p>
+        <table role="table" className="w-full text-left">
+            <caption className="py-3 text-left font-semibold">Exact retained entries for inspection before deciding</caption>
+            <thead role="rowgroup">
+                <tr role="row">
+                    <th role="columnheader" scope="col">Date</th>
+                    <th role="columnheader" scope="col">Work and context</th>
+                    <th role="columnheader" scope="col">Hours</th>
+                    <th role="columnheader" scope="col">Recorded notes and references</th>
+                </tr>
+            </thead>
+            <tbody role="rowgroup">
+                {v.source.entries.map(e => (
+                    <tr role="row" key={e.id}>
+                        <td role="cell" className="whitespace-nowrap font-semibold tabular-nums text-heading">{e.date}</td>
+                        <td role="cell">{e.workType} · {e.category ?? 'Legacy category'}{e.projectId && ' · Project ' + e.projectId}{e.clientName && ' · ' + e.clientName}</td>
+                        <td role="cell"><strong className="tabular-nums text-primary">{e.hoursExact}h</strong> · {e.billable ? 'Billable in source' : 'Non-billable'}</td>
+                        <td role="cell">
+                            <span aria-hidden="true" className="work-note-label">Notes and references</span>
+                            <span>{e.remark ?? 'No note'}</span>{e.evidenceUrl && <> · <a className="text-primary underline" href={e.evidenceUrl} target="_blank" rel="noopener noreferrer">Evidence reference</a></>}{e.workReference && ' · ' + e.workReference}
+                        </td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    </section>
+) : null;
 function TimesheetWithdrawalControl({page,disabled,onWithdraw}:{
     key?:string;
     page:WorkApprovalPage;
