@@ -29,6 +29,12 @@ Billing and confidential worker cost proposals use inclusive UTC dates. When a u
 
 These checks guide entry. The server still checks the current date, scope and latest version on every write. An unconfirmed request must be reconciled through its original receipt. A proposal alone has no effect on valuation or billing.
 
+### Draft client and owner search
+
+On a new contract or engagement, retain the initial list and let an authorized editor search all active clients or owners in the draft’s organization and legal entity. Require both contract view and manage grants. Match literal text in names and return at most 25 choices ordered by name and ID per page. Only match or display an employee code when the editor has workforce viewing permission and can see that worker. Otherwise use the commercial record ID already available to the editor to distinguish repeated names.
+
+A search, page change or cancellation preserves the draft and its selection. Only an explicit choice replaces the selected ID. Discard stale results when the query, draft or session changes. Recheck all write permissions, dates and references on save. WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005 apply independently of proposal ownership.
+
 ### Choosing a proposal owner
 
 Inspect the selected version before a change. Owner editors with workforce viewing access can search eligible account and role pairs by visible employee name, code or role. Apply the candidate's organization, legal entity, source visibility and management checks, the caller's workforce scope and the existing owner eligibility rule. Only the caller's own eligible account can appear without a visible worker label. Return pages of up to 50 eligible accounts. Filter loaded results locally and indicate when more are available.

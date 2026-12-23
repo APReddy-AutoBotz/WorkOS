@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Find clients and engagement owners
+
+WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005. The [draft selectors](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#draft-client-and-owner-search) use [bounded results](../../server/modules/commercial-drafting/choices.mjs) and [explicit selections](../../src/components/CommercialChoiceField.tsx). The [service test](../../tests/commercial-drafting-service-smoke.mjs) verifies request ownership and rejects inconsistent pages. The [browser and database journey](../../tests/support/draft-choice-journey.mjs) exercises late choices, repeated names, authorization and persisted links. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-draft-client-and-owner-search).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).

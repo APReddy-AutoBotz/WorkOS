@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Check draft client and owner search
+
+Run `npm run test:commercial-drafting-service` and `npm run test:commercial-drafting-journey` with the isolated PostgreSQL and Chromium test configuration. With over 200 clients and workers, use **Find client** and the owner search on a new engagement. Page through duplicate names, check the code or record reference, and reload the saved drafts to confirm both links. Check that removing workforce viewing access prevents searching by employee code. Removing contract management access must deny the search.
+
+If search fails, retry from the first page. Check the active role and legal entity before attempting another save. Release the API before the client. Revert the frontend first to return to the initial dropdowns. No schema changes or data rollback are required. Existing drafts retain their recorded links.
+
 ## Check a draft work approval route
 
 Load the policy, then use the saved version as a draft when changing coverage. Search by worker name or code. Search covers loaded workers only. Load further pages to reconcile any outstanding selections. Clear the search and choose **Selected only** to inspect the draft. Review additions, retained workers and removals before recording the version. Investigate unavailable workers before explicitly removing them. Confirm the empty selection only when intentionally disabling staged coverage for future submissions.
