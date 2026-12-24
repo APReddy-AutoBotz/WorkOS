@@ -60,9 +60,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await page.goto(server.url+'/tests/fixtures/work-category.html');
       await button('Day').waitFor();
       // Keep the first response outstanding through a successful explicit retry.
-      let writes = 0;
+      let recoveryWrites = 0;
       const countWrites = request => {
-        if (request.method() !== 'GET' && new URL(request.url()).pathname === '/api/timesheets') writes++;
+        if (request.method() !== 'GET' && new URL(request.url()).pathname === '/api/timesheets') recoveryWrites++;
       };
       page.on('request', countWrites);
       for (const path of ['/api/timesheets', '/api/v1/work-categories/options']) {
@@ -95,7 +95,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await button('Add time').waitFor();
       }
       page.off('request', countWrites);
-      assert.equal(writes, 0);
+      assert.equal(recoveryWrites, 0);
       await button('Day').click();
       await start();
       await dialog.getByRole('option',{name:'Work without a client or assignment'}).click();
