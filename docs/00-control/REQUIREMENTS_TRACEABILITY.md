@@ -1031,6 +1031,10 @@ Migration 082b and the session revocation PostgreSQL and production identity sui
 
 Migration 082a and the session-policy and production-identity suites cover deployment-wide lifetime audit, denied changes, failed audit rollback and refusal to issue a new session from a stale replica.
 
+## Access records at the recovery cutoff
+
+WOS-08 / PR-015, WOS-OPS-005 and WOS-NFR-REL-006/008. The [read-only comparison](../../server/access-recovery.mjs) checks the application access inventory before reopening a restored deployment. The [archive rehearsal](../../tests/access-recovery-postgres.mjs) compares earlier and current copies, including equal-count changes, filtered sources and invalid references. Follow the [cutoff procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-access-records) alongside independent access, privilege and session checks.
+
 ## WOS-00F corrective traceability
 
 WOS-OPS-005 and WOS-NFR-REL-006/008 have a CI rehearsal in `tests/postgres-restore-rehearsal.mjs`. It compares every public table across a real archive restore, replays the migration runner and verifies commercial reads, scoped denials and an audited write. Buyer backup custody and measured recovery objectives require deployment evidence.

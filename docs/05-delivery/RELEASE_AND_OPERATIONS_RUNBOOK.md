@@ -1251,7 +1251,7 @@ Run `npm run test:timesheet-export-browser` with the locked Chromium version and
 ## Backup and restore
 
 1. Record the application commit, database version, migration ledger, backup timestamp and approved reconciliation totals. Configure buyer-controlled encrypted storage, access, retention and an off-site copy. Provision cluster roles, extension binaries, deployment secrets and external document storage through their respective recovery procedures.
-2. Use the matching PostgreSQL client tools. Supply connection details via a protected service file and password file. Run `pg_dump --format=custom --no-password --file=workos.dump --dbname=service=workos_backup` into a restricted directory. Verify the stored archive checksum against the digest recorded at backup time.
+2. Use the matching PostgreSQL client tools. Supply connection details via a protected service file and password file. Run `pg_dump --format=custom --no-password --file=workos.dump --dbname=service=workos_backup` into a restricted directory. Verify the stored archive checksum against the digest recorded at backup time. Retain a separate [access reference](#compare-restored-access-records) and compare it before starting the restored service.
 3. Provision a fresh isolated recovery database with the expected owners. Verify the target service points to it, then run `pg_restore --single-transaction --exit-on-error --no-password --dbname=service=workos_recovery workos.dump`. Keep outbound integrations disabled. If restoration fails, investigate before retrying in a new recovery database.
 4. Start the matching release in isolation. Check the ledger, audit continuity, financial totals, authorized and denied role journeys, and an audited write. Record elapsed recovery time and the latest recovered transaction against the buyer’s RTO and RPO before authorizing cutover.
 5. For synthetic release evidence, point `WORKOS_TEST_DATABASE_URL` at a disposable loopback PostgreSQL instance with database creation rights and run `npm run test:restore`. The test uses disposable source and recovery databases and compares row counts and fingerprints for every public table before starting the recovered API. It checks the original audit rows and verifies that an audited write after recovery retains the actor, scope, operation and protected snapshot. The same rehearsal checks scoped history and CSV export after restoring both the current and historical 082p archives.
@@ -1273,6 +1273,26 @@ Run `npm run test:commercial-drafting-journey -- --restore-credit` with Chromium
 The CI step summary records the public table count, migration count, archive snapshot age at the simulated incident, and elapsed time from that incident through recovered application verification. The standard-profile targets are 24 hours for RPO and 8 hours for RTO. The synthetic incident occurs immediately after backup. Buyer acceptance also requires evidence of the deployed backup cadence, retention, archive access, data volume, and operator cutover time.
 
 Buyer policy defines frequency, retention, encryption and RPO/RTO. Restore rehearsal verifies application version, schema, organization/configuration, users/roles, critical counts, audit continuity, commercial control totals and representative role journeys.
+
+## Compare restored access records
+
+Use the matching release and dedicated recovery operator on both sides. Keep the target isolated with traffic, workers and delivery stopped. Use the protected database configuration for the migration command, including verified TLS. The tool needs unfiltered reads of the migration ledger and the access inventory in the source code. Do not grant additional rights to the runtime or disable row security to obtain a result.
+
+1. At a verified source cutoff with writes frozen, run `node server/access-recovery.mjs --capture`. Require exit 0. Retain the single JSON line unchanged in independent, protected storage. Record its provenance, buyer, database, release, UTC cutoff and archive reference separately. Keep the capture out of logs and source control. The fingerprints contain sensitive evidence and do not authenticate the source.
+2. Confirm that the baseline covers the latest decisions through the incident cutoff. A capture taken with an older backup can miss later withdrawals. If the baseline is unavailable or outdated, hold reopening and reconcile independently. Never generate a replacement reference from the restored copy.
+3. Verify the target connection. From a shell supporting byte-preserving standard input redirection run `node server/access-recovery.mjs --compare < protected-access.json`. The comparison reads a consistent snapshot and rolls it back. Exit 2 names changed areas. Exit 1 means comparison was unavailable, including an incompatible migration level, missing table, filtered read or invalid reference. Hold for either result, unexpected output or interruption. Investigate against approved records and audit history. Recover a newer copy or reconcile with the authorized operator before repeating the check.
+4. Exit 0 with `matches` true covers only the six inventoried areas below. Record the result. Separately verify database roles, privileges and policies, external identity state, project and financial authority, deployment configuration and access changes since capture. If a previous session could regain access, rotate the signing secret across replicas before starting. Recheck fresh and revoked sessions in isolation before cutover.
+
+| Area | Records compared |
+|---|---|
+| Accounts | Account and worker identifiers, status, worker binding, password-change flag, reporting manager, director qualification fields (designation and department), primary director, entity and identity links. Passwords and employee notes are excluded. |
+| Roles | Roles, account assignments and Entra group mappings |
+| Scopes | Organizations, legal entities, user scopes, directors, worker mappings and audit grants |
+| Permissions | Definitions, role permissions, personal grants, change history and module release decisions |
+| Delegations | Approval and canonical delegations, withdrawals, stage bindings and recorded decision links |
+| Sessions | Session policy and revocation records, including account-wide revocations |
+
+The tool checks data only. It does not update the target, validate the authenticity of the capture or start the service. A metadata change in an inventoried row can require review even when effective access is unchanged. Preserve both evidence sets during rollback. Use a matching build to repeat the check and keep the target offline if currency or compatibility is uncertain.
 
 ## Review account permissions
 
