@@ -1,5 +1,6 @@
 import { startCommercialDay } from './support/commercial-utc-window.mjs';
 import {verifyValue} from './support/service-valuation-receipt.mjs';
+import {verifyMarginPages} from './support/margin-portfolio-journey.mjs';
 import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
 import {verifyCrossModelReconciliation} from './support/cross-model-reconciliation.mjs';
@@ -2529,15 +2530,16 @@ const verifyCommercialDrafting = async reversalScenario => {
         await margin.getByLabel('Comparison threshold (%)').fill('10');
         await margin.getByRole('button',{name:'Compare retained margin'}).click();
         await margin.getByRole('status').filter({hasText:/10%/}).waitFor();
+        await costPage.setViewportSize({width:1440,height:900});
         const portfolio=costPage.getByRole('region',{name:'Managed-service margin portfolio'});
         await portfolio.getByLabel('Margin threshold (%)').fill('10');
         await portfolio.getByRole('button',{name:'Inspect portfolio'}).click();
         await portfolio.getByRole('table').waitFor();
         await portfolio.getByRole('checkbox',{name:'Show organization-base currency'}).check();
         await portfolio.getByRole('button',{name:'Inspect portfolio'}).click();
-        await portfolio.getByText(/Base revision 1 .* Rate revision 1/).waitFor();
+        await portfolio.getByRole('table',{name:/Latest retained margins/}).getByText(/Base revision 1 .* Rate revision 1/).waitFor();
         const coverage=portfolio.getByRole('region',{name:'Organization-base portfolio coverage'});
-        const firstCoverage=coverage.getByText(/visible engagements have complete base-currency margins/);
+        const firstCoverage=coverage.getByText(/Complete base-currency margins · \d+ of \d+ visible/);
         const visibleBefore=Number((await firstCoverage.textContent()).match(/of (\d+) visible/)[1]);
         // Exercise pagination and permission changes against the actual report endpoint.
         await pool.query(`insert into commercial_engagements
@@ -2545,7 +2547,7 @@ const verifyCommercialDrafting = async reversalScenario => {
            owner_id,starts_on,ends_on,currency,budget,billable,reason,created_by)
           select 'zzz-margin-'||n,organization_id,legal_entity_id,'SYN-MARGIN-'||n,'Synthetic portfolio '||n,
             model,client_id,contract_id,contract_version_id,owner_id,$2::date,$2::date,currency,budget,billable,reason,created_by
-          from commercial_engagements cross join generate_series(100,150) n where id=$1`,[serviceEng.body.id,today]);
+          from commercial_engagements cross join generate_series(100,200) n where id=$1`,[serviceEng.body.id,today]);
         const setMarginAccess = enabled => pool.query(
           "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.service_margin.view'",[enabled]);
         const inspectPortfolio = portfolio.getByRole('button',{name:'Inspect portfolio'});
@@ -2553,7 +2555,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         const retryPage = portfolio.getByRole('button',{name:'Retry next engagements'});
         await inspectPortfolio.click();
         await nextPage.waitFor();
-        const fullCoverage=firstCoverage.filter({hasText:new RegExp('of '+(visibleBefore+51)+' visible')});
+        const fullCoverage=firstCoverage.filter({hasText:new RegExp('of '+(visibleBefore+101)+' visible')});
         await fullCoverage.waitFor();
         await coverage.getByText(/Portfolio totals unavailable/).waitFor();
         assert.equal(await portfolio.getByRole('table',{name:'Organization-base portfolio totals'}).count(),0);
@@ -2566,6 +2568,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         await portfolio.getByRole('cell',{name:'Synthetic portfolio 150',exact:true}).waitFor();
         await fullCoverage.waitFor();
         assert.equal(await retryPage.count(),0);
+        await verifyMarginPages(costPage,portfolio,fullCoverage,setMarginAccess,visibleBefore+101);
         await inspectPortfolio.click();
         await nextPage.waitFor();
         await setMarginAccess(false);
