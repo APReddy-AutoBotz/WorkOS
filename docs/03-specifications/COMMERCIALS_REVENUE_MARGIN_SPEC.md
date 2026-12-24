@@ -99,6 +99,8 @@ A calculation snapshot is valuation evidence. It never enters an invoice-ready b
 
 ## Source-specific billing eligibility
 
+For T&M billing, flag a pending review that the server marks as no longer current. Show its status and completed decision count, retain the review and owner identifiers in expandable details and withhold decision controls. Explain how an authorized manager can check the source, policy and owner, cancel with a reason and request a fresh review if eligible. Direct other reviewers to a billing manager. Never infer which condition changed. A terminal review keeps its final status without restart guidance.
+
 Lifecycle inspection counts a milestone as accepted when its scoped final milestone-acceptance event exists. A pending, rejected or cancelled request has no such event. Subsequent invoice preparation and settlement do not undo the acceptance. A contract inspection covers its engagements and a project inspection covers its parent engagement's milestones. Reading this count requires current milestone review access. Other lifecycle readers receive an unavailable value.
 
 The server creates a versioned `billing_eligibility_event` only after one authoritative source version satisfies its source-specific evidence rules:

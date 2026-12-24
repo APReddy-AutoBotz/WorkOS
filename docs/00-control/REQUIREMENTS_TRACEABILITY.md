@@ -1744,6 +1744,10 @@ WOS-WKF-007, WOS-TIM-010, WOS-RPT-002 and WOS-IAM-005. The latest-approved-week 
 
 WOS-CTR-003, WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005. Migration 153 links an exact staged proposal to the published contract version and guards the legacy append path for contracts with an effective policy. The PostgreSQL acceptance checks populated upgrade, scoped permissions, mandatory correction notices, exact publication and the unchanged lifecycle pin. The Chromium journey covers the commercial workspace and the owner inbox. [PostgreSQL acceptance](../../tests/contract-term-review-postgres-smoke.mjs) · [Chromium journey](../../tests/contract-term-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#contract-term-publication-reviews)
 
+### T&M billing review recovery after access changes
+
+WOS-APR-006, WOS-INV-001 and WOS-NFR-UX-001/002/005. The [billing review workspace](../../src/components/TmBillingEligibilityWorkspace.tsx) explains a pending review that the server marks as no longer current. The [browser journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) removes and restores owner scope, checks manager and reviewer guidance, cancels with a reason and starts a separate review at zero decisions. The original cannot create an unbilled item.
+
 ### T&M valuation policy publication reviews
 
 WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005. Migration 154 guards the existing valuation policy writer when an effective review policy applies. It links the exact reviewed definition to the published policy and requires the review owner account to match the scoped engagement owner. The workflow retains effective-date selection and the policy references on historical valuations. [PostgreSQL acceptance](../../tests/tm-valuation-policy-review-postgres-smoke.mjs) · [Chromium journey](../../tests/tm-valuation-policy-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#tm-valuation-policy-publication-reviews)

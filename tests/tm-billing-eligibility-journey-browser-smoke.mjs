@@ -359,7 +359,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       try {
         const origin = fixture.url;
         browser = await chromium.launch({ headless: true });
-        const open = async (identity) => {
+        const open = async (identity, showManagement = true) => {
           const ctx = await browser.newContext({
             viewport: { width: 1800, height: 1400 },
             timezoneId: 'UTC',
@@ -385,7 +385,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                   'commercial.contracts.view',
                   'commercial.contracts.manage',
                   'commercial.tm_billing.view',
-                  'commercial.tm_billing.manage',
+                  ...(showManagement ? ['commercial.tm_billing.manage'] : []),
                   'commercial.tm_billing.decide',
                 ],
               },
@@ -552,13 +552,73 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         await ui.getByRole('button', { name: 'Request billing review', exact: true }).click();
         await acceptedOnce;
-        const review = accepted.approval;
+        let review = accepted.approval;
         await ui.getByText(/may still be in flight/).waitFor();
         const receipt = wait(p, b + '/receipts/request/' + review.requestId);
         await ui.getByRole('button', { name: 'Read original billing receipt', exact: true }).click();
         assert.equal((await body(receipt)).approval.id, review.id);
         await ui.getByText('The original request was confirmed by a read-only receipt. Reload.').waitFor();
         assert.equal((await pool.query('select count(*)::int n from approved_unbilled_items')).rows[0].n, 0);
+        // Restoring the owner's access does not repair the original review.
+        for (const active of [false, true]) {
+          const change = await pool.query(
+            'update user_organization_scopes set active=$1 where user_id=$2 and organization_id=$3 and legal_entity_id=$4',
+            [active, ids.manager.id, f.organizationId, f.legalEntityId],
+          );
+          assert.equal(change.rowCount, 1);
+        }
+        const original = review.id;
+        const inspectOriginal = async () => {
+          await loadPolicySelection();
+          await ui.getByLabel('Billing review', { exact: true }).selectOption(original);
+          const read = wait(p, b + '/instances/' + original);
+          await ui.getByRole('button', { name: 'Inspect retained billing evidence' }).click();
+          const result = await body(read);
+          assert.equal(result.approval.current, false);
+          return result.approval.state.status;
+        };
+        const inspected = ui.getByRole('region', { name: 'Inspected billing review' });
+        assert.equal(await inspectOriginal(), 'Pending');
+        await inspected.getByText('This review can no longer be approved').waitFor();
+        await inspected.getByText(/Cancel this review with a reason/).waitFor();
+        assert.equal(await inspected.getByRole('button', { name: 'Record billing decision' }).count(), 0);
+        await inspected.getByText('Review and owner details').click();
+        await inspected.getByText(original, { exact: true }).waitFor();
+        await inspected.getByText(ids.manager.id, { exact: true }).waitFor();
+        // The same stale review in a reviewer-only interface must not suggest self-service cancellation.
+        const reviewer = await open(ids.second, false);
+        await reviewer.p.setViewportSize({ width: 390, height: 844 });
+        await reviewer.ui.getByRole('button', { name: 'Load billing evidence and reviews' }).click();
+        const picker = reviewer.ui.getByLabel('Billing review', { exact: true });
+        await picker.selectOption(original);
+        assert.match(await picker.locator('option:checked').innerText(), /Needs attention/);
+        await reviewer.ui.getByRole('button', { name: 'Inspect retained billing evidence' }).click();
+        const limited = reviewer.ui.getByRole('region', { name: 'Inspected billing review' });
+        await limited.getByText(/Ask a billing manager/).waitFor();
+        assert.equal(await limited.getByRole('button', { name: /Cancel billing review|Record billing decision/ }).count(), 0);
+        assert.equal(await limited.getByText(/Cancel this review with a reason/).count(), 0);
+        assert(await limited.evaluate((region) => region.scrollWidth <= region.clientWidth + 1));
+        await inspected.getByLabel('Billing cancellation reason').fill('Owner access changed during review');
+        const stopped = wait(p, b + '/instances/' + original + '/cancellations', 'POST');
+        await inspected.getByRole('button', { name: 'Cancel billing review' }).click();
+        assert.equal((await body(stopped, 201)).approval.state.status, 'Cancelled');
+        await ui.getByText(/Operation recorded/).waitFor();
+        assert.equal(await inspectOriginal(), 'Cancelled');
+        await inspected.getByText('Cancelled', { exact: true }).waitFor();
+        assert.equal(await inspected.getByText(/can no longer be approved/).count(), 0);
+        assert.equal(await inspected.getByRole('button', { name: 'Cancel billing review' }).count(), 0);
+        assert.equal((await pool.query('select count(*)::int n from approved_unbilled_items')).rows[0].n, 0);
+        await ui.getByLabel('Billing snapshot', { exact: true }).selectOption(calc.id);
+        await ui.getByLabel('Billing review policy', { exact: true }).selectOption(pOut.policy.id);
+        await ui.getByLabel('Billing change owner user ID').fill(ids.manager.id);
+        await ui.getByLabel('Billing change owner role').fill('Admin');
+        await ui.getByLabel('Billing request reason').fill('Fresh review after verifying the owner');
+        const renewed = wait(p, b + '/requests', 'POST');
+        await ui.getByRole('button', { name: 'Request billing review', exact: true }).click();
+        review = (await body(renewed, 201)).approval;
+        assert.notEqual(review.id, original);
+        assert.equal(review.state.sequence, 0);
+        await ui.getByText(/Operation recorded/).waitFor();
         const decideUI = async (identity, blocked = false) => {
           const actor = await open(identity),
             u = actor.ui,
@@ -574,6 +634,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const observed = wait(page, b + '/instances/' + review.id);
           await u.getByRole('button', { name: 'Inspect retained billing evidence', exact: true }).click();
           const source = await body(observed);
+          await u.getByRole('region', { name: 'Inspected billing review' }).getByText('Pending', { exact: true }).waitFor();
+          assert.equal(await u.getByText(/can no longer be approved/).count(), 0);
           assert(!JSON.stringify(source).includes('costValue'));
           await inspectEvidence(u.getByRole('region', { name: 'Inspected billing review' }), source.source);
           await u.getByLabel('Billing decision', { exact: true }).selectOption('Approved');
@@ -638,7 +700,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await last.actor.p.getByRole('region', { name: 'Approved-unbilled register', exact: true }).count(),
           0,
         );
-        for (const x of [requester, first.actor, last.actor]) {
+        for (const x of [requester, reviewer, first.actor, last.actor]) {
           assert.deepEqual(x.errors, []);
           assert.deepEqual(x.external, []);
         }
