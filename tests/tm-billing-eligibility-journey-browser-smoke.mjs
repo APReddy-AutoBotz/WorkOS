@@ -783,10 +783,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           held.release.resolve();
         }
         assert.equal((await lateRegister).items[0].id, rr.items[0].id);
-        await page.waitForFunction(() =>
-          Array.from(document.querySelectorAll('button')).some(
-            (button) => button.textContent.trim() === 'Load approved-unbilled register' && !button.disabled,
-          ));
+        // Wait for the named control to be enabled without starting a second request.
+        await refresh.click({ trial: true });
         assert.equal(await register.count(), 0);
         assert.equal(await billing.getByText(/Register cleared/).count(), 1);
         await recovered();
