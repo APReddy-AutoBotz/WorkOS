@@ -1,5 +1,11 @@
 # WorkOS Release and Operations Runbook
 
+## Check draft client and owner search
+
+Run `npm run test:commercial-drafting-service` and `npm run test:commercial-drafting-journey` with the isolated PostgreSQL and Chromium test configuration. With over 200 clients and workers, use **Find client** and the owner search on a new engagement. Page through duplicate names, check the code or record reference, and reload the saved drafts to confirm both links. Check that removing workforce viewing access prevents searching by employee code. Removing contract management access must deny the search.
+
+If search fails, retry from the first page. Check the active role and legal entity before attempting another save. Release the API before the client. Revert the frontend first to return to the initial dropdowns. No schema changes or data rollback are required. Existing drafts retain their recorded links.
+
 ## Recover an unconfirmed reviewer transfer
 
 In Approvals Inbox, reload the current work approval and read its reassignment history. If the transfer is already recorded or the stage has ended, stop. Otherwise select **Inspect pending stage reviewer**. A reviewer who has regained authority needs no replacement. Only choose a replacement and enter a new reason if the fresh inspection still permits it.

@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Find clients and engagement owners
+
+WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005. The [draft selectors](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#draft-client-and-owner-search) use [bounded results](../../server/modules/commercial-drafting/choices.mjs) and [explicit selections](../../src/components/CommercialChoiceField.tsx). The [service test](../../tests/commercial-drafting-service-smoke.mjs) verifies request ownership and rejects inconsistent pages. The [browser and database journey](../../tests/support/draft-choice-journey.mjs) exercises late choices, repeated names, authorization and persisted links. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-draft-client-and-owner-search).
+
 ## Recheck the reviewer after an unconfirmed transfer
 
 WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](../../tests/work-approval-journey-browser-smoke.mjs) restores the original reviewer’s authority before save, checks that stale controls disappear after a conflict and verifies a fresh inspection by keyboard. See the [pending review rules](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#reassign-a-pending-timesheet-reviewer) and [recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-unconfirmed-reviewer-transfer).

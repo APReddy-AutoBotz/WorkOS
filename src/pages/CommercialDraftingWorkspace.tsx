@@ -1,5 +1,6 @@
 import {WorkspaceDepartureReview} from '../components/ui/WorkspaceDepartureReview';
 import {ContractDirectory} from '../components/ContractDirectory';
+import {CommercialChoiceField} from '../components/CommercialChoiceField';
 import {CommercialSectionIndex, commercialSectionId, type CommercialSection} from '../components/CommercialSectionIndex';
 import {CommercialDraftReview} from '../components/CommercialDraftReview';
 import {FixedFeeEffort} from './FixedFeeEffort';
@@ -428,8 +429,9 @@ const DraftingEditor = ({onDeparture, onLifecycleChange}: DraftingProps & {onDep
             <div className="grid min-w-0 gap-4 md:grid-cols-2">
               {(draft.kind === 'contract' || draft.kind === 'revision') && <>
                 {draft.kind === 'contract' && <>{textInput('number', 'Contract / SOW number', {pattern: '[A-Z0-9]([A-Z0-9_]|-){0,79}', maxLength: 80})}
-                  <Field label="Client"><select className={inputClass} required value={draft.clientId} onChange={event => edit({clientId: event.target.value})}><option value="">Select client</option>
-                    {workspace.choices.clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select></Field></>}
+                  <CommercialChoiceField key={draft.lease} label="Client" kind="clients" context={state.context}
+                    choices={workspace.choices.clients} truncated={workspace.limits.truncated.clients} inputClass={inputClass}
+                    value={draft.clientId} onChange={clientId => edit({clientId})} /></>}
                 {textInput('name', 'Contract name')}
                 <Field label="Commercial model"><select className={inputClass} disabled={draft.kind === 'revision'} value={draft.model} onChange={event => edit({model: event.target.value as ContractModel})}>
                   {COMMERCIAL_CONTRACT_MODELS.map(model => <option key={model} value={model}>{modelLabel(model)}</option>)}</select></Field>
@@ -522,8 +524,9 @@ const DraftingEditor = ({onDeparture, onLifecycleChange}: DraftingProps & {onDep
                 {textInput('code', `${engagementTitle} code`, {pattern: '[A-Z0-9]([A-Z0-9_]|-){0,79}', maxLength: 80})}{textInput('name', `${engagementTitle} name`)}
                 <Field label="Commercial model"><select className={inputClass} value={draft.model} onChange={event => edit({model: event.target.value as EngagementModel, contractId: '', contractVersionId: '', clientId: '', attributionId: '', currency: '', startsOn: '', endsOn: ''})}>
                   {ENGAGEMENT_MODELS.map(model => <option key={model} value={model}>{modelLabel(model)}</option>)}</select></Field>
-                <Field label={`${engagementTitle} owner`}><select className={inputClass} required value={draft.ownerId} onChange={event => edit({ownerId: event.target.value})}><option value="">Select owner</option>
-                  {workspace.choices.owners.map(owner => <option key={owner.id} value={owner.id}>{owner.name}</option>)}</select></Field>
+                <CommercialChoiceField key={draft.lease} label={`${engagementTitle} owner`} kind="owners" context={state.context}
+                    choices={workspace.choices.owners} truncated={workspace.limits.truncated.owners} inputClass={inputClass}
+                    value={draft.ownerId} onChange={ownerId => edit({ownerId})} />
                 {!internal ? selectContract : <><Field label="Business-unit / cost-centre attribution"><select className={inputClass} required value={draft.attributionId} onChange={event => edit({attributionId: event.target.value})}><option value="">Select attribution</option>
                   {workspace.choices.attributions.map(attribution => <option key={attribution.id} value={attribution.id}>{attribution.name} ({attribution.code})</option>)}</select></Field>
                   <p className="self-end text-sm text-slate-600">Internal and pre-sales drafts are non-billable and have no client or contract linkage.</p></>}

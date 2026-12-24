@@ -2907,3 +2907,4 @@ const verifyCommercialDrafting = async reversalScenario => {
 };
 if (!process.argv.includes('--stale-reviewer-only')) await verifyCommercialDrafting('approved credit');
 await verifyCommercialDrafting('stale reviewer');
+await import('./support/draft-choice-journey.mjs');
