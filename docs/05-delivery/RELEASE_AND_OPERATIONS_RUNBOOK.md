@@ -1339,7 +1339,7 @@ The Finance export card on the integration mapping pages shows whether the deplo
 
 Utilization Analysis exports the scoped report roster from Reports Center and Import / Export. The audit names the source date, expected weekly hours, format version and SHA-256. Use its history reference to locate the matching export, and compare the checksum to the downloaded file. Unknown actual percentages and unavailable planned totals are blank.
 
-Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. If the report changed, refresh and verify the filters before exporting. The audit records the selected date, worker IDs, report token, file format version and file checksum.
+Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. Test a reporting transfer with a previously loaded plan. Try Export Plan or CSV. A conflict or access refusal must remove the previous roster and measurements and disable downloads. Choose **Reload report**, check the visible people and reapply filters before exporting. For an uncertain network outcome, check export history before retrying. To roll back, restore the previous frontend and require a refresh after each refusal. Keep server checks and history intact. The audit records the selected date, worker IDs, report token, file format version and file checksum.
 
 Actual Utilization Global Report takes the selected month and review status. Audit Trail adds the current worker search and work entry details. If a stale-report message appears, refresh the report and check the selections before downloading. The scoped audit records the matching import/export history, timesheet IDs, report date, expected weekly hours and file checksum.
 

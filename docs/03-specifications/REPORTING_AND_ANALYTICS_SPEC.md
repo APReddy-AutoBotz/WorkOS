@@ -88,7 +88,7 @@ Planned Utilization displays the source date and thresholds from the report used
 
 Search, department, regional owner and load filters select detail rows. Paging displays up to 20 at a time. An ordinary refresh retains filters. Changing organization scope clears them. Both export actions include all matching pages.
 
-The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh.
+The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh. If the current download receives HTTP 409, 401 or 403, remove the previous roster, measurements and filters. Offer a fresh scoped read. Do not retry the download automatically. A late response must leave a newer report alone.
 
 The monthly view states the configured hours per approved log and the UTC date of the plan. The plan is a dated comparison, including when the selected log month is earlier. Weekly gaps require matching coverage and use percentage points. The submission rate counts submitted and approved logs among selected logs. Approval health counts approved logs among selected non-draft logs, including rejected logs in that denominator. A missing denominator has no rate. The missing-worker list remains independent of the status filter.
 
