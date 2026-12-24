@@ -12,6 +12,10 @@ WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access
 
 WOS-APR-002, WOS-NFR-UX-001 and WOS-NFR-UX-003. The [policy editor](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#select-workers-for-staged-review) preserves draft selections across searches and directory pages. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) verifies scoped adoption, the 200-worker limit, later-page selections, reviewer guidance and scope loss. See [routing checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-draft-work-approval-route).
 
+## Recover a work stage decision
+
+WOS-APR-003, WOS-APR-006, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Decision recovery](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#check-an-unconfirmed-work-decision) uses a fresh authorized read. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) distinguishes a stale request from a committed decision with a lost response, including another failed read and keyboard recovery. See [recovery checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-an-interrupted-work-decision).
+
 ## Inspect retained work on narrow screens
 
 WOS-APR-003, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [approval specification](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#review-retained-work) covers individual and batch inspection. The [review journey](../../tests/work-approval-journey-browser-smoke.mjs) checks four widths, intact dates, table headings and entry contents before the ordered decisions. See [review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-retained-work-on-small-screens).
