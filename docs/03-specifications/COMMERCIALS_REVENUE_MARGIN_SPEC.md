@@ -10,6 +10,8 @@ PostgreSQL may reuse the query plan for milestone invoice items. Each evaluation
 
 After the server confirms creation or reservation, including through the original receipt, read the saved draft and current registers under the same account, role and entity. Show them together only after checking the saved batch identity and any reserved line against the fresh inspection. Keep the inspected draft selectable even outside the first list page. Clear the item, reason and prior confirmation. Preserve a separate unfinished creation form when a line is reserved.
 
+Present the current state, period, line descriptions and server totals first. Match the engagement by its client, contract, source and currency before displaying its name. Keep owner and source references accessible on demand. Show historical totals guidance only for cancelled drafts. An ineligible owner remains visible as a warning.
+
 If a refresh fails, retain the confirmation and offer a read-only retry for temporary failures. Remove stale details and stop on access loss or a missing draft. An unconfirmed write still requires its original receipt. Never repeat a write automatically. Cancellation retains its separate review and manual register reload.
 
 ## Milestone draft access

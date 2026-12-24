@@ -958,7 +958,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         let detail = await body(read);
         assert.equal(detail.lines[0].id, line.line.id);
         await ui.getByText(/Retained lines 1/).waitFor();
+        const inspectedDraft = ui.getByRole('region', {name:'Inspected invoice draft'});
+        const summaryText = await inspectedDraft.innerText();
+        assert.match(summaryText, /1\. Work on /);
+        assert.ok(!summaryText.includes('Cancelled draft totals'));
+        for (const id of [created.batch.id, created.batch.ownerUserId, line.line.itemId, line.line.eventId, line.line.snapshotId])
+          assert.ok(!summaryText.includes(id));
+        const referencesButton = inspectedDraft.getByText('Owner and draft references', {exact:true});
+        await referencesButton.press('Enter');
+        assert.ok((await inspectedDraft.innerText()).includes(created.batch.ownerUserId));
+        await referencesButton.press('Enter');
         await ui.getByText('Supporting evidence', { exact: true }).click();
+        await inspectedDraft.getByText('Snapshot ' + line.line.snapshotId, {exact:true}).waitFor();
+        assert.ok((await inspectedDraft.innerText()).includes(line.line.eventId));
         assert.equal(await ui.getByLabel('Invoice draft reason').inputValue(), 'Another draft in progress');
         assert.equal(await itemReason.inputValue(), '');
         const source = detail.lines[0].evidence;
@@ -1031,6 +1043,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         detail = await body(read);
         assert.equal(detail.batch.state, 'Cancelled');
         await ui.getByText(/Retained lines 1/).waitFor();
+        await ui.getByText('Cancelled draft totals are historical.').waitFor();
         assert.equal(await review.count(), 0);
         assert.equal(detail.lines[0].id, line.line.id);
         assert.equal(detail.total.amount, '125.15');

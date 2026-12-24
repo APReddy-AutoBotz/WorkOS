@@ -682,6 +682,8 @@ In **Invoice-ready draft batches**, choose the engagement before filling the per
 
 After creation, check the selected draft and retained total. The creation form starts empty. When reserving a whole item, enter a fresh reason for each selection. The draft and available items refresh after each save. Check that the retained count advances and the reserved item disappears. A separate unfinished draft keeps its text and needs fresh confirmation.
 
+Expand **Owner and draft references** for the account, role and contract identifiers. Use **Supporting evidence** on each line for item, event and source details.
+
 If the save reply is lost, use **Read original invoice draft receipt**. Once a save is confirmed, **Retry draft refresh** reads the latest data without resubmitting. If access changes, check the account, role and entity before reloading. After cancellation, reload to verify released items.
 
 To roll back, restore the previous frontend bundle and preserve all batch, occupancy, audit and receipt records. No migration is required.

@@ -11,6 +11,7 @@ import {
   invoiceDrafts,
   type InvoiceDraft,
   type InvoiceDraftDetail,
+  type InvoiceDraftLine,
   type InvoiceDraftOperation,
 } from '../services/invoiceDrafts';
 import { tmBillingEligibility } from '../services/tmBillingEligibility';
@@ -26,6 +27,23 @@ type Choice = {
 type MilestoneItem = Awaited<ReturnType<typeof milestoneBilling.register>>['items'][number];
 type RegisterItem = Awaited<ReturnType<typeof tmBillingEligibility.register>>['items'][number];
 type SavedDraft = { id: string; requestId: string; lineId?: string; confirmation: string };
+const calendar = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const displayDay = (day: string) => calendar.format(new Date(day + 'T00:00:00Z'));
+function lineLabel(line: InvoiceDraftLine) {
+  if (!('sourceType' in line)) return 'Work on ' + displayDay(line.evidence.workDate);
+  switch (line.sourceType) {
+    case 'MANAGED_SERVICE_UNIT':
+      return line.evidence.dimensionCode + ' · ' + displayDay(line.evidence.serviceDate);
+    case 'MANAGED_SERVICE_PERIOD':
+    case 'RETAINER_PERIOD':
+      return (line.sourceType === 'RETAINER_PERIOD' ? 'Retainer' : 'Service period') + ' · ' +
+        displayDay(line.evidence.startsOn) + ' – ' + displayDay(line.evidence.endsOn);
+    case 'FIXED_FEE_INSTALLMENT':
+      return 'Installment ' + line.evidence.installment;
+    case 'MILESTONE_ACCEPTANCE':
+      return 'Accepted milestone';
+  }
+}
 const choiceKey=(choice:Choice)=>choice.sourceType==='MANAGED_SERVICE_PERIOD'?'period:'+choice.id:choice.id;
 const isContractCharge=(source?:string)=>source==='MANAGED_SERVICE_PERIOD' || source==='MANAGED_SERVICE_UNIT' || source==='RETAINER_PERIOD' || source==='FIXED_FEE_INSTALLMENT';
 async function availableCharges(batch:InvoiceDraft,context:RateContext|null,after?:string) {
@@ -471,6 +489,10 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
       },
     });
   };
+  const inspected = detail?.batch;
+  const engagement = inspected && choices.find(x => x.id === inspected.engagementId &&
+    x.clientId === inspected.clientId && x.contractId === inspected.contractId &&
+    x.currency === inspected.currency && x.sourceType === inspected.sourceType);
   return (
     <section id={sectionId} tabIndex={sectionId ? -1 : undefined} aria-label="Invoice-ready draft batches" className="my-4 min-w-0 space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full">
       <h2>Invoice-ready draft batches</h2>
@@ -633,28 +655,41 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
               <button type="button" disabled={busy || !!pending || !selected} onClick={inspect}>
                 Inspect invoice draft
               </button>
-              {detail && (
-                <section aria-label="Inspected invoice draft" className="min-w-0 [overflow-wrap:anywhere]">
-                  <p>
-                    {detail.batch.state} · Owner {detail.batch.ownerUserId} ({detail.batch.ownerRole}) ·
-                    current {String(detail.batch.ownerCurrent)} · Client {detail.batch.clientId} · Contract{' '}
-                    {detail.batch.contractId} · Engagement {detail.batch.engagementId} ·{' '}
-                    {detail.batch.periodStart}–{detail.batch.periodEnd} by {detail.batch.periodBasis}.
-                  </p>
-                  <p ref={reopened} tabIndex={-1} className="rounded-lg border-l-4 border-primary bg-bg-secondary px-3 py-2 font-semibold text-heading">
-                    Retained lines {detail.total.lineCount} · {detail.batch.currency} {formatNativeAmount(detail.batch.currency, detail.total.amount)}.
-                    Cancelled draft totals are historical.
-                  </p>
-                  <ul>
+              {detail && inspected && (
+                <section aria-label="Inspected invoice draft" className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
+                  <div className="rounded-xl border border-border-light bg-white">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl bg-bg-secondary px-4 py-4">
+                      <div className="min-w-0 border-l-4 border-primary pl-3">
+                        <p className="text-sm font-semibold text-primary-strong">{inspected.state}</p>
+                        <h3 className="text-lg font-semibold text-heading">{engagement?.label || inspected.reason}</h3>
+                        <p className="text-sm">{inspected.periodBasis === 'WORK_DATE' ? 'Work dates' : 'Eligibility dates'} ·{' '}
+                          {displayDay(inspected.periodStart)} – {displayDay(inspected.periodEnd)}</p>
+                      </div>
+                      <p ref={reopened} tabIndex={-1} className="rounded-lg bg-white px-3 py-2 font-semibold tabular-nums text-heading">
+                        Retained lines {detail.total.lineCount} · {inspected.currency} {formatNativeAmount(inspected.currency, detail.total.amount)}
+                      </p>
+                    </div>
+                    {inspected.state === 'Cancelled' && <p className="px-4 pt-3">Cancelled draft totals are historical.</p>}
+                    {!inspected.ownerCurrent && <p className="px-4 pt-3 font-semibold">The recorded owner is no longer eligible.</p>}
+                    <details key={inspected.id} className="px-4 py-3 text-sm">
+                      <summary className="cursor-pointer font-semibold text-heading">Owner and draft references</summary>
+                      <p>Owner {inspected.ownerUserId} ({inspected.ownerRole}) · Client {inspected.clientId}</p>
+                      <p>Contract {inspected.contractId} · Engagement {inspected.engagementId}</p>
+                      <p>Draft {inspected.id} · {inspected.reason}</p>
+                    </details>
+                  </div>
+                  <ul className="divide-y divide-border-light">
                     {detail.lines.map((x) => (
-                      <li key={x.id}>
-                        Item {x.itemId} version {x.itemVersion} · Event {x.eventId} ·{' '}
-                        {'sourceType' in x
-                          ? x.sourceType==='MANAGED_SERVICE_PERIOD' ? `service period ${x.evidence.startsOn} through ${x.evidence.endsOn}` : x.sourceType==='MANAGED_SERVICE_UNIT' ? `service ${x.evidence.dimensionCode} · ${x.evidence.serviceDate}` : x.sourceType==='RETAINER_PERIOD' ? `retainer ${x.evidence.startsOn} through ${x.evidence.endsOn}` : x.sourceType==='FIXED_FEE_INSTALLMENT' ? `installment ${x.evidence.installment}` : `milestone ${x.evidence.milestoneId}`
-                          : `snapshot ${x.snapshotId}`}{' '}
-                        · {x.currency} {formatNativeAmount(x.currency, x.amount)}
-                        <details>
-                          <summary>Supporting evidence</summary>
+                      <li key={x.id} className="px-2 py-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-semibold text-heading">
+                          <span>{x.sequence}. {lineLabel(x)}</span>
+                          <span className="tabular-nums">{x.currency} {formatNativeAmount(x.currency, x.amount)}</span>
+                        </div>
+                        <details className="mt-1 text-sm">
+                          <summary className="cursor-pointer font-semibold text-primary-strong">Supporting evidence</summary>
+                          <p>Item {x.itemId} version {x.itemVersion} · Event {x.eventId}</p>
+                          {!('sourceType' in x) && <p>Snapshot {x.snapshotId}</p>}
+                          {'sourceType' in x && x.sourceType === 'MILESTONE_ACCEPTANCE' && <p>Milestone {x.evidence.milestoneId}</p>}
                           {'sourceType' in x && x.sourceType==='MANAGED_SERVICE_PERIOD' ? (
                             <p>Period review {x.evidence.reviewId} · contract version {x.evidence.contractVersionId} · {x.evidence.reason}</p>
                           ) : 'sourceType' in x && x.sourceType==='MANAGED_SERVICE_UNIT' ? (

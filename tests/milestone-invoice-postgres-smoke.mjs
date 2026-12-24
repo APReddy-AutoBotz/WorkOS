@@ -515,6 +515,7 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), uiDraft.batch.id);
         assert.equal(await ui.getByLabel('Invoice item reason').inputValue(), '');
         await ui.getByText(/Retained lines 1/).waitFor();
+        await ui.getByText('1. Accepted milestone', {exact:true}).waitFor();
         await verifyRevocation(1);
         await ui.getByText('Supporting evidence', { exact: true }).click();
         for (const assertion of evidence) {
