@@ -1,5 +1,23 @@
 # WorkOS Release and Operations Runbook
 
+## Check draft client and owner search
+
+Run `npm run test:commercial-drafting-service` and `npm run test:commercial-drafting-journey` with the isolated PostgreSQL and Chromium test configuration. With over 200 clients and workers, use **Find client** and the owner search on a new engagement. Page through duplicate names, check the code or record reference, and reload the saved drafts to confirm both links. Check that removing workforce viewing access prevents searching by employee code. Removing contract management access must deny the search.
+
+If search fails, retry from the first page. Check the active role and legal entity before attempting another save. Release the API before the client. Revert the frontend first to return to the initial dropdowns. No schema changes or data rollback are required. Existing drafts retain their recorded links.
+
+## Recover an unconfirmed reviewer transfer
+
+In Approvals Inbox, reload the current work approval and read its reassignment history. If the transfer is already recorded or the stage has ended, stop. Otherwise select **Inspect pending stage reviewer**. A reviewer who has regained authority needs no replacement. Only choose a replacement and enter a new reason if the fresh inspection still permits it.
+
+During acceptance, restore the original reviewer’s scope between inspection and save. Verify a conflict, no stale assessment or selection and a fresh inspection by keyboard. Reverting the UI change restores the prior recovery message and stale form. Server decisions and history are unchanged.
+
+## Check a returned work week
+
+Return a week containing work on multiple days. As the employee, open that week in daily mode. Confirm the feedback appears before history. In **Choose a day to review**, use the arrow keys to select a different date. The counts refer to entries with hour shortcuts. Select a shortcut and check focus on the matching hours. Check that **Work date** follows the selection in both directions.
+
+Leave invalid hours on one day and switch dates. Confirm submission stays disabled and returning to that day restores the text. Check that switching dates records no save or decision. Correct the values, resubmit and check both submissions in history. Reverting the frontend restores the previous date picker without changing records, policy or approvals.
+
 ## Check a draft work approval route
 
 Load the policy, then use the saved version as a draft when changing coverage. Search by worker name or code. Search covers loaded workers only. Load further pages to reconcile any outstanding selections. Clear the search and choose **Selected only** to inspect the draft. Review additions, retained workers and removals before recording the version. Investigate unavailable workers before explicitly removing them. Confirm the empty selection only when intentionally disabling staged coverage for future submissions.
@@ -644,6 +662,10 @@ Inspect the saved values and the audit record together. For concurrent edits to 
 Restore the previous frontend bundle to roll back the interface. Keep grant records and audit history intact. Correct unintended changes through a separately authorized permission change.
 
 ## Verify deployment business rules
+
+When Administration cannot load governance settings, choose **Retry loading settings** after service recovery. The app checks availability again and reads the current rules. If that read also fails, retry after the settings service recovers. Confirm the saved thresholds before editing. A session or scope change requires reopening Administration. This recovery applies to the initial load only. For an interrupted save, verify current values and the audit history before making another change.
+
+Reverting the retry change can leave the first failed availability check cached. Reload the page after recovery in that version. No data rollback is needed.
 
 Use a disposable PostgreSQL database and Chromium. Run `node tests/settings-save-outcomes-browser-smoke.mjs`, `node tests/settings-audit-postgres-smoke.mjs` and `npm run test:native-forecast-postgres`. Clear each number and check the field message and both disabled save controls. Enter zero for a threshold and check that it persists. Check the forecast warning with an inverted range. Interrupt the response to a valid save after clearing the same field. Choose **Your draft · Not entered** and merge. The blank must remain unsaved and the server must retain the submitted value. To revert the form, restore Administration and both business rule components together. Inspect the deployment audit before correcting any previously saved value.
 
@@ -2668,6 +2690,10 @@ Run `node tests/invoice-export-notification-ui-browser-smoke.mjs` on an isolated
 In a disposable test, change only the approval, final decision or lineage in the artifact reply. Keep its payload and checksum intact. Verify **Download verified invoice CSV** and reversal actions are unavailable. Restore the response and confirm retrieval without another export. Repeat with an inactive historical source and no live control total. A matching retained artifact must still download. On a real mismatch, stop distribution and compare the retained approval, artifact and audit history. If reverting the frontend, suspend downloads until those checks can be made independently.
 
 In **Invoice CSV export**, verify the selected batch, approval, line evidence, schema and total. Reloading batches or inspecting again clears prior inputs and download access immediately. After a failed inspection, inspect again before confirming an export.
+
+If the batch or approval changed, choose **Load invoice export batches**, select the same batch and **Inspect invoice export source**. Use **Retrieve retained invoice CSV** if available. For a billing conflict, use **Load invoice confirmation batches** and **Inspect exported invoice artifact** to check the retained attestation. If the evidence is missing or differs, pause and reconcile with Finance. A conflict alone does not prove success.
+
+In isolation, run `node tests/invoice-billing-confirmation-postgres-smoke.mjs` and `node tests/commercial-drafting-journey-browser-smoke.mjs --stale-reviewer-only`. Check for one accepted export, an exact replay and a distinct request rejected with 409. Verify that recovery makes no further writes. To roll back, restore the previous API and Finance workspace together. Earlier versions can report 403 after a concurrent export. Check retained records before changing access. Preserve all artifacts, confirmations and audit records.
 
 If the export response is interrupted, keep the original account, role and legal entity selected. Use **Read original invoice export receipt**. This reads the original request without submitting an export. If the lookup fails, record **Batch ID** and **Request ID** from **Check the export receipt** before leaving the page. Ask Finance to match both IDs against the protected export and audit records. A missing receipt alone cannot establish that the export failed. Keep new submissions on hold until Finance resolves the request.
 
