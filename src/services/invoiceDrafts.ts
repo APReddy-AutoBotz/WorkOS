@@ -420,6 +420,41 @@ const agingCursor = z.string().length(47).refine(value => {
   const [eligibleOn,itemId] = value.split('/');
   return date.safeParse(eligibleOn).success && uuid.safeParse(itemId).success;
 });
+const agingSignal = z.object({
+  itemId: uuid, itemVersion: z.number().int().positive(),
+  eventId: uuid, eventVersion: z.number().int().positive(),
+  engagementId: id, eligibleOn: date,
+  sourceType: z.enum([
+    'TM_SNAPSHOT', 'MILESTONE_ACCEPTANCE', 'FIXED_FEE_INSTALLMENT', 'RETAINER_PERIOD',
+    'MANAGED_SERVICE_UNIT', 'MANAGED_SERVICE_PERIOD', 'FULL_LINE_REVERSAL', 'CHARGE_ADJUSTMENT',
+  ]),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  amount: z.string().regex(/^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/),
+  ageDays: z.number().int().positive(),
+  severity: z.literal('warning'), owner: z.string().min(1),
+  reason: z.string().min(1), action: z.string().min(1),
+}).strict().refine(row => {
+  const credit = row.sourceType === 'FULL_LINE_REVERSAL' || row.sourceType === 'CHARGE_ADJUSTMENT';
+  return row.amount.startsWith('-') === credit && /[1-9]/.test(row.amount);
+});
+
+const portfolioAging = z.object({
+  asOf: date, maxAgeDays: z.number().int().nonnegative(),
+  after: agingCursor.nullable(), next: agingCursor.nullable(),
+  signals: z.array(agingSignal).max(100),
+}).strict().refine(({asOf, maxAgeDays, after, next, signals}) => {
+  const seen = new Set<string>();
+  let cursor = after;
+  for (const row of signals) {
+    const key = row.eligibleOn + '/' + row.itemId;
+    const days = (Date.parse(asOf) - Date.parse(row.eligibleOn)) / 86_400_000;
+    if (days !== row.ageDays || days <= maxAgeDays || seen.has(row.itemId) || (cursor && key <= cursor)) return false;
+    seen.add(row.itemId);
+    cursor = key;
+  }
+  return next === null || (signals.length === 100 && next === cursor);
+});
+
 export const canReadPortfolioSource=(source:PortfolioSource)=>{
   if (source==='all') return hasRatePermission('commercial.milestone_billing.view') && chargeSources.options.every(canReadChargeReport);
   if (source==='both' || source==='milestone') return hasRatePermission('commercial.milestone_billing.view');
@@ -564,17 +599,7 @@ export const invoiceDrafts = {
         asOf: instant,
         ...(source==='all' ? combinedPortfolioTotals : source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
         baseCurrency: portfolioBaseCurrency.optional(),
-        aging: z.object({
-          asOf: date, maxAgeDays: z.number().int().nonnegative(), after: agingCursor.nullable(), next: agingCursor.nullable(),
-          signals: z.array(z.object({
-            itemId: uuid, itemVersion: z.number().int().positive(),
-            eventId: uuid, eventVersion: z.number().int().positive(),
-            engagementId: id, eligibleOn: date, sourceType: z.string().min(1),
-            currency: z.string(), amount, ageDays: z.number().int().positive(),
-            severity: z.literal('warning'), owner: z.string().min(1),
-            reason: z.string().min(1), action: z.string().min(1),
-          }).strict()).max(100),
-        }).strict().optional(),
+        aging: portfolioAging.optional(),
         exceptionCount: z.number().int().nonnegative(),
       })
       .strict()
@@ -589,6 +614,7 @@ export const invoiceDrafts = {
       !matchesCurrencySelection(parsed.data.baseCurrency, fx)
     )
       return bad();
+    if (parsed.data.aging?.signals.some(row => row.eligibleOn < start || row.eligibleOn > end)) return bad();
     const {baseCurrency, controls, totals} = parsed.data;
     if (baseCurrency) {
       const {available, target, profileId, rates, missingCurrencies} = baseCurrency;

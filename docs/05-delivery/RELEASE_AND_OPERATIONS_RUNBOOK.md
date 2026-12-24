@@ -2781,6 +2781,8 @@ After Finance approves an allowed age, set WORKOS_UNBATCHED_MAX_AGE_DAYS to that
 
 The report and audited CSV include the current page of up to 100 warnings in eligibility-date and register-ID order. Select Next aging page to continue, including when more than 100 items share an eligibility date. Reopen the report if the policy, observation date or scoped evidence changes before export. The signal requires inspection and does not write to the billing register or invoice state.
 
+Check the sign and source before preparing a batch. A negative reversal or adjustment is a credit. Expand a warning to compare the full item and event IDs and versions with the audited CSV. The short item suffix only helps scan the list. The engagement ID appears when the current workspace has no unambiguous label. If the report cannot be confirmed, reload it and check source, sign, eligibility date and page order before retrying export.
+
 ### Billing eligibility reviews
 
 In closure inspection, the **Billing eligibility reviews** section distinguishes pending decisions from reviews whose retained source, policy, owner or named reviewer needs revalidation. Use the milestone acceptance or T&M billing workspace to inspect the review history and follow its cancellation or reissue controls. The latest review for each visible milestone or valuation contributes at most once. Final approvals, rejections and explicit cancellations clear the review count. Project inspection uses the project retained on T&M valuations and the parent engagement's milestones. Review counts require the corresponding source permissions. Application rollback restores the prior inspection view without a database migration.

@@ -1642,6 +1642,8 @@ WOS-RPT-006 and WOS-RPT-007. Contract-charge portfolio export tokens bind the sc
 
 WOS-RPT-004, WOS-RPT-006 and WOS-RPT-007. Portfolio reconciliation identifies scoped registered items that exceed the buyer's UTC aging policy without valid current invoice occupancy. The audited export uses the same evidence and records its threshold and observation date. [Boundary verification](../../tests/billing-reconciliation-boundaries-smoke.mjs) and [contract-charge journey](../../tests/commercial-drafting-journey-browser-smoke.mjs).
 
+WOS-RPT-004, WOS-RPT-006, WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [billing browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks signed aging warnings, keyboard access to versioned evidence at 320 pixels, page navigation and rejection of inconsistent amounts, dates and cursors before export.
+
 ### Retainer and managed-service billing reconciliation
 
 WOS-RPT-007 and WOS-INV-008. The commercial drafting journey follows registered retainer periods, managed-service periods and managed-service units alongside their full-line credits. The engagement report compares pinned source amounts, current and released lines, exports and confirmations using the source's existing billing permission.
