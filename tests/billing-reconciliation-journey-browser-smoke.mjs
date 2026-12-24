@@ -1628,11 +1628,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await failed.count(), 0);
           assert.equal(await reconciliationDownload.isEnabled(), true);
           const eligible = reconciliation.items[0].eligibleOn;
+          assert.equal(await referenceValue('Eligibility date'), eligible);
+          assert.equal(await reconUi.locator('.billing-lineage time').getAttribute('datetime'), eligible);
+          for (const label of ['Eligible from', 'Eligible through']) {
+            const hint = await reconUi.getByLabel(label, {exact: true}).evaluate(input =>
+              document.getElementById(input.getAttribute('aria-describedby'))?.textContent);
+            assert.match(hint, /dates when items became eligible for billing/);
+          }
           await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
           await reconUi.getByLabel('Eligible through', { exact: true }).fill('2000-01-01');
           await reconUi.getByText('Choose an end date on or after the start date.').waitFor();
           const loadPortfolio = reconUi.getByRole('button', { name: 'Load portfolio reconciliation' });
           assert.equal(await loadPortfolio.isDisabled(), true);
+          await reconUi.getByLabel('Eligible from', { exact: true }).fill('2000-01-01');
+          const emptyWait = wait(requester.p, route + '/reconciliation/portfolio');
+          await loadPortfolio.press('Enter');
+          assert.deepEqual((await body(emptyWait)).controls, []);
+          const emptyPeriod = reconUi.getByRole('status').filter({hasText: 'No visible items became eligible'});
+          await emptyPeriod.waitFor();
+          assert.match(await emptyPeriod.innerText(), /eligibility date under Engagement reconciliation/);
+          assert.equal(await referenceValue('Eligibility date'), eligible);
+          await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
+          await emptyPeriod.waitFor({state: 'detached'});
           await reconUi.getByLabel('Eligible through', { exact: true }).fill(eligible);
           const portfolioWait = wait(requester.p, route + '/reconciliation/portfolio');
           await loadPortfolio.click();
