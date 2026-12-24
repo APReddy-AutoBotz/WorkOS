@@ -507,9 +507,11 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                       </select>
                     </label>
                   </div>
-                  {choice && <InvoiceOwnerPicker key={engagementId} engagementId={choice.id}
-                    period={choice.sourceType === 'MANAGED_SERVICE_PERIOD'} owner={owner}
-                    change={setOwner} read={task => run('owners', task)}/>}
+                  {choice && <div key={engagementId}>
+                    <InvoiceOwnerPicker engagementId={choice.id}
+                      period={choice.sourceType === 'MANAGED_SERVICE_PERIOD'} owner={owner}
+                      change={setOwner} read={task => run('owners', task)}/>
+                  </div>}
                   <label className="block">
                     Draft reason
                     <input

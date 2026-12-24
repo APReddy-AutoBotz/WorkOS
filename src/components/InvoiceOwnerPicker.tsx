@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { TerminologyRevision } from '../config/RuntimeTerminology';
 import { invoiceDrafts } from '../services/invoiceDrafts';
 import { isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 import { term } from '../config/terminology';
@@ -6,13 +7,7 @@ import { accountRoleLabels } from './Layout/AccountRoles';
 
 type Page = Awaited<ReturnType<typeof invoiceDrafts.owners>>;
 const linkStyle = 'bg-transparent! text-primary-strong! px-1! text-sm underline underline-offset-4';
-const labels = new Map(Object.entries(accountRoleLabels([])));
-function displayRole(role: string, roles: string[]) {
-  const name = labels.get(role) ?? role;
-  return roles.some(other => other !== role && (labels.get(other) ?? other).toLowerCase() === name.toLowerCase())
-    ? name + ' (' + role + ')' : name;
-}
-export type InvoiceOwner = {id: string; role: string; label?: string};
+export type InvoiceOwner = {id: string; role: string; label?: string; roles?: string[]};
 type Props = {
   engagementId: string;
   period: boolean;
@@ -22,6 +17,13 @@ type Props = {
 };
 
 export function InvoiceOwnerPicker({engagementId, period, owner, change, read}: Props) {
+  useContext(TerminologyRevision);
+  const labels = new Map(Object.entries(accountRoleLabels([])));
+  function displayRole(role: string, roles: string[]) {
+    const name = labels.get(role) ?? role;
+    return roles.some(other => other !== role && (labels.get(other) ?? other).toLowerCase() === name.toLowerCase())
+      ? name + ' (' + role + ')' : name;
+  }
   const [search, setSearch] = useState('');
   const [page, setPage] = useState<Page | null>(null);
   const [cursors, setCursors] = useState<string[]>([]);
@@ -61,7 +63,7 @@ export function InvoiceOwnerPicker({engagementId, period, owner, change, read}: 
       {owner.label ? <div className="flex flex-wrap items-center justify-between gap-2">
         <p ref={selected} tabIndex={-1} className="border-l-4 border-primary pl-3 focus:outline-primary/40">
           <span className="block text-sm font-semibold text-primary-strong">Batch owner</span>
-          <strong className="text-heading">{owner.label}</strong>
+          <strong className="text-heading">{owner.label} · {displayRole(owner.role, owner.roles ?? [])}</strong>
         </p>
         <button type="button" className={linkStyle} onClick={() => choose(null)}>Change owner</button>
       </div> : <div className="billing-fields">
@@ -101,10 +103,10 @@ export function InvoiceOwnerPicker({engagementId, period, owner, change, read}: 
             <span className="flex flex-wrap gap-2">
               {user.roles.map(role => {
                 const title = displayRole(role, user.roles);
-                const label = user.name + ' · ' + user.code + ' · ' + title;
+                const label = user.name + ' · ' + user.code;
                 return <button type="button" key={role} className="bg-primary! hover:bg-primary-strong!"
                   aria-label={'Select ' + title + ' · ' + user.name + ' · ' + user.code}
-                  onClick={() => choose({id: user.id, role, label})}>Select {title}</button>;
+                  onClick={() => choose({id: user.id, role, label, roles: user.roles})}>Select {title}</button>;
               })}
             </span>
           </li>)}
