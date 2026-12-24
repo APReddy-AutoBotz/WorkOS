@@ -23,13 +23,18 @@ async function check(path:string, signal:AbortSignal, valid:(data:Record<string,
   }
 }
 
-async function availability(signal:AbortSignal):Promise<Check> {
-  // A definitive failure on either endpoint takes precedence over a gateway timeout.
+async function availability(controller:AbortController):Promise<Check> {
+  const {signal} = controller;
+  // A refusal settles this pair. Only transient failures need the other result.
+  const stopOnRefusal = (result:Check) => {
+    if (result === 'unavailable') controller.abort();
+    return result;
+  };
   const checks = await Promise.all([
     check('/api/health/ready',signal,ready => ready.status === 'ready' && ready.identityProvider === 'available' &&
-      ready.database === 'connected' && ready.migrations === 'current'),
+      ready.database === 'connected' && ready.migrations === 'current').then(stopOnRefusal),
     check('/api/auth/entra/config',signal,provider => provider.enabled === true && provider.provider === 'entra' &&
-      provider.startUrl === start && provider.redirectUri === window.location.origin + '/api/auth/entra/callback'),
+      provider.startUrl === start && provider.redirectUri === window.location.origin + '/api/auth/entra/callback').then(stopOnRefusal),
   ]);
   if (checks.includes('unavailable')) return 'unavailable';
   return checks.includes('transient') ? 'transient' : 'ready';
@@ -84,7 +89,7 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
     async function probe(index:number) {
       controller = new AbortController();
       timer = window.setTimeout(()=>controller.abort(),8000);
-      const result = await availability(controller.signal);
+      const result = await availability(controller);
       if (!current) return;
       window.clearTimeout(timer);
       if (result === 'transient' && index < retryDelays.length) {

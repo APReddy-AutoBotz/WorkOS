@@ -108,6 +108,8 @@ WOS-ORG-010, WOS-TIM-001, WOS-IAM-005 and WOS-NFR-UX-001/002. [Administration](.
 
 ## Sign-in recovery
 
+WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/005. A definitive refusal from readiness or Microsoft configuration cancels the other pending request. The [compiled browser test](../../tests/production-frontend-browser.mjs) stalls each endpoint in turn and checks cancellation, no automatic retry, no local sign-in and keyboard recovery with a fresh pair. See [sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery).
+
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [bounded recovery procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery) counts earlier timeouts toward the fourth check. The [production browser journey](../../tests/production-frontend-browser.mjs) covers a refusal followed by two timeouts, the minimum gap after three timeouts, the final automatic attempt, early keyboard activation, focus restoration, exhaustion, departure and a disabled provider. Only a verified pair can reveal the sign-in link.
 
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [production sign-in screen](../../src/pages/ProductionLogin.tsx) rechecks both readiness and the identity configuration after a transient gateway failure. The [compiled browser scenarios](../../tests/production-frontend-browser.mjs) cover retry exhaustion, keyboard recovery, narrow screens, late responses, invalid callbacks and absence of automatic authentication.
