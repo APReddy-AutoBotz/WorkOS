@@ -1765,6 +1765,64 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const reloadedEngagement = wait(requester.p, route + '/reconciliation');
           await reconUi.getByRole('button', { name: 'Load billing reconciliation' }).click();
           assert.equal((await body(reloadedEngagement)).reportToken, reconciliation.reportToken);
+          // Make the submitted token stale without changing the report data. Keep the real
+          // authorization, response handling and download path in the journey.
+          const staleExport = async (portfolioView) => {
+            const page = requester.p;
+            const suffix = portfolioView ? '/portfolio/exports' : '/exports';
+            const url = route + '/reconciliation' + suffix;
+            const exportButton = reconUi.getByRole('button', {name: portfolioView
+              ? 'Download audited portfolio CSV' : 'Download audited reconciliation CSV'});
+            const reason = reconUi.getByLabel(portfolioView ? 'Portfolio export reason' : 'Report export reason');
+            await reason.fill('Review current amounts');
+            const downloads = [];
+            const downloaded = file => downloads.push(file);
+            page.on('download', downloaded);
+            const staleToken = intercept => {
+              const payload = intercept.request().postDataJSON();
+              // Preserve the format while ensuring the revision differs from the loaded report.
+              payload.expectedReportToken = payload.expectedReportToken.replace(/^./, first => first === '0' ? '1' : '0');
+              return intercept.continue({postData: JSON.stringify(payload)});
+            };
+            await page.route('**' + url, staleToken, {times:1});
+            const response = wait(page, url, 'POST');
+            await exportButton.click();
+            assert.equal((await body(response, 409)).error.code, 'BILLING_REPORT_STALE');
+            const reload = portfolioView ? loadPortfolio : reconUi.getByRole('button', {name:'Load billing reconciliation'});
+            await reconUi.getByRole('alert').filter({hasText:'Billing records changed'}).waitFor();
+            assert.ok(await reload.evaluate(el => document.activeElement === el));
+            assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 0);
+            assert.equal(await reconUi.locator('.billing-lineage').count(), 0);
+            assert.equal(await reconUi.getByRole('region', {name:'Portfolio reconciliation results'}).count(), 0);
+            assert.equal(await reconUi.getByLabel('Reconciliation engagement').inputValue(), roots.engagement.id);
+            for (const label of ['Eligible from', 'Eligible through']) {
+              assert.equal(await reconUi.getByLabel(label, {exact:true}).inputValue(), eligible);
+            }
+            await page.keyboard.press('Enter');
+            await reason.waitFor();
+            assert.equal(await reason.inputValue(), '');
+            assert.equal(await exportButton.isDisabled(), true);
+            assert.equal(downloads.length, 0);
+            page.off('download', downloaded);
+          };
+          await staleExport(true);
+          const loadEngagement = reconUi.getByRole('button', {name:'Load billing reconciliation'});
+          await loadEngagement.click();
+          await reconUi.getByLabel('Report export reason').waitFor();
+          await staleExport(false);
+          await loadPortfolio.click();
+          await reconUi.getByLabel('Portfolio export reason').waitFor();
+          // A previously recorded request has a different recovery path.
+          await requester.p.route('**' + portfolioExports, intercept => intercept.continue({
+            postData: JSON.stringify({...intercept.request().postDataJSON(), requestId:receipt.requestId}),
+          }), {times:1});
+          await reconUi.getByLabel('Portfolio export reason').fill(command.reason);
+          const recordedAgain = wait(requester.p, portfolioExports, 'POST');
+          await reconUi.getByRole('button', {name:'Download audited portfolio CSV'}).click();
+          assert.equal((await body(recordedAgain, 409)).error.code, 'BILLING_REPORT_ALREADY_RECORDED');
+          await reconUi.getByText(/Check audit history and reload/).waitFor();
+          assert.equal(await reconUi.getByRole('alert').filter({hasText:'Billing records changed'}).count(), 0);
+          assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 2);
           await reconUi.getByLabel('Report export reason').fill('Synthetic reconciled report');
           const reportDownload = requester.p.waitForEvent('download'),
             reportExportWait = wait(requester.p, route + '/reconciliation/exports', 'POST');

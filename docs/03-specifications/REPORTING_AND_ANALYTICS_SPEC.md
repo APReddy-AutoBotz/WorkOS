@@ -183,6 +183,7 @@ Negative cases include:
 - A reversed/superseded register item is excluded from current eligible totals while history remains visible to authorized roles.
 - Final occupying evidence cannot be released or reused.
 - Stale read-model totals fail reconciliation.
+- If the server rejects a reconciliation export because its records changed, clear the portfolio and engagement results together, including export reasons. Keep the selection and dates, announce the change and return keyboard focus to the relevant load button. Require fresh totals and a new reason before an explicit export. An uncertain outcome or a previously recorded request still requires an audit check.
 - Failed adapter delivery does not claim export confirmation.
 - `Exported` or `Billed/Confirmed` cannot trigger a second finance delivery.
 
