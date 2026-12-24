@@ -1,5 +1,17 @@
 # WorkOS Release and Operations Runbook
 
+## Recover an unconfirmed reviewer transfer
+
+In Approvals Inbox, reload the current work approval and read its reassignment history. If the transfer is already recorded or the stage has ended, stop. Otherwise select **Inspect pending stage reviewer**. A reviewer who has regained authority needs no replacement. Only choose a replacement and enter a new reason if the fresh inspection still permits it.
+
+During acceptance, restore the original reviewer’s scope between inspection and save. Verify a conflict, no stale assessment or selection and a fresh inspection by keyboard. Reverting the UI change restores the prior recovery message and stale form. Server decisions and history are unchanged.
+
+## Check a returned work week
+
+Return a week containing work on multiple days. As the employee, open that week in daily mode. Confirm the feedback appears before history. In **Choose a day to review**, use the arrow keys to select a different date. The counts refer to entries with hour shortcuts. Select a shortcut and check focus on the matching hours. Check that **Work date** follows the selection in both directions.
+
+Leave invalid hours on one day and switch dates. Confirm submission stays disabled and returning to that day restores the text. Check that switching dates records no save or decision. Correct the values, resubmit and check both submissions in history. Reverting the frontend restores the previous date picker without changing records, policy or approvals.
+
 ## Check a draft work approval route
 
 Load the policy, then use the saved version as a draft when changing coverage. Search by worker name or code. Search covers loaded workers only. Load further pages to reconcile any outstanding selections. Clear the search and choose **Selected only** to inspect the draft. Review additions, retained workers and removals before recording the version. Investigate unavailable workers before explicitly removing them. Confirm the empty selection only when intentionally disabling staged coverage for future submissions.
