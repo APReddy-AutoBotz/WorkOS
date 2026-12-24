@@ -630,8 +630,15 @@ export const createInvoiceCsvRouter = (o) => {
           replayed: true,
         };
       }
+      // The batch SELECT may have waited for another export. Its snapshot predates
+      // the new artifact, which is stored separately from the locked batch row.
+      const { rows: [current] } = await c.query(
+        'select invoice_batch_governed_state($1) as state',
+        [row.id],
+      );
       if (
         row.state !== 'Approved' ||
+        current.state !== 'Approved' ||
         !review ||
         !review.current ||
         review.id !== d.approvalId ||

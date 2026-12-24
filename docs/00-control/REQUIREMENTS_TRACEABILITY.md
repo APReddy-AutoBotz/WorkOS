@@ -1,5 +1,17 @@
 # WorkOS Requirements Traceability
 
+## Find clients and engagement owners
+
+WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005. The [draft selectors](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#draft-client-and-owner-search) use [bounded results](../../server/modules/commercial-drafting/choices.mjs) and [explicit selections](../../src/components/CommercialChoiceField.tsx). The [service test](../../tests/commercial-drafting-service-smoke.mjs) verifies request ownership and rejects inconsistent pages. The [browser and database journey](../../tests/support/draft-choice-journey.mjs) exercises late choices, repeated names, authorization and persisted links. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-draft-client-and-owner-search).
+
+## Recheck the reviewer after an unconfirmed transfer
+
+WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](../../tests/work-approval-journey-browser-smoke.mjs) restores the original reviewer’s authority before save, checks that stale controls disappear after a conflict and verifies a fresh inspection by keyboard. See the [pending review rules](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#reassign-a-pending-timesheet-reviewer) and [recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-unconfirmed-reviewer-transfer).
+
+## Review a returned work week by day
+
+WOS-TIM-001, WOS-TIM-008 and WOS-NFR-UX-001/002. The [correction flow](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#submission-and-correction) keeps the reviewer's reason and the week's dates together. The [employee and approver journey](../../tests/work-capture-role-journey-browser-smoke.mjs) covers keyboard navigation, empty days, invalid hidden hours, focus and correction history. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-returned-work-week).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).
@@ -275,6 +287,8 @@ WOS-INV-002/003/004/006/008 and WOS-NFR-UX-001/002/003 · [Correction batch acti
 WOS-INV-004/008, WOS-APR-006 and WOS-NFR-UX-001/002/003 · [Invoice correction review](../../src/components/InvoiceCorrectionReview.tsx) requires explicit confirmation before a reversal request, a replacement review or credit registration. The [billing](../../tests/billing-reconciliation-journey-browser-smoke.mjs) and [commercial](../../tests/commercial-drafting-journey-browser-smoke.mjs) journeys check original line evidence, signed credits, cancellation without writes and recovery of a committed replacement. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-corrections).
 
 WOS-INV-004, WOS-INV-008 and WOS-NFR-UX-001/002/003 · [Original charge adjustments](../../src/components/InvoiceLineReversal.tsx) separate preview, request and independent approval. The [commercial journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks exact line and amount, edits without writes, a single request and downstream credit controls. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-charge-adjustments).
+
+WOS-INV-006/007/008 and WOS-NFR-REL-005 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · [CSV export](../../server/modules/invoice-export/router.mjs) rechecks approval state after locking. The [PostgreSQL regression](../../tests/invoice-billing-confirmation-postgres-smoke.mjs) queues distinct requests and an exact replay. The [Finance journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies read-only recovery of the retained CSV and attestation after a conflict. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-interrupted-invoice-export-inspection).
 
 WOS-INV-006, WOS-INV-007 and WOS-NFR-UX-001/002/003 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · [Invoice billing confirmation](../../src/components/InvoiceBillingConfirmation.tsx) binds the evidence entry to one inspection. The [browser journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) checks reselection, changed details, withheld writes and original receipt recovery. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-attestation).
 

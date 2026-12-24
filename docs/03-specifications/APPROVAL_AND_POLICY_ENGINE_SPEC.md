@@ -212,6 +212,8 @@ The worker retains the correlation ID, provider outcome and scheduled retry. An 
 
 ## Reassign a pending timesheet reviewer
 
+Sending a reassignment retires the displayed assessment, replacement choice and reason. If the result is unconfirmed, the administrator must inspect the pending reviewer again. The interface must not imply that the previous reviewer still lacks authority or that the transfer succeeded or failed. A new attempt requires a fresh eligible choice and reason.
+
 An independent scoped Admin with permission to manage approval configuration can reassign the current governed timesheet stage when its named reviewer loses current decision authority. Select an eligible account with the same held role and direct authority over this source. The replacement must be independent of the requester and worker. It cannot be the administrator performing the reassignment, a reviewer named at another stage or an earlier decision actor.
 
 The command checks the inspected source, stage, prior assignment and reporting periods. It retains the previous and replacement reviewers with the actor, reason and operation, and records the replacement’s required in-app handoff in the same transaction as the audit. Earlier decisions, the approved policy, original notice history and current stage deadline remain available. Prospective delegation stays bound to the original named reviewer. A later reinstatement of the previous account’s access leaves the replacement as the named reviewer. Invoice reviews continue through their source-specific withdrawal and replacement controls.
