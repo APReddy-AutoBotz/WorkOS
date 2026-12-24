@@ -721,6 +721,8 @@ WOS-COM-008 and WOS-INV-001 — The milestone browser and PostgreSQL journey ver
 
 WOS-COM-003 and WOS-INV-001 — T&M billing preparers and reviewers can inspect a retained valuation’s work, rate and commercial references. The PostgreSQL browser journey checks both views against the scoped source response and verifies that switching snapshots clears the review draft.
 
+WOS-INV-001, WOS-NFR-PRV-002 and WOS-NFR-OBS-005 — The [T&M register journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) checks that a failed refresh, interrupted next page or withdrawal of billing access clears the prior amount. [Reloading the register](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-the-tm-approved-unbilled-register) starts at page one using reads only.
+
 WOS-COM-008 and WOS-INV-001 — Milestone review cancellation checks the inspected decision sequence. The real browser and PostgreSQL journey verifies stale-stage refusal, current-stage cancellation, read-only recovery and approved-unbilled register totals.
 
 WOS-COM-001, WOS-COM-002 and WOS-COM-014 — Rate review cancellations are bound to the inspected stage. The browser journey verifies that an obsolete cancellation cannot interrupt subsequent approval and adoption.

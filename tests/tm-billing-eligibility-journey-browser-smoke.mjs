@@ -550,10 +550,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           },
           { times: 1 },
         );
+        const empty = wait(p, b + '/register');
+        await ui.getByRole('button', { name: 'Load approved-unbilled register' }).click();
+        assert.deepEqual((await body(empty)).items, []);
+        await ui.getByText('No visible available items.').waitFor();
         await ui.getByRole('button', { name: 'Request billing review', exact: true }).click();
         await acceptedOnce;
         const review = accepted.approval;
         await ui.getByText(/may still be in flight/).waitFor();
+        assert.equal(await ui.getByRole('region', { name: 'Approved-unbilled register' }).count(), 0);
         const receipt = wait(p, b + '/receipts/request/' + review.requestId);
         await ui.getByRole('button', { name: 'Read original billing receipt', exact: true }).click();
         assert.equal((await body(receipt)).approval.id, review.id);
@@ -627,6 +632,66 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .getByRole('region', { name: 'Approved-unbilled register', exact: true })
           .getByText(/USD 80.0000/)
           .waitFor();
+        const { p: page, ui: billing } = last.actor;
+        const register = billing.getByRole('region', { name: 'Approved-unbilled register', exact: true });
+        const refresh = billing.getByRole('button', { name: 'Load approved-unbilled register', exact: true });
+        const registerPath = b + '/register';
+        const calls = [];
+        page.on('request', (req) => {
+          const path = new URL(req.url()).pathname;
+          if (path.startsWith(b + '/')) calls.push([req.method(), path]);
+        });
+        const reload = async (status = 200) => {
+          const response = wait(page, registerPath);
+          await refresh.press('Enter');
+          return body(response, status);
+        };
+        const recovered = async () => {
+          assert.equal((await reload()).items[0].id, rr.items[0].id);
+          await register.getByText(/USD 80.0000/).waitFor();
+          assert.equal(await billing.getByText(/could not load|access changed/i).count(), 0);
+        };
+        const unavailable = async () => {
+          await billing.getByText(/could not load the approved-unbilled register/i).waitFor();
+          assert.equal(await register.count(), 0);
+          assert.equal(await billing.getByText(/no visible available items|original receipt/i).count(), 0);
+        };
+        await page.route('**' + registerPath, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+        await reload(503);
+        await billing.getByRole('status').first().waitFor();
+        assert.equal(await register.count(), 0, 'A failed refresh must remove the old Finance result');
+        await unavailable();
+        await recovered();
+
+        // Exercise a later page failure with the original, server-validated first item.
+        await page.route('**' + registerPath, (route) =>
+          route.fulfill({ json: { ...rr, nextAfter: rr.items[0].id } }), { times: 1 });
+        await reload();
+        const next = billing.getByRole('button', { name: 'More approved-unbilled items' });
+        await page.route('**' + registerPath + '?after=*', (route) => route.abort('failed'), { times: 1 });
+        await next.click();
+        await unavailable();
+        assert.equal(await next.count(), 0);
+        await recovered();
+
+        const setRead = async (enabled) => {
+          const changed = await pool.query(
+            "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.tm_billing.view'",
+            [enabled],
+          );
+          assert.equal(changed.rowCount, 1);
+        };
+        await setRead(false);
+        try {
+          await reload(403);
+          await billing.getByText(/Billing access changed/).waitFor();
+          assert.equal(await register.count(), 0);
+          assert.equal(await billing.getByText(/USD 80.0000/).count(), 0);
+        } finally {
+          await setRead(true);
+        }
+        await recovered();
+        assert.deepEqual(calls, Array.from({ length: 7 }, () => ['GET', registerPath]));
         await last.actor.p.evaluate(() =>
           window.dispatchEvent(new Event('workos:organization-scope-switch-requested')),
         );
