@@ -46,6 +46,10 @@ For an authorized export, reconcile the CSV against all current matches for the 
 
 ## Portfolio controls on narrow screens
 
+Deploy the API before the frontend. Older readers omit the optional summary parameter. Roll back the frontend first if necessary. No migration or grant is required.
+
+Check gross charges, signed credits and net by source and currency. An equal credit and charge should remain visible even when the net is zero. A reservation does not imply confirmation. Manual confirmation does not establish payment. Open **Control totals and register states** to inspect the evidence. Exceptions open the controls automatically and suppress the balance summary.
+
 In **Billing reconciliation**, load the portfolio for the eligible dates and sources. In a narrow panel, read each control with its native amount and observed count. For combined reports, match the source and currency before comparing counts. Expected counts, exceptions and base equivalents appear where supplied. The same lines can appear at multiple stages. Do not sum the control rows.
 
 Select **Use wide table** to compare columns. With a keyboard, press Space on the checkbox, then Tab to the table and use the arrow keys to scroll. Changing the view keeps the inspected data and requires no new export. Review effective report export permissions, including role defaults, before assigning commercial views. Rolling back the frontend restores the scrolling table without changing stored evidence or permissions.

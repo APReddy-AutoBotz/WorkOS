@@ -387,13 +387,14 @@ const balanceFields = {
   gross: balanceAmount, adjustments: balanceAmount, net: balanceAmount,
 };
 const count=z.number().int().nonnegative();
-const chargeBalance=z.object({...balanceFields,charges:count}).strict().refine(row => {
+function matchesSignedAmounts(row: {gross:string; adjustments:string; net:string; charges:number; credits:number}) {
   if (![row.gross,row.adjustments,row.net].every(value => balanceAmount.safeParse(value).success)) return false;
   const gross = balanceUnits(row.gross), credits = balanceUnits(row.adjustments);
   return row.charges + row.credits > 0 && gross >= 0n && credits <= 0n &&
     (row.charges === 0) === (gross === 0n) && (row.credits === 0) === (credits === 0n) &&
     gross + credits === balanceUnits(row.net);
-});
+}
+const chargeBalance=z.object({...balanceFields,charges:count}).strict().refine(matchesSignedAmounts);
 const fixedFeeBalance=z.object({...balanceFields,installments:count}).strict()
   .transform(({installments,...row})=>({...row,charges:installments})).pipe(chargeBalance);
 export type FixedFeeBalance=z.input<typeof fixedFeeBalance>;
@@ -448,6 +449,40 @@ const combinedPortfolioTotals = {
     chargePortfolioTotals.totals.element.safeExtend({billingSource:chargeSources}),
   ])),
 };
+const portfolioBalance = z.object({
+  billingSource: portfolioSource.exclude(['all']),
+  currency: balanceFields.currency,
+  charges: count,
+  credits: count,
+  gross: balanceAmount,
+  adjustments: balanceAmount,
+  net: balanceAmount,
+}).strict();
+
+// Check the server's projection against the inspected register states. Never
+// derive a missing charge or credit split from occupancy or FX controls.
+function matchesPortfolioBalances(
+  source: PortfolioSource,
+  summary: z.infer<typeof portfolioBalance>[],
+  totals: {billingSource?: string; currency: string; lineCount: number; amount: string}[],
+) {
+  const states = new Map<string, {items: number; net: bigint}>();
+  for (const row of totals) {
+    const key = (row.billingSource ?? source) + '/' + row.currency;
+    const state = states.get(key) ?? {items: 0, net: 0n};
+    state.items += row.lineCount;
+    state.net += balanceUnits(row.amount);
+    states.set(key, state);
+  }
+  for (const {billingSource, ...row} of summary) {
+    const key = billingSource + '/' + row.currency;
+    const state = states.get(key);
+    if (!state || !matchesSignedAmounts(row) ||
+      row.charges + row.credits !== state.items || balanceUnits(row.net) !== state.net) return false;
+    states.delete(key);
+  }
+  return states.size === 0;
+}
 const portfolioCurrencyFields = {
   fxRateOn: date,
   fxPrecision: z.enum(['0', '1', '2', '3', '4']),
@@ -549,7 +584,7 @@ export const invoiceDrafts = {
       return bad();
     const raw = await call(
       'GET',
-      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',...(agingAfter ? {agingAfter} : {}),...fx}),
+      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',summary:'true',...(agingAfter ? {agingAfter} : {}),...fx}),
       c,
       'view',
     );
@@ -561,6 +596,7 @@ export const invoiceDrafts = {
         start: date,
         end: date,
         source: portfolioSource,
+        summary: z.array(portfolioBalance),
         asOf: instant,
         ...(source==='all' ? combinedPortfolioTotals : source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
         baseCurrency: portfolioBaseCurrency.optional(),
@@ -585,6 +621,7 @@ export const invoiceDrafts = {
       parsed.data.start !== start ||
       parsed.data.end !== end ||
       parsed.data.source !== source ||
+      !matchesPortfolioBalances(source, parsed.data.summary, parsed.data.totals) ||
       (parsed.data.aging?.after ?? null) !== (agingAfter ?? null) ||
       !matchesCurrencySelection(parsed.data.baseCurrency, fx)
     )

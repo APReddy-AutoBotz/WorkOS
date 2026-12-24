@@ -1739,6 +1739,10 @@ const verifyCommercialDrafting = async reversalScenario => {
               await report.getByLabel('Eligible through').fill(filters.end);
               await report.getByLabel('Portfolio sources').selectOption(filters.source);
               await report.getByRole('button', {name: 'Load portfolio reconciliation'}).click();
+              const balances = report.getByRole('list', {name:'Billing by source and currency'});
+              await balances.getByText('2 of 2 manually confirmed').waitFor();
+              await balances.getByText(a.currency + ' 0.00', {exact:true}).waitFor();
+              await report.getByText('Control totals and register states', {exact:true}).click();
               const row = report.getByRole('table', {name: 'Portfolio billing control totals'}).getByRole('row')
                 .filter({has: viewer.page.getByRole('rowheader', {name: 'confirmed line', exact: true})});
               await row.waitFor();
@@ -1784,6 +1788,9 @@ const verifyCommercialDrafting = async reversalScenario => {
           await report.getByLabel('Portfolio sources').selectOption(reportPath);
           await report.getByRole('button',{name:'Load portfolio reconciliation'}).click();
           const summary=report.getByRole('region',{name:'Portfolio reconciliation results'});
+          await summary.getByText('Control totals and register states',{exact:true}).click();
+          assert.deepEqual(await summary.getByRole('list',{name:'Billing by source and currency'}).locator('dd').allTextContents(),
+            [displayed,'-'+displayed,a.currency+' 0.00']);
           const portfolioConfirmed=summary.getByRole('row').filter({hasText:'confirmed line'});
           await portfolioConfirmed.waitFor();
           assert.deepEqual(await portfolioConfirmed.getByRole('cell').allTextContents(),[a.currency,'2','2','0.00','0']);

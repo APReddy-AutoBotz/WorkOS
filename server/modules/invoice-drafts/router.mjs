@@ -11,7 +11,7 @@ import {
 import { readChargeBalances, readChargeControls, readChargeUnbatchedAging } from './charge-reconciliation.mjs';
 import {unbatchedAgingPolicy} from './unbatched-aging.mjs';
 import {addPortfolioBaseCurrency, portfolioCurrencyInput, validPortfolioCurrencyInput} from './reconciliation-base-currency.mjs';
-import { combinePortfolioReconciliation, readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
+import { combinePortfolioReconciliation, portfolioSummary, readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
 import { milestoneBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { assertDraftSourceAccess } from './source-access.mjs';
 import { Router } from 'express';
@@ -517,7 +517,10 @@ export const createInvoiceDraftRouter = (o) => {
     const asOf=(await c.query('select transaction_timestamp() as stamp')).rows[0].stamp;
     const lineage=checks.map(({currency,boundary,lineage_hash})=>[currency,boundary,lineage_hash]);
     const reportToken=includeToken ? capacityHash(capacityCanonical({scope:reportScope(r),...report,lineage})) : undefined;
-    return {...report,asOf,...(reportToken ? {reportToken} : {})};
+    // Summary is a display projection. The existing CSV and its token stay unchanged.
+    const summary = filters.summary ? portfolioSummary() : null;
+    if (summary) for (const row of totals) summary.add(row);
+    return {...report,asOf,...(summary ? {summary:summary.rows(path)} : {}),...(reportToken ? {reportToken} : {})};
   };
   const portfolioReport = async (c,r,filters,includeToken) => {
     const policy=await unbatchedAgingPolicy(c,o.unbatchedMaxAgeDays,filters.agingAfter);
@@ -538,6 +541,7 @@ export const createInvoiceDraftRouter = (o) => {
         z
           .object({
             ...portfolioFilters,
+            summary: z.literal('true').optional(),
             forExport: z.literal('true').optional(),
           })
           .strict()

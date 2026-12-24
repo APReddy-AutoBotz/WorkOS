@@ -27,6 +27,37 @@ const Evidence = ({ label, children }: { label: string; children: ReactNode }) =
 
 const stateLabel = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
+type Portfolio = Awaited<ReturnType<typeof invoiceDrafts.portfolio>>;
+function PortfolioBalances({report}: {report: Portfolio}) {
+  if (!report.summary.length || report.exceptionCount) return null;
+  return (
+    <ul className="portfolio-balances" aria-label="Billing by source and currency">
+      {report.summary.map(row => {
+        const source = row.billingSource === 'both'
+          ? 'Time and materials and accepted milestones' : billingSourceLabel[row.billingSource];
+        const confirmed = report.controls.find(control =>
+          ('billingSource' in control ? control.billingSource : report.source) === row.billingSource &&
+          control.currency === row.currency &&
+          (control.boundary === 'MANUALLY_CONFIRMED_LINE' || control.boundary === 'Confirmed line')
+        )?.lineCount ?? 0;
+        return (
+          <li key={row.billingSource + '/' + row.currency}>
+            <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h4 className="font-semibold text-heading">{source} · {row.currency}</h4>
+              <span className="text-xs">{confirmed} of {row.charges + row.credits} manually confirmed</span>
+            </header>
+            <dl>
+              <div><dt>Gross charges · {row.charges}</dt><dd>{formatNativeAmount(row.currency, row.gross)}</dd></div>
+              <div><dt>Credits · {row.credits}</dt><dd>{formatNativeAmount(row.currency, row.adjustments)}</dd></div>
+              <div><dt>Net billing</dt><dd>{row.currency} {formatNativeAmount(row.currency, row.net)}</dd></div>
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const [engagement, setEngagement] = useState('');
   const selected=choices.find(choice=>(choice.selectionId ?? choice.id)===engagement);
@@ -37,7 +68,6 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
   const [reason, setReason] = useState('');
   const [portfolioReason, setPortfolioReason] = useState('');
   const [busy, setBusy] = useState(false);
-  type Portfolio = Awaited<ReturnType<typeof invoiceDrafts.portfolio>>;
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [start, setStart] = useState(''),
     [end, setEnd] = useState('');
@@ -284,6 +314,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                 As of {portfolio.asOf}. Control exceptions: {portfolio.exceptionCount}.
               </p>
               {portfolio.source==='all' && <p>All six billing sources. Control totals are grouped by source and currency.</p>}
+              <PortfolioBalances report={portfolio} />
               {baseCurrency && (
                 <section aria-label="Organization base currency comparison" className="space-y-2">
                   <h4>Organization base currency comparison</h4>
@@ -340,7 +371,9 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               {portfolio.controls.length === 0 ? (
                 <p>No visible eligibility events in this period.</p>
               ) : (
-                <>
+                <details className="portfolio-evidence" open={portfolio.exceptionCount > 0}>
+                  <summary>Control totals and register states</summary>
+                  <p className="mb-3">Reserved items belong to an invoice batch. Manual confirmation records billing, not payment.</p>
                   <div className="portfolio-controls">
                     <label className="portfolio-wide">
                       <input type="checkbox" /> Use wide table
@@ -404,13 +437,13 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                         const billingSource = 'billingSource' in x ? x.billingSource : null;
                         return <li key={`${billingSource}/${x.currency}/${x.status}`}>
                           <strong>{x.currency} {formatNativeAmount(x.currency, x.amount)}</strong>
-                          {billingSource && `${billingSourceLabel[billingSource]} · `}{stateLabel(x.status)} · {x.lineCount} {x.lineCount === 1 ? 'item' : 'items'}
+                          {billingSource && `${billingSourceLabel[billingSource]} · `}{x.status === 'OCCUPIED' ? 'reserved in a batch' : stateLabel(x.status)} · {x.lineCount} {x.lineCount === 1 ? 'item' : 'items'}
                           {baseCurrency?.available && <span className="block">{baseCurrency.target} equivalent {baseCurrency.totals[index]}</span>}
                         </li>;
                       })}
                     </ul>
                   )}
-                </>
+                </details>
               )}
               {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">

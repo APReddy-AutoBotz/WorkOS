@@ -1639,6 +1639,18 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const portfolio = await body(portfolioWait);
           assert.deepEqual(portfolio.controls, reconciliation.controls);
           assert.deepEqual(portfolio.totals, reconciliation.totals);
+          assert.deepEqual(portfolio.summary, [
+            {billingSource:'time_and_materials', currency:'USD', charges:1, credits:0, gross:'80', adjustments:'0', net:'80'},
+          ]);
+          const balance = reconUi.getByRole('list', {name: 'Billing by source and currency'});
+          await balance.waitFor();
+          assert.ok(portfolio.summary.length > 0);
+          assert.equal(await balance.getByRole('listitem').count(), portfolio.summary.length);
+          assert.match(await balance.innerText(), /manually confirmed/);
+          const disclosure = reconUi.getByText('Control totals and register states', {exact:true});
+          assert.equal(await disclosure.evaluate(el => el.parentElement.open), false);
+          await disclosure.focus();
+          await requester.p.keyboard.press('Enter');
           await reconUi.getByRole('rowheader', { name: 'manually confirmed line' }).waitFor();
           const desktop = requester.p.viewportSize();
           const totalsPane = reconUi.getByRole('region', {name: 'Portfolio control table'});
@@ -1672,7 +1684,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               assert.ok(await totalsPane.isVisible() && !await compact.isVisible() && !await wide.isVisible());
             }
           }
-          await loadPortfolio.focus();
+          await disclosure.focus();
           await requester.p.keyboard.press('Tab');
           assert.ok(await wide.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'));
           await requester.p.keyboard.press('Space');
@@ -1693,6 +1705,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             '/reconciliation/portfolio?' +
             new URLSearchParams({ start: eligible, end: eligible, source: 'time_and_materials' });
           assert.equal((await request(portfolioPath, { identity: ids.reader })).status, 403);
+          assert.equal((await request(portfolioPath+'&summary=true', {identity:ids.reader})).status,403);
+          const legacy = await request(portfolioPath+'&forExport=true', {identity:ids.requester});
+          assert.equal(legacy.status, 200);
+          assert.equal(legacy.body.summary, undefined);
+          assert.equal(legacy.body.reportToken, portfolio.reportToken);
           assert.equal(
             (await request(portfolioPath.replace('time_and_materials', 'both'), { identity: ids.requester }))
               .status,
