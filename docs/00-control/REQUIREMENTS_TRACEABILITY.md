@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Recheck the reviewer after an unconfirmed transfer
+
+WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](../../tests/work-approval-journey-browser-smoke.mjs) restores the original reviewer’s authority before save, checks that stale controls disappear after a conflict and verifies a fresh inspection by keyboard. See the [pending review rules](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#reassign-a-pending-timesheet-reviewer) and [recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-unconfirmed-reviewer-transfer).
+
 ## Review a returned work week by day
 
 WOS-TIM-001, WOS-TIM-008 and WOS-NFR-UX-001/002. The [correction flow](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#submission-and-correction) keeps the reviewer's reason and the week's dates together. The [employee and approver journey](../../tests/work-capture-role-journey-browser-smoke.mjs) covers keyboard navigation, empty days, invalid hidden hours, focus and correction history. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-returned-work-week).
