@@ -86,6 +86,10 @@ WOS-RPT-006/007, WOS-INV-003 and WOS-NFR-UX-001/002. [Billing reconciliation](..
 
 WOS-COM-006/014, WOS-APR-003, WOS-NFR-OBS-005 and WOS-NFR-UX-005. The [validator access check](../../server/modules/commercial-drafting/policy-validation.mjs) runs after scope, replay and revision checks, before publishing a candidate approval or valuation policy. The [approval](../../tests/commercial-approval-sql-smoke.mjs) and [valuation](../../tests/governed-tm-sql-smoke.mjs) PostgreSQL suites remove each required execution privilege individually and verify recovery. Browser journeys cover [rate approval](../../tests/commercial-approval-journey-browser-smoke.mjs), [direct valuation](../../tests/governed-tm-journey-browser-smoke.mjs) and [reviewed publication](../../tests/tm-valuation-policy-review-browser-smoke.mjs). See [operator recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-policy-setup-failures).
 
+## Time and materials invoice selection
+
+WOS-INV-001/002/003 and WOS-NFR-UX-001/002/005. The [draft workspace](../../src/components/InvoiceDraftWorkspace.tsx) shows matching entries with both dates, amount and expandable source references. The [invoice journey](../../tests/invoice-draft-journey-browser-smoke.mjs) checks mismatched clients and dates, a later page, keyboard access, selection reset, reservation and the empty register. See [draft preparation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
+
 ## Invoice draft read recovery
 
 WOS-INV-001/002, WOS-IAM-005, WOS-NFR-REL-005 and WOS-NFR-UX-001/005. [Invoice draft review](../../src/components/InvoiceDraftWorkspace.tsx) distinguishes an empty scope, failed reads, unavailable drafts and uncertain writes. The [browser journey](../../tests/invoice-draft-journey-browser-smoke.mjs) exercises register and receipt outages, lost access, a missing draft, manual reload and exactly one retained creation. See the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#invoice-draft-read-recovery).

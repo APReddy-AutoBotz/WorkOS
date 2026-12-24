@@ -887,6 +887,24 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await ui.getByText('The original request was confirmed by a read-only receipt. Reload.').waitFor();
         assert.equal((await pool.query('select count(*)::int n from invoice_draft_batches')).rows[0].n, 1);
         let post;
+        // Put the actual eligible item on a second page behind unrelated register entries.
+        const cursor = randomUUID();
+        let secondPage;
+        await p.route('**' + b + '/register', async intercepted => {
+          const response = await intercepted.fetch();
+          secondPage = await response.json();
+          const [actual] = secondPage.items;
+          assert.equal(actual.id, item.id);
+          const outside = {
+            ...actual, id: cursor,
+            evidence: {...actual.evidence, workDate: shift(created.batch.periodStart, -1)},
+          };
+          await intercepted.fulfill({response, json: {...secondPage, nextAfter: cursor, items: [
+            {...actual, id: randomUUID(), clientId: 'other-client'}, outside,
+          ]}});
+        }, {times: 1});
+        await p.route('**' + b + '/register?after=' + cursor, intercepted =>
+          intercepted.fulfill({json: secondPage}), {times: 1});
         await load();
         const createDraft = ui.getByRole('button', { name: 'Create invoice Draft' });
         const draftConfirmation = ui.getByLabel('Confirm the displayed client, contract and currency');
@@ -901,6 +919,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         let read = wait(route + '/batches/' + created.batch.id);
         await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
         await body(read);
+        const availablePicker = ui.getByLabel('Available invoice item');
+        await ui.getByText(/No matching items loaded yet/).waitFor();
+        assert.equal(await availablePicker.locator('option').count(), 1);
+        await ui.getByRole('button', {name: 'More available items', exact: true}).press('Enter');
+        const option = availablePicker.locator('option').nth(1);
+        await option.waitFor({state: 'attached'});
+        assert.equal(await availablePicker.locator('option').count(), 2);
+        assert.equal(await option.getAttribute('value'), item.id);
+        assert.ok((await option.innerText()).includes('Work ' + item.evidence.workDate));
+        assert.ok((await option.innerText()).includes('Eligible ' + item.eligibleOn));
         const cancelReason = ui.getByLabel('Invoice cancellation reason');
         const review = ui.getByRole('button', { name: 'Review cancellation' });
         const dialog = ui.getByRole('dialog', { name: 'Review invoice cancellation' });
@@ -919,9 +947,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert(await review.evaluate(el => document.activeElement === el));
         await ui.getByLabel('Available invoice item').selectOption(item.id);
         const itemReason = ui.getByLabel('Invoice item reason');
+        const references = ui.getByText('Item references', {exact: true});
+        await references.press('Enter');
+        await ui.getByText('Item ' + item.id + ' version 1 · Event ' + item.eventId).waitFor();
+        await ui.getByText('Submission ' + item.evidence.submissionId + ' · Snapshot ' + item.snapshotId).waitFor();
         const reserve = ui.getByRole('button', { name: 'Reserve selected whole item' });
         await itemReason.fill('First selection');
         await ui.getByLabel('Available invoice item').selectOption('');
+        assert.equal(await references.count(), 0);
         assert.equal(await itemReason.inputValue(), '');
         assert.ok(await reserve.isDisabled());
         await ui.getByLabel('Available invoice item').selectOption(item.id);
@@ -945,6 +978,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         let detail = await body(read);
         assert.equal(detail.lines[0].id, line.line.id);
         await ui.getByText(/Retained lines 1/).waitFor();
+        await ui.getByText('No available time entries match this draft and its period.').waitFor();
         await ui.getByText('Supporting evidence', { exact: true }).click();
         assert.equal(await ui.getByLabel('Invoice draft reason').inputValue(), 'Another draft in progress');
         assert.equal(await itemReason.inputValue(), '');

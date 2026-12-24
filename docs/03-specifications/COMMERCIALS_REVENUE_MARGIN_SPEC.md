@@ -124,6 +124,8 @@ A raw work entry, commercial snapshot, milestone, fixed-fee schedule, retainer e
 
 ## Invoice readiness
 
+For time and materials, list only loaded register items matching the inspected draft's client, contract, engagement, currency and selected period basis. Distinguish the work date from the eligibility date. Show the amount and keep the full source references available before reservation. The list position is for orientation only. The server validates the selected item and version at reservation.
+
 Finance users query the approved-unbilled register and create batches by client, legal entity, engagement, period and currency. Every invoice-ready line references exactly one approved-unbilled-item version and, through it, exactly one billing-eligibility-event version and source version.
 
 WorkOS v1 does not split one approved-unbilled-item version across multiple invoice-ready lines. A separately billable portion must originate upstream as a distinct authorized/versioned eligibility event and approved-unbilled item with reconciled source and control totals.
