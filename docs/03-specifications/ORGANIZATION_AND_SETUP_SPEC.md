@@ -82,6 +82,10 @@ An in-app route change while the business rules form has unsaved edits, a pendin
 
 A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
 
+### Overlapping reporting periods
+
+Inspection explains valuation restrictions for the selected date. A weekly period must cover that date. Any covering weekly, monthly or fiscal period in Planned, Financially Locked or Closed blocks valuation. The reopening review identifies restrictions that would remain after changing only the selected period to Approval Closed. Work entry and approval decisions stay closed in that period. The preview uses inspected data and confirmed changes. It cannot authorize valuation or predict coverage for other dates.
+
 ### Financial period departure
 
 Administration uses one departure decision for business rules and financial periods. An unsent transition reason, pending lock, reopening or closure, and an unresolved period comparison request a native browser exit warning and an in-app review before leaving the page. The period confirmation remains the only dialog during transition review. Section links stay on the same page. Choosing to stay keeps the reason or comparison. Leaving clears local information without submitting, cancelling or retrying a transition.
