@@ -11,6 +11,20 @@ Use the [PR #931 checkpoint](../00-control/IMPLEMENTATION_STATUS.md#enterprise-p
 | WOS-INV-002/003/005, WOS-COM-015 | Before and after [migration 244](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility), compare retained milestone lines and withdraw access between reads. | An old access decision survives the next read, or retained evidence or totals change. |
 | WOS-INV-006/007/008 | Interrupt an [invoice CSV response](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-interrupted-invoice-export-inspection). Match the original batch, request and artifact against the audit history. | A receipt lookup submits another export, or the original outcome remains unknown. |
 
+### Session recovery across tabs
+
+For WOS-IAM-005/008/009 and WOS-NFR-SEC-003, open the employee workspace twice in one browser session. Sign in as the same employee in a separate browser profile. Establish the expected workspace in all three tabs. Use synthetic accounts on a protected copy. Record status codes and whether each tab retains a profile, token or workspace selection. Never collect the values.
+
+| Change | Check the second tab after reloading | Independent check |
+| --- | --- | --- |
+| Sign out in the first tab | Confirm sign-in is required and the old workspace is closed. | The separate session should still work. |
+| Withdraw the only active role mapping | Expect a refused workspace read (403). Keep the workspace closed. | Check that an unaffected manager can still work. Reinstating a mapping can restore access for a still-valid session. |
+| Explicitly revoke the employee’s sessions | Expect a refused read (401) or an earlier return to sign-in. Check that no old profile, token or selection survives. | Restoring account eligibility must not revive the revoked session. Start a fresh sign-in. |
+
+Repeat with a fresh session for each case. Verify that reload sends no business writes or automatic identity-provider redirects. Record what was visible before reloading separately. A successful reload check cannot establish immediate removal from an idle screen.
+
+**Observed on the integrated #931 build.** In isolated Chromium the workspace closed after each refused read. Following sign-out and explicit revocation the tab still held its cached user profile after returning to sign-in. The token was gone. Keep shared-device handover open until the profile is cleared too. Close all application tabs before handing over a device. Revoke the employee’s sessions when complete withdrawal is required.
+
 ### Commercial alert recovery
 
 For WOS-INT-002, compare the [approved list](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list) with the [stored inventory](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) in each legal entity. Include expired, unused orders. Substitution can leave the total count unchanged. Record mismatches in both directions and check each required recipient separately.
