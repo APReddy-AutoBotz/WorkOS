@@ -214,8 +214,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           const toggle=details.locator('summary');
           if (enabled) {
             await button('Day').click();
-            await entries.getByText('Courtesy follow-up',{exact:true}).waitFor();
-            for (const hours of ['1.25h','2h','0.75h']) await entries.getByText(hours,{exact:true}).waitFor();
+            // Collapsed week details retain a second copy of each note and amount.
+            for (const value of ['Courtesy follow-up','1.25h','2h','0.75h']) {
+              await entries.getByText(value,{exact:true}).filter({visible:true}).waitFor();
+            }
             assert.equal(await entries.locator('input,select,textarea').count(),0);
             await button('Week').click();
           }
