@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {type ReactElement, useEffect, useRef, useState} from 'react';
 import {MessageSquare, Plus, Trash2} from 'lucide-react';
 import {sumHours} from '../../shared/work-hours.mjs';
 import {captureCellHours, captureCellPresent} from '../services/workCaptureGrid';
@@ -23,7 +23,7 @@ type Props = {
   details: (button: HTMLButtonElement,id:string,day:number) => void;
   remove: (id:string,day:number) => void; change: (id:string,day:number,value:string) => void;
   apply: (entry:TimeAddition) => void; selectDay: (day:number) => void;
-  invalid: boolean; editable: boolean; reviewable: boolean; reviewConflict: boolean; advanced: () => void;
+  invalid: boolean; editable: boolean; reviewable: boolean; reviewConflict: boolean; weekDetails: ReactElement | null; advanced: () => void;
 };
 
 function ReviewWeek({labels,totals,total,confirm,close}:{
@@ -69,6 +69,7 @@ export function WorklogEntries(p:Props) {
   }
   const lines = [...groups.values()].flat();
   const cell = ({day,row,hours,name}:Cell) => {
+    if (p.weekDetails) return <strong className="text-heading tabular-nums [overflow-wrap:anywhere]">{hours}h</strong>;
     const id = row.id+':'+day;
     const saved = row.sourceIdentityRecorded?.[day];
     const more = row.remarks[day] || row.workReferences?.[day] || row.evidenceUrls?.[day];
@@ -123,14 +124,21 @@ export function WorklogEntries(p:Props) {
         onClick={()=>setAdding({days:p.days})}><Plus size={16}/>Add time</button>}
     </div>
     {!lines.length ? <p className="border-t border-border-light px-4 py-6">No time recorded for this {daily?'day':'week'}.</p> :
-      daily ? lines.map(([c])=><div key={c.row.id} className="flex flex-wrap items-center gap-4 border-t border-border-light p-4">
+      daily ? lines.map(([c])=>p.weekDetails ?
+        <div key={c.row.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 border-t border-border-light p-4 [overflow-wrap:anywhere]">
+          <div className="min-w-0 flex-[1_1_9rem]">{title(c)}</div>
+          {cell(c)}
+          {c.row.remarks[c.day] && <p className="w-full whitespace-pre-wrap">{c.row.remarks[c.day]}</p>}
+          {c.row.workReferences?.[c.day] && <p className="w-full text-xs">{c.row.workReferences[c.day]}</p>}
+        </div> :
+      <div key={c.row.id} className="flex flex-wrap items-center gap-4 border-t border-border-light p-4">
         <div className="min-w-0 flex-[1_1_12rem]">{title(c)}</div>
         <div className="min-w-0 flex-[1_1_14rem] whitespace-pre-wrap">{c.row.remarks[c.day]}
           <span className="block text-xs">{c.row.workReferences?.[c.day]}</span></div>
         <div className="w-44 max-w-full">{cell(c)}</div>
       </div>) :
       <div>
-        <table aria-label="Weekly entries" className="worklog-week w-full table-fixed text-left tabular-nums">
+        <table aria-label="Weekly entries" className="worklog-week w-full table-fixed text-left tabular-nums [overflow-wrap:anywhere]">
           <thead className="bg-bg-secondary text-xs"><tr><th className="w-48 px-4 py-3">Assignment or activity</th>
             {labels.map(label=><th className="px-1" key={label}>{label}</th>)}<th className="w-20">Total</th></tr></thead>
           <tbody>{lines.map(line=><tr key={line[0].row.id+':'+line[0].day} className="border-t border-border-light">
@@ -155,7 +163,7 @@ export function WorklogEntries(p:Props) {
             {p.totals.map((t,i)=><td key={i} className="week-date"><span aria-hidden="true">{labels[i]}</span>{t}h</td>)}<td>{p.total}h</td></tr></tfoot>
         </table>
       </div>}
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light bg-bg-secondary p-4">
+    {p.weekDetails ?? <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light bg-bg-secondary p-4">
       <div><button className="min-h-8 font-medium text-heading underline" disabled={p.disabled} onClick={p.advanced}>Detailed editor</button>
         <p className="text-xs">{p.editable ? 'Change assignments and categories, manage sources or use quick entry.' : 'View assignment, category and source details.'}</p></div>
       {p.editable && <div className="flex flex-wrap items-center gap-2">
@@ -163,7 +171,7 @@ export function WorklogEntries(p:Props) {
         <button className={p.opening?'entry-submit':'entry-add'} disabled={!p.canSave} onClick={p.save}>Save Draft</button>
         {!p.opening && <button className="entry-submit" disabled={!p.canSave || !p.reviewable} onClick={()=>setReview(true)}>Review week</button>}
       </div>}
-    </div>
+    </div>}
     {adding && p.editable && <AddWorkTime projects={p.projects} catalogs={p.catalogs} today={p.today} days={adding.days} initial={adding.initial}
       labels={labels} currentHours={p.totals} apply={entry=>{p.apply(entry);setAdding(undefined);}} close={()=>setAdding(undefined)}/>}
     {review && p.editable && <ReviewWeek labels={labels} totals={p.totals} total={p.total}

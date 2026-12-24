@@ -98,6 +98,10 @@ WOS-TIM-001, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-PERF-003/004. [Application 
 
 WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting returned work and keyboard access in `src/pages/MyTimesheet.tsx`. `tests/work-capture-role-journey-browser-smoke.mjs` checks focus, invalid drafts, exact hours, no writes from navigation and retained decisions. `tests/work-approval-journey-browser-smoke.mjs` covers the withdrawal and reload path. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation).
 
+## Submitted and approved work
+
+WOS-TIM-001/003/006/008 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#reviewing-a-saved-week) and [employee verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-submitted-and-approved-hours) cover a read-only summary and a full week of evidence. The [entry journey](../../tests/work-entry-browser-smoke.mjs) projects both locked states over real saved rows with and without enabled capture modes. The [role journey](../../tests/work-capture-role-journey-browser-smoke.mjs) exercises actual submission, exact hours, evidence links, rejection, correction and approval using separate synthetic sessions.
+
 ## Data Quality read recovery
 
 WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [report](../../src/pages/DataQuality.tsx) bounds the wait for a verified page. The [review scenarios](../../tests/support/data-quality-review.mjs) exercise keyboard cancellation, the deadline, late responses, filter preservation, workspace changes and withholding export.
