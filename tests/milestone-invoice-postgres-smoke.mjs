@@ -793,7 +793,11 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await ui.getByLabel('Invoice draft', { exact: true }).selectOption(draft.batch.id);
           await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
           const inspected = ui.getByRole('region', { name: 'Inspected invoice draft' });
-          await inspected.getByText(new RegExp('^' + state + ' · Owner')).waitFor();
+          await inspected.getByText(state, {exact:true}).waitFor();
+          const references = inspected.getByText('Owner and draft references', {exact:true});
+          await references.press('Enter');
+          await inspected.getByText('Owner ' + draft.batch.ownerUserId + ' (' + draft.batch.ownerRole + ') · Client ' + draft.batch.clientId, {exact:true}).waitFor();
+          await references.press('Enter');
           return inspected;
         };
         const pendingPanel = await inspectForCancellation('Under Review');
