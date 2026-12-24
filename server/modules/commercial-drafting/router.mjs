@@ -45,6 +45,7 @@ import {transitionLifecycle,createGovernedProject,getLifecycleWorkspace,getLifec
 import {Router} from 'express';
 import {CommercialDraftError,createContractSchema,appendContractSchema,createEngagementSchema,createPurchaseOrderSchema,createMilestoneSchema,workspaceQuerySchema} from './contracts.mjs';
 import {assertCommercialAuthority,getWorkspace,createContract,appendContractVersion,createEngagement,createPurchaseOrder,createMilestone} from './service.mjs';
+import {draftChoiceQuery, draftChoices} from './choices.mjs';
 
 export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth,buildEmployeeScopeWhere,buildApprovalScopeWhere,getEffectivePermissionsForUser,buildProjectScopeWhere,isGlobalRole,audit,logError=error=>console.error('Commercial drafting request failed',error?.code||'UNKNOWN')}) => {
   if(!pool?.connect || ![requireDatabase,requireAuth,audit,logError].every(value=>typeof value==='function'))throw new TypeError('Commercial drafting requires database, scope guards and transactional audit.');
@@ -200,6 +201,8 @@ export const createCommercialDraftingRouter = ({pool,requireDatabase,requireAuth
     {buildEmployeeScopeWhere,getEffectivePermissionsForUser,isGlobalRole},audit),'commercial.lifecycle.manage',true));
   router.post('/lifecycle/projects',handle(projectBindingSchema,true,(client,req,data)=>createGovernedProject(client,req,data,audit),'commercial.lifecycle.manage'));
   router.get('/workspace',handle(workspaceQuerySchema,false,(client,req,data)=>getWorkspace(client,req,data)));
+  router.get('/draft-choices', handle(draftChoiceQuery, false,
+    (client, req, query) => draftChoices(client, req, query, buildEmployeeScopeWhere)));
   router.post('/engagements/:id/service-unit-evidence/:evidenceId/review',handle(serviceReviewCommand,true,(c,r,input)=>reviewServiceUnits(c,r,input,audit),serviceReviewGrant));
   const periodValuePath='/engagements/:id/service-period-reviews/:reviewId/valuation';
   router.get(periodValuePath,handle(workspaceQuerySchema,false,(c,r)=>servicePeriodValue(c,r)));
