@@ -914,6 +914,8 @@ Application rollback requires no migration. Preserve preference rows, audit hist
 
 ## Trace a corrected timesheet approval
 
+Run `node tests/work-approval-postgres-smoke.mjs` only against disposable synthetic PostgreSQL. The approval history check expects SQLSTATE `55000` from `reject_commercial_draft_rewrite()` on every attempted update and deletion. Investigate any other error or missing fixture before accepting retention evidence. Keep the original receipts intact and record corrections through the application.
+
 Find the timesheet in the approval desk for its legal entity. A corrected submission returns to **Pending**. The reviewer, decision time and rejection reason from the previous review remain available in its retained history. The original approval ID and its creation time stay stable. Use the submission sequence to distinguish reviews.
 
 For new corrections, find **Resubmit Timesheet Approval** in the scoped audit trail using the approval ID. Its old and new values show the previous decision and the pending state. The operation ID links the receipt to the source submission. A CSV correction also records the import batch ID. A failed receipt write rolls back the correction. For historical pending rows saved by an older application, the approval desk and SLA report omit stale decision fields while preserving the stored row.
