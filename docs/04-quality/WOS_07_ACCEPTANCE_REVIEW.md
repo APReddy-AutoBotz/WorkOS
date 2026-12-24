@@ -1,5 +1,24 @@
 # WOS-07 engineering acceptance review
 
+## Recovery checks for the integrated pilot
+
+Use the [PR #931 checkpoint](../00-control/IMPLEMENTATION_STATUS.md#enterprise-pilot-through-pr-931) to identify the tested source. Record the installed revision, migration ledger, scope, observation time and reviewer for each check. Use a protected copy for failures that require changing access, delaying responses or restoring data.
+
+| Area | Check | Hold acceptance if |
+| --- | --- | --- |
+| WOS-IAM-001/008 | Exercise [sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-callback-recovery) and [workspace retries](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workspace-selection-recovery) separately. | A late reply opens the wrong workspace or restores a session after cancellation. |
+| WOS-TIM-001/006, WOS-APR-002/003 | Compare [two tabs](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#two-tabs-editing-the-same-week), [refused submission](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-refused-work-approval-route) and [reviewer coverage](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-draft-work-approval-route). | A rejected save overwrites a week, a pending submission contributes approved hours or filtering changes the saved reviewer route. |
+| WOS-INV-002/003/005, WOS-COM-015 | Before and after [migration 244](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility), compare retained milestone lines and withdraw access between reads. | An old access decision survives the next read, or retained evidence or totals change. |
+| WOS-INV-006/007/008 | Interrupt an [invoice CSV response](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-interrupted-invoice-export-inspection). Match the original batch, request and artifact against the audit history. | A receipt lookup submits another export, or the original outcome remains unknown. |
+
+### Commercial alert recovery
+
+For WOS-INT-002, compare the [approved list](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-the-approved-commercial-source-list) with the [stored inventory](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory) in each legal entity. Include expired, unused orders. Substitution can leave the total count unchanged. Record mismatches in both directions and check each required recipient separately.
+
+On a protected copy with external delivery disabled, restore one snapshot before dispatch and another after settlement. Test an access withdrawal while a notice is pending. Compare event IDs, in-app receipts, recipient duties, channel preferences and provider attempts before and after a worker poll. Investigate any repeated delivery, missing acknowledgment or suppressed notice sent after access returns. Keep backup identifiers and recipient details in the protected evidence record.
+
+Verify the [intended provider](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#external-commercial-risk-notices) separately. For WOS-NFR-REL-007/008, record backup age and measured recovery time against the [recovery objectives](NON_FUNCTIONAL_REQUIREMENTS.md#wos-nfr-rel-007--recovery-objectives). A local replay cannot establish the deployment’s recovery point or recovery time.
+
 ## Workforce checks for the enterprise pilot
 
 Record the tested application revision, the deployed server revision, scope, UTC observation time and reviewer with each result. Keep named rosters and account references in the protected handover record. Repeat a comparison if the roster or permission set changes during the review.
