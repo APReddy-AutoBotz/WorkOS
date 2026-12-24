@@ -416,6 +416,36 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const requester = await open(ids.requester),
           ui = requester.ui,
           p = requester.p;
+        const views = ui.getByRole('group', { name: 'Billing views' });
+        const reviewAction = views.getByRole('button', { name: 'Load billing evidence and reviews', exact: true });
+        const registerAction = views.getByRole('button', { name: 'Load approved-unbilled register', exact: true });
+        for (const width of [320, 375, 768, 1440]) {
+          await p.setViewportSize({ width, height: 860 });
+          const selector = ui.getByLabel('Billing engagement');
+          await selector.focus();
+          await selector.scrollIntoViewIfNeeded();
+          const display = await selector.evaluate((el) => {
+            const visible = el.nextElementSibling;
+            const box = visible.getBoundingClientRect();
+            return {
+              current: visible.textContent === el.selectedOptions[0].textContent,
+              fits: visible.scrollWidth <= visible.clientWidth + 1 && box.right <= innerWidth + 1,
+              native: document.elementFromPoint(box.left + 10, box.bottom - 5) === el,
+            };
+          });
+          assert.deepEqual(display, { current: true, fits: true, native: true });
+          for (const [action, scope] of [[reviewAction, 'Selected engagement'], [registerAction, 'All accessible engagements']]) {
+            await p.keyboard.press('Tab');
+            assert.equal(await action.evaluate((el) => el === document.activeElement), true);
+            assert.equal(await action.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent), scope);
+            const box = await action.boundingBox();
+            assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1);
+            assert.equal(await action.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true);
+          }
+          const a = await reviewAction.boundingBox(), b = await registerAction.boundingBox();
+          assert.ok(width < 640 ? b.y >= a.y + a.height + 8 : b.x >= a.x + a.width + 8);
+        }
+        await p.setViewportSize({ width: 1800, height: 1400 });
         let pw = wait(p, b + '/policies'),
           sw = wait(p, b + '/sources'),
           iw = wait(p, b + '/instances');

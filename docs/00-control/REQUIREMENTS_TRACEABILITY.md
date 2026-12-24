@@ -76,6 +76,10 @@ WOS-01, WOS-08 and WOS-09 · WOS-IAM-001/008, WOS-NFR-SEC-001 and WOS-NFR-UX-001
 
 WOS-01, WOS-08 and WOS-09. WOS-IAM-001, WOS-NFR-SEC-001/002/008/009 and WOS-NFR-UX-001/002/005. The [persistent login limiter](../../server/modules/identity-access/persistent-login-rate-limit.mjs) returns a [self-contained recovery page](../../server/modules/identity-access/login-recovery.mjs) for denied browser navigations. [PostgreSQL checks](../../tests/persistent-login-rate-limit-postgres-smoke.mjs) exercise shared limits, unavailable storage and JSON compatibility. The [production identity test](../../tests/production-identity-smoke.mjs) verifies [keyboard recovery](../../tests/support/login-recovery.mjs), the exact wait, no callback disclosure and no automatic retry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-callback-recovery).
 
+## Distinguish T&M billing views
+
+WOS-INV-001 and WOS-NFR-UX-001–002. The [billing journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) checks the keyboard order, scope descriptions, target size and separation of the [two billing views](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-two-tm-billing-views) at 320, 375, 768 and 1440 pixels.
+
 ## Billing reconciliation display
 
 WOS-INV-003/006/007/008, WOS-RPT-007 and WOS-NFR-UX-001/002. Invoice drafts, approval and cancellation reviews, corrections, export evidence and [billing receipts](../../src/components/BillingAttestationReceipt.tsx) use the same native currency precision as reconciliation. The [billing confirmation journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) checks a one-decimal API total against the two-decimal USD display before confirmation, during recovery and on reopening. [Operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display) cover the retained artifact.
