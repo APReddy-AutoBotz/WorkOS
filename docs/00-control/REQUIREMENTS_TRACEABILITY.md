@@ -146,6 +146,10 @@ WOS-ORG-005 and WOS-IAM-001/002. The same browser journey checks that an optiona
 
 WOS-01, WOS-07, WOS-08 and WOS-09. WOS-IAM-008, WOS-INT-004, WOS-OPS-001–004/006/009/010 and WOS-NFR-RELSE-002/005. The [operator command](../../server/pilot-check.mjs) binds the running revision, schema, audited session duration, HTTPS service and approved inventory to a [deployment check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment). [Contract checks](../../tests/pilot-check-smoke.mjs) and [disposable database cases](../../tests/delivery-health-postgres.mjs) cover mismatched scope, control failures, stale health and ledger drift. Environmental approvals remain separate.
 
+## Worklog loading recovery
+
+WOS-04 / PR-008, WOS-TIM-001 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#opening-a-week) keeps editing unavailable until the scoped week and activity choices load. The [employee browser journey](../../tests/work-entry-browser-smoke.mjs) stalls each read separately and checks the alert, keyboard recovery and absence of writes. See the [operator check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-stalled-worklog).
+
 ## Reporting and integration verification
 
 WOS-RPT-001 through WOS-RPT-007 and WOS-INT-001 through WOS-INT-006. The [engineering review](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#reviewed-revision) pairs each event, report group and leakage signal with a source test and hosted step. The [verifier](../../scripts/verify-acceptance-jobs.mjs) checks the governing event classes and signal list. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence).

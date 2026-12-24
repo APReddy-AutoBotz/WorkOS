@@ -181,7 +181,20 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     const categoryOwner=captureCategoryContext('capture',()=>!cancelled&&request===generation.current&&ownsView());
     setCategoryDays([]);
-    Promise.all([workCaptureWorkspaceService.get(context),workCategoryService.options(gridStart,getWeekEnding(currentWeek),categoryOwner)]).then(([{projects,allocations,timesheets,modes:projection},categories])=>{
+    // One deadline for all reads that must agree before the week is editable.
+    // Retire this load even if a late response ignores cancellation.
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => {
+      cancelled = true;
+      controller.abort();
+      if (request === generation.current && ownsView()) {
+        setNotice({type:'danger', message:'Loading this week took too long. Choose Reload work to try again.'});
+      }
+    }, 12_000);
+    Promise.all([
+      workCaptureWorkspaceService.get(context, controller.signal),
+      workCategoryService.options(gridStart, getWeekEnding(currentWeek), categoryOwner, controller.signal),
+    ]).then(([{projects,allocations,timesheets,modes:projection},categories])=>{
       if(cancelled||request!==generation.current||!ownsView())return;
       if(!context||!isWorkCaptureContextCurrent(context)){blockWork();return;}
       setCategoryDays(categories);setServerDate(projection.serverDate);
@@ -220,8 +233,17 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         setStatus('Draft');setWriteToken(null);setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);
       }
       loadedContext.current=context;setLoadedOwner(context);setLoaded(true);
-    }).catch(()=>{if(!cancelled&&request===generation.current&&ownsView())setNotice({type:'danger',message:'Work could not be loaded. Reload before editing.'});});
-    return()=>{cancelled=true;};
+    }).catch(() => {
+      controller.abort();
+      if (!cancelled && request === generation.current && ownsView()) {
+        setNotice({type:'danger',message:'Work could not be loaded. Reload before editing.'});
+      }
+    }).finally(() => window.clearTimeout(deadline));
+    return () => {
+      cancelled = true;
+      window.clearTimeout(deadline);
+      controller.abort();
+    };
   },[currentUserId,currentWeekKey,scopeRevision,user?.role]);
   const reloadWork=()=>{
     resetBackendCheck();

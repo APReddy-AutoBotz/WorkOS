@@ -26,6 +26,10 @@ When the server rejects a stale week with `WORK_CAPTURE_WRITE_CONFLICT` (409), t
 
 During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
 
+## Opening a week
+
+Daily and weekly entry require both the current worker’s week and the applicable activity choices. If these reads remain incomplete after 12 seconds, cancel the outstanding requests, announce the delay and keep editing disabled. **Reload work** starts a fresh check in the current scope. Ignore late results from earlier loads. The deadline applies only to opening the editor. Never retry a save or submission automatically.
+
 ## Records and states
 
 A work entry contains worker, date, engagement/project, optional task/ticket/milestone, category, quantity/hours, billability, comment, evidence link, source and provenance. Entries group into a work period/timesheet with Draft, Submitted, Approved, Rejected/Correction Required, Reopened and Locked states.

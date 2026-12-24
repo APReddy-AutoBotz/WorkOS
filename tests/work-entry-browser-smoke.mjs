@@ -58,6 +58,44 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await dialog.waitFor({state:'hidden'});
       };
       await page.goto(server.url+'/tests/fixtures/work-category.html');
+      await button('Day').waitFor();
+      // Keep the first response outstanding through a successful explicit retry.
+      let writes = 0;
+      const countWrites = request => {
+        if (request.method() !== 'GET' && new URL(request.url()).pathname === '/api/timesheets') writes++;
+      };
+      page.on('request', countWrites);
+      for (const path of ['/api/timesheets', '/api/v1/work-categories/options']) {
+        const matches = url => url.pathname === path;
+        let reads = 0;
+        let release;
+        const hold = new Promise(resolve => { release = resolve; });
+        await page.route(matches, async route => {
+          if (++reads !== 1) return route.continue();
+          const response = await route.fetch();
+          await hold;
+          await route.fulfill({response});
+        });
+        try {
+          await button('Reload work').click();
+          const message = page.getByText('Loading this week took too long. Choose Reload work to try again.', {exact:true});
+          await message.waitFor({timeout: 15_000});
+          assert.ok(await page.getByRole('alert').filter({has:message}).isVisible());
+          assert.equal(reads, 1);
+          assert.equal(await button('Add time').count(), 0);
+          assert.equal(await button('Save Draft').count(), 0);
+          await button('Reload work').press('Enter');
+          await button('Day').waitFor();
+          await message.waitFor({state:'hidden'});
+          assert.equal(reads, 2);
+        } finally {
+          release();
+          await page.unrouteAll({behavior:'wait'});
+        }
+        await button('Add time').waitFor();
+      }
+      page.off('request', countWrites);
+      assert.equal(writes, 0);
       await button('Day').click();
       await start();
       await dialog.getByRole('option',{name:'Work without a client or assignment'}).click();

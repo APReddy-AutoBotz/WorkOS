@@ -83,11 +83,12 @@ export const workCaptureModesSettingsService={
 };
 type CaptureEntry=Omit<TimesheetEntry,'hours'> & {hours:number|string};
 export const workCaptureWorkspaceService={
-  get:async(context:WorkCaptureContext|null)=>{
+  get:async(context:WorkCaptureContext|null, signal?:AbortSignal)=>{
     const owner=assertWorkCaptureContext(context);
     if(!await checkBackend())throw new ApiClientError('Work capture requires the server.',{status:503});
     assertWorkCaptureContext(owner);
-    const get=<T>(path:string)=>api.requestWithContext<T>('GET',path,undefined,owner);
+    signal?.throwIfAborted();
+    const get=<T>(path:string)=>api.requestWithContext<T>('GET',path,undefined,owner,signal);
     const [rawModes,rawProjects,rawAllocations,rawTimesheets]=await Promise.all([
       get<CaptureModesProjection>('/api/v1/work-capture-modes'),get<Record<string,unknown>[]>('/api/projects'),
       get<Record<string,unknown>[]>('/api/allocations'),get<Record<string,unknown>[]>('/api/timesheets')]);
