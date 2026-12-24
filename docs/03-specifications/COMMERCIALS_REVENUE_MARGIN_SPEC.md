@@ -176,6 +176,8 @@ Exported → Billed/Confirmed
 
 An initial export or delivery may originate only from an `Approved` batch. A failed provider delivery or CSV-artifact generation leaves the batch `Approved`, retains current occupancy and records the failed operation.
 
+After acquiring the batch lock and checking for an authorized replay, a new CSV export must confirm that the batch is still approved. If a competing export already succeeded, return `409 INVOICE_CSV_SOURCE` without creating another artifact or receipt. A source conflict on export or billing confirmation requires fresh inspection. The operator can retrieve the verified CSV or read the retained attestation without making a new submission.
+
 A new export queue, batch selection or source inspection must retire previous approval evidence, schema choice, confirmation, reason, notification status and locally verified bytes before a fresh response is accepted. A failed read must leave the previous export action unavailable. A new retrieval must remove the prior download until verification succeeds. Pending CSV writes retain the original operation for read-only recovery and prevent a new batch selection.
 
 The single `Approved → Exported` transition occurs only when either:

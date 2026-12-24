@@ -945,21 +945,41 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await apiRequest(csv+'/batches/'+batchId,{identity:finance})).body.batch.state,'Approved');
       assert.equal((await pool.query('select 1 from invoice_csv_artifacts where batch_id=$1',[batchId])).rowCount,0);
       await pool.query('drop trigger reject_test_retainer_export on audit_logs');
-      const csvBrowser=await createContext(finance,[...draftGrants,...permissions,...exportKeys]);
-      await csvBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
-      const csvDesk=csvBrowser.page.getByRole('region',{name:'Invoice CSV export'});
-      await csvDesk.getByLabel('Invoice export engagement').selectOption(engagementId);
-      await csvDesk.getByRole('button',{name:'Load invoice export batches'}).click();
-      await csvDesk.getByLabel('Invoice export batch').selectOption(batchId);
-      await csvDesk.getByRole('button',{name:'Inspect invoice export source'}).click();
-      await csvDesk.getByLabel('Invoice CSV schema').selectOption(schema);
-      await csvDesk.getByRole('checkbox',{name:'I inspected the final approval, retained lineage and control total'}).check();
-      await csvDesk.getByLabel('Invoice CSV reason').fill(exportCmd.reason);
+      const inspectExport=async desk=>{
+        await desk.getByRole('button',{name:'Load invoice export batches'}).click();
+        await desk.getByLabel('Invoice export batch').selectOption(batchId);
+        await desk.getByRole('button',{name:'Inspect invoice export source'}).click();
+      };
+      const prepareExport=async()=>{
+        const session=await createContext(finance,[...draftGrants,...permissions,...exportKeys]);
+        await session.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
+        const desk=session.page.getByRole('region',{name:'Invoice CSV export'});
+        await desk.getByLabel('Invoice export engagement').selectOption(engagementId);
+        await inspectExport(desk);
+        await desk.getByLabel('Invoice CSV schema').selectOption(schema);
+        await desk.getByRole('checkbox',{name:'I inspected the final approval, retained lineage and control total'}).check();
+        await desk.getByLabel('Invoice CSV reason').fill(exportCmd.reason);
+        return {...session,desk};
+      };
+      const csvBrowser=await prepareExport();
+      const csvDesk=csvBrowser.desk;
+      const stale=currentSchema && sourceType==='RETAINER_PERIOD' ? await prepareExport() : null;
       const saving=csvBrowser.page.waitForResponse(r=>r.url().endsWith(csv+'/exports') && r.request().method()==='POST');
       await csvDesk.getByRole('button',{name:'Accept invoice CSV artifact'}).click();
       const saved=await saving;assert.equal(saved.status(),201,await saved.text());
       await csvDesk.getByRole('region',{name:'Verified invoice CSV'}).waitFor();
       const a=(await saved.json()).artifact;
+      if (stale) {
+        const accept=stale.desk.getByRole('button',{name:'Accept invoice CSV artifact'});
+        await accept.click();
+        await stale.desk.getByText(/The batch or approval changed.*retrieve it/).waitFor();
+        assert.equal(await accept.count(),0);
+        const beforeRead=writes.length;
+        await inspectExport(stale.desk);
+        await stale.desk.getByRole('button',{name:'Retrieve retained invoice CSV'}).click();
+        await stale.desk.getByRole('region',{name:'Verified invoice CSV'}).waitFor();
+        assert.equal(writes.length,beforeRead);
+      }
       const downloadPromise=csvBrowser.page.waitForEvent('download');
       await csvDesk.getByText('Download verified invoice CSV',{exact:true}).click();
       const stream=await (await downloadPromise).createReadStream();const chunks=[];
@@ -1018,11 +1038,18 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal(replayExport.body.artifact.sha256,a.sha256);
       assert.equal((await sendExport({...saved.request().postDataJSON(),reason:'Changed reason'})).status,409);
       assert.equal((await apiRequest(csv+'/batches/'+batchId,{identity:finance})).body.batch.state,'Exported');
-      const confirmations=csvBrowser.page.getByRole('region',{name:'Invoice billing confirmation'});
-      await confirmations.getByLabel('Invoice confirmation engagement').selectOption(engagementId);
-      await confirmations.getByRole('button',{name:'Load invoice confirmation batches'}).click();
-      await confirmations.getByLabel('Invoice confirmation batch').selectOption(batchId);
-      await confirmations.getByRole('button',{name:'Inspect exported invoice artifact'}).click();
+      const inspectConfirmation=async desk=>{
+        await desk.getByRole('button',{name:'Load invoice confirmation batches'}).click();
+        await desk.getByLabel('Invoice confirmation batch').selectOption(batchId);
+        await desk.getByRole('button',{name:'Inspect exported invoice artifact'}).click();
+      };
+      const openConfirmation=async session=>{
+        const desk=session.page.getByRole('region',{name:'Invoice billing confirmation'});
+        await desk.getByLabel('Invoice confirmation engagement').selectOption(engagementId);
+        await inspectConfirmation(desk);
+        return desk;
+      };
+      const confirmations=await openConfirmation(csvBrowser);
       const inspected=confirmations.getByRole('region',{name:'Inspected confirmation source'});
       await inspected.getByText(sourceLabel).waitFor();
       assert.equal((await apiRequest(csv+'/confirmation-sources/'+batchId,{identity:identities.reader})).status,403);
@@ -1034,9 +1061,14 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await attest(cmd)).status,503);
       assert.equal((await pool.query('select 1 from invoice_batch_confirmations where batch_id=$1',[batchId])).rowCount,0);
       await pool.query('drop trigger reject_retainer_attestation on audit_logs');
-      await inspected.getByLabel('Invoice confirmation reference').fill(reference);
-      await inspected.getByLabel('Invoice confirmation reason').fill(cmd.reason);
-      await inspected.getByRole('checkbox').check();
+      const prepareAttestation=async form=>{
+        await form.getByLabel('Invoice confirmation reference').fill(reference);
+        await form.getByLabel('Invoice confirmation reason').fill(cmd.reason);
+        await form.getByRole('checkbox').check();
+      };
+      const otherDesk=stale && await openConfirmation(stale);
+      if (otherDesk) await prepareAttestation(otherDesk.getByRole('region',{name:'Inspected confirmation source'}));
+      await prepareAttestation(inspected);
       const confirming=csvBrowser.page.waitForResponse(r=>r.url().endsWith(csv+'/confirmations') && r.request().method()==='POST');
       await inspected.getByRole('button',{name:'Record manual billing attestation'}).click();
       const confirmed=await confirming;
@@ -1044,6 +1076,17 @@ const verifyCommercialDrafting = async reversalScenario => {
       const receipt=(await confirmed.json()).confirmation;
       assert.deepEqual([receipt.sourceType,receipt.artifactSha256,receipt.total,receipt.reference],[sourceType,a.sha256,a.total,reference]);
       await confirmations.getByText('Retained manual attestation '+receipt.id,{exact:false}).waitFor();
+      if (otherDesk) {
+        const record=otherDesk.getByRole('button',{name:'Record manual billing attestation'});
+        await record.click();
+        await otherDesk.getByText(/billing status changed.*existing attestation/).waitFor();
+        assert.equal(await record.count(),0);
+        const beforeRead=writes.length;
+        await inspectConfirmation(otherDesk);
+        await otherDesk.getByText('Retained manual attestation '+receipt.id,{exact:false}).waitFor();
+        assert.equal(writes.length,beforeRead);
+        await stale.context.close();
+      }
       assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1',[batchId])).rowCount,1);
       const attestationRequest=confirmed.request().postDataJSON();
       assert.equal((await attest(attestationRequest)).body.replayed,true);
