@@ -3,6 +3,7 @@ import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
 import { reportExportKey } from '../services/invoiceWorkspacePermissions';
 import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
+import { ApiClientError } from '../services/apiClient';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -66,6 +67,17 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
   }, []);
+  const reportFailure = (run: number, error: unknown, fallback: string) => {
+    if (generation.current !== run) return;
+    if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) {
+      // The two reports share authority. A refusal on either makes both results unsafe to retain.
+      clear();
+      setEngagement('');
+      setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+      return;
+    }
+    setMessage(fallback);
+  };
   const reportContext = () => {
     if (current.current) {
       if (isRateContextCurrent(current.current)) return current.current;
@@ -108,9 +120,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
         start, end, source, context, agingAfter, compareCurrency ? currencyInput : undefined,
       );
       if (generation.current === run) setPortfolio(value);
-    } catch {
-      if (generation.current === run)
-        setMessage('Portfolio reconciliation could not be confirmed. Check access and reload.');
+    } catch (error) {
+      reportFailure(run, error, 'Portfolio reconciliation could not be confirmed. Check access and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -134,11 +145,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       }
       const result = await invoiceDrafts.reconciliation(engagement, context);
       if (generation.current === run) setReport(result);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'The scoped reconciliation could not be confirmed. Check access or report size and reload.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'The scoped reconciliation could not be confirmed. Check access or report size and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -165,11 +173,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage(`Report export recorded. Reference ${result.requestId}; SHA-256 ${result.sha256}.`);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'Export could not be confirmed. Check audit history and reload before another explicit request.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'Export could not be confirmed. Check audit history and reload before another explicit request.');
     } finally {
       if (generation.current === run) setBusy(false);
     }

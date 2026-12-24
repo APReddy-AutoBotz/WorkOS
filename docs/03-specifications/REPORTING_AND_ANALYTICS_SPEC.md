@@ -116,6 +116,8 @@ Full Traceability Audit in Reports Center and Import / Export uses the same serv
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
 
+If a current reconciliation read or export returns HTTP 401, 403 or 404, clear the portfolio, engagement result, charge balances, engagement selection and both export reasons. Tell the user how to refresh access. Late replies from an earlier scope must leave the new view intact. A transport failure during export still requires checking audit history before another request.
+
 Commercial reconciliation follows only this lineage:
 
 ```text
