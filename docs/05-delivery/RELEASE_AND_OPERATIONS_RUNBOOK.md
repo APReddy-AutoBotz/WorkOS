@@ -661,6 +661,10 @@ Restore the previous frontend bundle to roll back the interface. Keep grant reco
 
 ## Verify deployment business rules
 
+When Administration cannot load governance settings, choose **Retry loading settings** after service recovery. The app checks availability again and reads the current rules. If that read also fails, retry after the settings service recovers. Confirm the saved thresholds before editing. A session or scope change requires reopening Administration. This recovery applies to the initial load only. For an interrupted save, verify current values and the audit history before making another change.
+
+Reverting the retry change can leave the first failed availability check cached. Reload the page after recovery in that version. No data rollback is needed.
+
 Use a disposable PostgreSQL database and Chromium. Run `node tests/settings-save-outcomes-browser-smoke.mjs`, `node tests/settings-audit-postgres-smoke.mjs` and `npm run test:native-forecast-postgres`. Clear each number and check the field message and both disabled save controls. Enter zero for a threshold and check that it persists. Check the forecast warning with an inverted range. Interrupt the response to a valid save after clearing the same field. Choose **Your draft · Not entered** and merge. The blank must remain unsaved and the server must retain the submitted value. To revert the form, restore Administration and both business rule components together. Inspect the deployment audit before correcting any previously saved value.
 
 After editing a rule in Chromium, reload and cancel the browser warning. Check that the edit remains and no save was sent. Revert the edit or verify the saved values and confirm a clean reload. Browsers control when they display this warning.
