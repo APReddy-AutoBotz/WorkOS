@@ -1250,6 +1250,8 @@ Run `npm run test:timesheet-export-browser` with the locked Chromium version and
 
 ## Backup and restore
 
+Before starting the API in step 4, [compare restored channel deliveries](#compare-restored-channel-deliveries). The API starts workers. An older archive can put messages already delivered back in the queue.
+
 1. Record the application commit, database version, migration ledger, backup timestamp and approved reconciliation totals. Configure buyer-controlled encrypted storage, access, retention and an off-site copy. Provision cluster roles, extension binaries, deployment secrets and external document storage through their respective recovery procedures.
 2. Use the matching PostgreSQL client tools. Supply connection details via a protected service file and password file. Run `pg_dump --format=custom --no-password --file=workos.dump --dbname=service=workos_backup` into a restricted directory. Verify the stored archive checksum against the digest recorded at backup time.
 3. Provision a fresh isolated recovery database with the expected owners. Verify the target service points to it, then run `pg_restore --single-transaction --exit-on-error --no-password --dbname=service=workos_recovery workos.dump`. Keep outbound integrations disabled. If restoration fails, investigate before retrying in a new recovery database.
@@ -1299,6 +1301,17 @@ If the read fails, choose **Try again**. Never repeat a grant to fix outdated na
 Before adding a billing view, check **T&M reconciliation** for each directly assigned role. Expand **Missing view permissions** and compare the missing keys with the proposed change. If **Report export** is included, completing the six views could enable scoped CSV downloads. If downloads are outside the approved duties, cancel the change and review the combination with the access owner. Removing one grant can leave the same key available through the role. Refresh and verify the result, then test allowed and denied records with the intended identity. Reverting the frontend removes this guidance and leaves any saved access unchanged.
 
 If the permission change response is interrupted, use the refreshed role matrix and account preview to review the current state. If Permission Settings cannot load current access, use **Reload Permission Settings** before making changes.
+
+## Compare restored channel deliveries
+
+Keep the API, scheduled jobs and outbound connections off. Quiesce writers on the source for the final capture. Use the same release, PostgreSQL version and schema at both ends. Use a protected database configuration for an authorized operator with full read visibility on the 11 public channel delivery and 11 attempt tables. The command uses the migration connection settings and a read-only snapshot. It scans each ledger in ID order. Allow time for a full scan and rehearse it at deployment scale.
+
+1. At the latest verified source cutoff, run `node server/delivery-recovery.mjs --capture`. Save the single JSON line unchanged in independent, access-controlled storage. Record deployment, database, release, time and recovery point separately. Protect the integrity of both records. Repeat after later activity. A capture can include unresolved work.
+2. Verify the target database and the provenance and currency of the source capture. Run `node server/delivery-recovery.mjs --compare < protected-capture.json` from a shell with byte-preserving input redirection. Never regenerate the reference from the recovery target.
+3. Exit 2 means different records or outstanding work. Investigate pending, sending, failed and unconfirmed deliveries and open or uncertain attempts. Exit 1 means unavailable evidence. Hold recovery on any error, missing or stale evidence, or incomplete output. Obtain a later verified restore point or reconcile through the authorized incident procedure. Preserve receipts and audit history. Repeat before startup.
+4. Exit 0 from comparison means matching records with no outstanding channel states. Even two empty inventories can match. Independently reconcile provider receipts, activity since capture, upstream queues, access decisions and other integrations before authorizing any replay. Duplicate delivery remains possible if the last provider action was never recorded. This command cannot authorize cutover, send messages or change startup. If the tooling is rolled back, keep workers offline and perform the comparison manually.
+
+Run `npm run test:delivery-health` against disposable local PostgreSQL for comparison and failure cases.
 
 ## Verify restored delivery monitoring
 
