@@ -60,6 +60,7 @@ The following procedures cover the integrated changes and subsequent review work
 | Organization setup checks | [Verify organization setup checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-organization-setup-checks) |
 | PostgreSQL capacity | [Verify PostgreSQL connection capacity](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) |
 | Workstream evidence | [Verify workstream evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence) · [Verify reporting and integration evidence](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-reporting-and-integration-evidence) |
+| Worklog drafts | [Verify draft feedback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-draft-feedback) |
 | Report discovery | [Verify scoped report discovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-scoped-report-discovery) |
 | Production sign-in | [Verify production sign-in](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) |
 | Hosted database startup | [Verify a managed database at startup](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-managed-database-at-startup) |
