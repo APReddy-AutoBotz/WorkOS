@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Clear expired tab profiles
+
+WOS-IAM-005/008 and WOS-NFR-SEC-003. The [API client](../../src/services/apiClient.ts) clears expired profile data with the token and workspace. [Two-tab sign-out](../../tests/session-logout-browser-smoke.mjs), [delayed responses](../../tests/terminology-runtime-smoke.mjs) and [ordinary reads and writes](../../tests/organization-profile-service-smoke.mjs) verify [session recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).
