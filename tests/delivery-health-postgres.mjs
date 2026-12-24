@@ -3,7 +3,7 @@ import {randomBytes, randomUUID} from 'node:crypto';
 import {verifyLedger} from '../server/pilot-check.mjs';
 import {verifyInstalledSchema} from '../server/migration-runner.mjs';
 import {spawnSync} from 'node:child_process';
-import {readDeliveryHealth, readCommercialRiskHealth} from '../server/delivery-health.mjs';
+import {readDeliveryHealth, readCommercialRiskHealth, readChannelHealth} from '../server/delivery-health.mjs';
 import {checkRoster, coverageSummary, routingCommand} from './support/check-risk-routing.mjs';
 import {checkCommercialCoverage, checkCommercialRouting, reconcileCommercialSources} from '../server/modules/commercial-drafting/risk-routing-check.mjs';
 import {withCommercialDatabase, migrateCommercialDatabase} from './support/commercial-drafting-test.mjs';
@@ -90,6 +90,12 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(missingSchema.stdout, '');
   assert.deepEqual(JSON.parse(missingSchema.stderr), {error: 'DELIVERY_HEALTH_UNAVAILABLE'});
   const missingRiskSchema = cli(databaseUrl, '--commercial-risk');
+  for (const args of [['--channels'], ['--channels', '--commercial-risk']]) {
+    const missing = cli(databaseUrl, ...args);
+    assert.equal(missing.status, 1);
+    assert.equal(missing.stdout, '');
+    assert.deepEqual(JSON.parse(missing.stderr), {error:'DELIVERY_HEALTH_UNAVAILABLE'});
+  }
   assert.equal(missingRiskSchema.status, 1);
   assert.equal(missingRiskSchema.stdout, '');
   assert.deepEqual(JSON.parse(missingRiskSchema.stderr), {error: 'DELIVERY_HEALTH_UNAVAILABLE'});
@@ -145,6 +151,18 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.deepEqual(Object.keys(queues).sort(), ['fixedFee','purchaseOrder','retainer','serviceMargin']);
   for (const gauges of Object.values(queues)) assert.deepEqual(gauges, {pending:0,due:0,retrying:0,oldestDueSeconds:null});
   const sample = cli(databaseUrl);
+  const channels = cli(databaseUrl, '--channels');
+  assert.equal(channels.status, 0, channels.stderr);
+  const {sampledAt:channelTime, queues:channelQueues} = JSON.parse(channels.stdout);
+  assert.ok(Number.isFinite(Date.parse(channelTime)));
+  assert.deepEqual(Object.keys(channelQueues).sort(), [
+    'approvalCompletions', 'approvalStages', 'assignments', 'commercialPrompts', 'commercialRisks',
+    'corrections', 'digests', 'invoiceActions', 'invoiceSuccesses', 'legacy', 'workPeriods',
+  ]);
+  for (const row of Object.values(channelQueues)) assert.deepEqual(row, {
+    pending:0, retrying:0, due:0, oldestDueSeconds:null, sending:0, failed:0, unconfirmed:0,
+    attempts15m:{refused:0, unconfirmed:0},
+  });
   assert.equal(sample.status, 0, sample.stderr);
   const {sampledAt, ...signals} = JSON.parse(sample.stdout);
   assert.ok(Number.isFinite(Date.parse(sampledAt)));
@@ -164,6 +182,16 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       (values ('Failed',-30),('Failed',-60),('Failed',-1000),('Failed',3600),('Delivered',-30)) v(status,offset_seconds)`);
     const role = 'health_reader_' + randomBytes(8).toString('hex');
     await client.query('create role ' + role);
+    const channelTables = [];
+    for (const prefix of [
+      'protected_approval_channel', 'work_period_channel', 'approval_stage_channel', 'assignment_notice_channel',
+      'commercial_prompt_channel', 'commercial_risk_channel', 'invoice_action_channel', 'approval_completion_channel',
+      'invoice_success_channel', 'legacy_notification_channel', 'informational_digest',
+    ]) {
+      await client.query('grant select (status, next_attempt_at, attempt_count) on public.' + prefix + '_deliveries to ' + role);
+      await client.query('grant select (outcome, settled_at) on public.' + prefix + '_attempts to ' + role);
+      channelTables.push(prefix + '_deliveries', prefix + '_attempts');
+    }
     for (const table of ['fixed_fee_risk_dispatch','po_risk_dispatch','retainer_risk_dispatch','service_margin_risk_dispatch']) {
       await client.query('grant select (next_attempt, failure, delivered_at) on public.' + table + ' to ' + role);
     }
@@ -177,10 +205,15 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     }
     await client.query('set local role ' + role);
     const health = await readDeliveryHealth(client);
+    assert.deepEqual((await readChannelHealth(client)).queues, channelQueues);
     assert.deepEqual((await readCommercialRiskHealth(client)).queues,queues);
     assert.equal(health.integrationFailures15m, 1);
     assert.equal(health.notificationFailures15m, 2);
     await client.query('savepoint check_monitor_permissions');
+    await assert.rejects(client.query('select account_id from public.approval_completion_channel_deliveries'), {code:'42501'});
+    await client.query('rollback to savepoint check_monitor_permissions');
+    await assert.rejects(client.query('select delivery_id from public.approval_completion_channel_attempts'), {code:'42501'});
+    await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(checkCommercialCoverage(client,scope), {code:'42501'});
     await client.query('rollback to savepoint check_monitor_permissions');
     await assert.rejects(checkCommercialRouting(client,inventory), {code:'42501'});
@@ -196,6 +229,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     // A column grant can succeed even when the table policy hides every
     // failure. An incomplete snapshot must not look like an empty queue.
     for (const [table, read] of [
+      ...channelTables.map(table => [table, readChannelHealth]),
       ...['integration_event_logs','notification_delivery_attempts','invoice_export_alert_outbox',
         'invoice_export_operational_alert_attempts','invoice_export_notice_producer_failures',
         'invoice_export_notice_failures'].map(table => [table,readDeliveryHealth]),

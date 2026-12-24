@@ -1015,6 +1015,10 @@ Buyer UAT:
 Owner Gate D approval:
 ```
 
+## WOS-OPS-006 and WOS-NFR-OBS-003/006 notification monitoring
+
+`server/delivery-health.mjs --channels` samples eleven external queues independently of the existing delivery counters. The release runbook covers column access, alert ownership, reconciliation and rollback. `tests/delivery-health-postgres.mjs` checks the CLI, restricted reads and row filtering on all inputs. `tests/approval-completion-channel-postgres-smoke.mjs` checks pending, delayed, uncertain, failed and drained queues plus the settlement window alongside WOS-INT-003/005 replay and failure isolation. Buyer alert configuration and live provider acceptance remain separate release checks.
+
 ## WOS-OPS-006 and WOS-NFR-OBS-001/003/006 HTTP monitoring
 
 The health suite checks window rollover, interrupted responses, latency boundaries and exclusion of request content. The production identity suite verifies traffic summaries from the running API during provider outage and recovery. The release runbook assigns alert handling and explains multi-replica aggregation.
