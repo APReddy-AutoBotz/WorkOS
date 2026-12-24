@@ -882,9 +882,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.ok(await loadButton.isDisabled());
         assert.ok((await ui.innerText()).includes(created.batch.requestId));
         const receipt = wait(route + '/receipts/batch/' + created.batch.requestId);
+        p.on('request', countWrites);
+        await failOnce(b + '/register', 503);
         await ui.getByRole('button', { name: 'Read original invoice draft receipt' }).click();
         assert.equal((await body(receipt)).batch.id, created.batch.id);
-        await ui.getByText('The original request was confirmed by a read-only receipt. Reload.').waitFor();
+        await ui.getByText(/Original receipt confirmed. The latest details are unavailable/).waitFor();
+        assert.equal(await receiptButton.count(), 0);
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).count(), 0);
+        const retryRefresh = ui.getByRole('button', {name:'Retry draft refresh'});
+        // The saved draft can fall outside the first page of visible drafts.
+        await p.route('**' + route + '/batches', intercepted => intercepted.fulfill({json:list[0]}), {times:1});
+        await retryRefresh.press('Enter');
+        await ui.getByText('Original receipt confirmed. Available items refreshed.').waitFor();
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), created.batch.id);
+        await ui.getByText(/Retained lines 0/).waitFor();
+        assert.equal(await retryRefresh.count(), 0);
+        p.off('request', countWrites);
+        assert.deepEqual(readOnlyWrites, []);
         assert.equal((await pool.query('select count(*)::int n from invoice_draft_batches')).rows[0].n, 1);
         let post;
         await load();
@@ -930,18 +944,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await itemReason.fill('Synthetic reserve');
         await ui.getByLabel('Invoice engagement').selectOption(roots.engagement.id);
         await ui.getByLabel('Invoice draft reason').fill('Another draft in progress');
+        const refreshedRegister = wait(b + '/register');
+        read = wait(route + '/batches/' + created.batch.id);
         post = wait(route + '/batches/' + created.batch.id + '/lines', 'POST');
         await ui.getByRole('button', { name: 'Reserve selected whole item' }).click();
         const line = await body(post, 201);
         assert.equal(line.total.amount, '125.15');
-        await ui
-          .getByText('Operation recorded. Reload the current draft and register before another action.')
-          .waitFor();
-        list = await load();
-        assert.equal(list[1].items.length, 0);
-        await ui.getByLabel('Invoice draft', { exact: true }).selectOption(created.batch.id);
-        read = wait(route + '/batches/' + created.batch.id);
-        await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+        await ui.getByText('Item reserved. Available items refreshed.').waitFor();
+        assert.equal((await body(refreshedRegister)).items.length, 0);
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), created.batch.id);
+        assert.equal(await ui.getByLabel('Available invoice item').inputValue(), '');
+        assert.ok(await reserve.isDisabled());
         let detail = await body(read);
         assert.equal(detail.lines[0].id, line.line.id);
         await ui.getByText(/Retained lines 1/).waitFor();

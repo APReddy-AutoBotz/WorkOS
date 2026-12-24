@@ -4,6 +4,10 @@
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).
 
+## Continue after a confirmed invoice change
+
+WOS-INV-001, WOS-INV-002, WOS-INV-003, WOS-NFR-UX-001 and WOS-NFR-UX-005. The [invoice workspace](../../src/components/InvoiceDraftWorkspace.tsx) follows the [confirmed change rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#continue-a-saved-invoice-draft). The [draft journey](../../tests/invoice-draft-journey-browser-smoke.mjs) verifies read-only recovery, selection outside the first page and line updates. [Commercial](../../tests/commercial-drafting-journey-browser-smoke.mjs) and [milestone](../../tests/milestone-invoice-postgres-smoke.mjs) journeys cover charge availability and denied refresh. See the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
+
 ## Inspect milestone invoice drafts
 
 WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-draft-access) applies once per milestone batch inspection. [Source checks](../../tests/milestone-invoice-source-smoke.mjs) cover query counts and worker scope. The [invoice journey](../../tests/milestone-invoice-postgres-smoke.mjs) verifies revocation on empty and populated drafts. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-draft-access).

@@ -680,7 +680,9 @@ Reverting the client removes the review step. It cannot undo a financial transit
 
 In **Invoice-ready draft batches**, choose the engagement before filling the period, basis, owner and reason. Switching engagements resets those inputs. Check the displayed client, contract and currency. The form identifies missing or invalid inputs before creation.
 
-After a successful creation, reload and select the saved batch under **Retained draft**. If the reply is lost, use **Read original invoice draft receipt** and verify the result before continuing. The creation form starts empty after either success path. When reserving a whole item, enter a fresh reason for each selection. Reloading clears the acknowledgement and item selection but preserves the text of a separate unfinished draft.
+After creation, check the selected draft and retained total. The creation form starts empty. When reserving a whole item, enter a fresh reason for each selection. The draft and available items refresh after each save. Check that the retained count advances and the reserved item disappears. A separate unfinished draft keeps its text and needs fresh confirmation.
+
+If the save reply is lost, use **Read original invoice draft receipt**. Once a save is confirmed, **Retry draft refresh** reads the latest data without resubmitting. If access changes, check the account, role and entity before reloading. After cancellation, reload to verify released items.
 
 To roll back, restore the previous frontend bundle and preserve all batch, occupancy, audit and receipt records. No migration is required.
 

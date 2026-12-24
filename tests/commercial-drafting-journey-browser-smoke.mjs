@@ -441,9 +441,15 @@ const verifyCommercialDrafting = async reversalScenario => {
     await desk.getByRole('checkbox',{name:'Confirm the displayed client, contract and currency'}).check();
     const post=(suffix)=>draftPage.waitForResponse(r=>r.url().endsWith('/api/v1/invoice-drafts/'+suffix) && r.request().method()==='POST');
     const creating=post('batches');
+    await draftPage.route(url=>/^\/api\/v1\/invoice-drafts\/batches\/[^/]+$/.test(url.pathname),
+      intercepted=>intercepted.fulfill({status:403,json:{error:'Synthetic access change'}}),{times:1});
     await desk.getByRole('button',{name:'Create invoice Draft'}).click();
     const created=await creating;assert.equal(created.status(),201,await created.text());
     const fixedBatch=(await created.json()).batch.id;
+    await desk.getByText(/Draft created. Access changed/).waitFor();
+    assert.equal(await desk.getByLabel('Invoice draft',{exact:true}).count(),0);
+    assert.equal(await desk.getByRole('button',{name:'Retry draft refresh'}).count(),0);
+    assert.equal(await desk.getByRole('button',{name:'Read original invoice draft receipt'}).count(),0);
     const workerStatus=status=>pool.query('update employees set status=$1 where id=$2',[status,ownerId]);
     await workerStatus('On Leave');
     const unavailable=await apiRequest('/api/v1/invoice-drafts/batches/'+fixedBatch+'/lines',{method:'POST',identity:identities.reader,
@@ -1847,18 +1853,21 @@ const verifyCommercialDrafting = async reversalScenario => {
       await desk.getByRole('button',{name:'Create invoice Draft'}).click();
       const created=await creating;assert.equal(created.status(),201,await created.text());
       const batchId=(await created.json()).batch.id;
+      await desk.getByText('Draft created. Available items refreshed.').waitFor();
+      assert.equal(await desk.getByLabel('Invoice draft',{exact:true}).inputValue(),batchId);
       const inspectDraft=async()=>{
         await loadDrafts();
         await desk.getByLabel('Invoice draft',{exact:true}).selectOption(batchId);
         await desk.getByRole('button',{name:'Inspect invoice draft'}).click();
       };
-      await inspectDraft();
       await desk.getByLabel('Available invoice item').selectOption(prefix+':'+receipt.itemId);
       await desk.getByLabel('Invoice item reason').fill('Reserve the exact approved contract charge');
       const reserving=post('batches/'+batchId+'/lines');
       await desk.getByRole('button',{name:'Reserve selected whole item'}).click();
       const reserved=await reserving;assert.equal(reserved.status(),201,await reserved.text());
       const line=(await reserved.json()).line;
+      await desk.getByText('Item reserved. Available items refreshed.').waitFor();
+      await desk.getByText(/Retained lines 1/).waitFor();
       assert.deepEqual([line.eventId,line.itemId,line.amount,line.snapshotId],
         [receipt.eventId,receipt.itemId,expectedLineAmount,null]);
       await verifyAging(receipt, source, finance, true);

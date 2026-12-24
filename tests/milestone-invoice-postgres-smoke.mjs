@@ -511,12 +511,9 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         await ui.getByLabel('Available invoice item').selectOption('milestone:' + final.itemId);
         await ui.getByLabel('Invoice item reason').fill('Synthetic browser reservation');
         await ui.getByRole('button', { name: 'Reserve selected whole item' }).click();
-        await ui
-          .getByText('Operation recorded. Reload the current draft and register before another action.')
-          .waitFor();
-        await ui.getByRole('button', { name: 'Load drafts and available items' }).click();
-        await ui.getByLabel('Invoice draft', { exact: true }).selectOption(uiDraft.batch.id);
-        await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+        await ui.getByText('Item reserved. Available items refreshed.').waitFor();
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), uiDraft.batch.id);
+        assert.equal(await ui.getByLabel('Invoice item reason').inputValue(), '');
         await ui.getByText(/Retained lines 1/).waitFor();
         await verifyRevocation(1);
         await ui.getByText('Supporting evidence', { exact: true }).click();
