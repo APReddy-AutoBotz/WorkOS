@@ -680,6 +680,8 @@ Reverting the client removes the review step. It cannot undo a financial transit
 
 For time and materials, check the work date, amount and eligibility date in **Available item**. If the loaded page has no matches, use **More available items** until the remaining pages are checked. For similar entries, open **Item references** and compare the work entry and event with the register. The row number is local to the loaded list. Use the item ID and version for reconciliation.
 
+In a narrow panel, open **Choose an item** and compare both dates before selecting a row. Press Escape to close the list without changing the selection. Check that widening the panel preserves the selection and reason. Open the selected row and use **Clear selection** to clear both. At 320 and 375 pixels verify the full amount and dates are readable before and after selection.
+
 In **Invoice-ready draft batches**, choose the engagement before filling the period, basis, owner and reason. Switching engagements resets those inputs. Check the displayed client, contract and currency. The form identifies missing or invalid inputs before creation.
 
 After a successful creation, reload and select the saved batch under **Retained draft**. If the reply is lost, use **Read original invoice draft receipt** and verify the result before continuing. The creation form starts empty after either success path. When reserving a whole item, enter a fresh reason for each selection. Reloading clears the acknowledgement and item selection but preserves the text of a separate unfinished draft.

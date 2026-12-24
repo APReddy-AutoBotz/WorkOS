@@ -4,6 +4,7 @@ import { milestoneInvoiceItemMatches } from '../../shared/milestone-invoice-sour
 import { milestoneBilling } from '../services/milestoneBilling';
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceDraft, invoiceItemMatches } from '../../shared/invoice-batch-draft.mjs';
+import { InvoiceTimeItemPicker } from './InvoiceTimeItemPicker';
 import { InvoiceCancellationReview } from './InvoiceCancellationReview';
 import { ApiClientError } from '../services/apiClient';
 import {
@@ -628,9 +629,11 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                     ))}
                   </ul>
                   {canPrepare && detail.batch.state === 'Draft' && detail.batch.ownerCurrent && (
-                    <fieldset disabled={busy || !!pending} className="billing-review space-y-3 rounded-xl border border-border-light bg-white p-4">
+                    <fieldset disabled={busy || !!pending} className="@container billing-review space-y-3 rounded-xl border border-border-light bg-white p-4">
                       <legend className="px-1">Reserve a whole approved-unbilled item</legend>
-                      <label className="block">
+                      {timeBatch ? (
+                        <InvoiceTimeItemPicker items={matchingItems} value={itemId} change={resetItem}/>
+                      ) : <label className="block">
                         Available item
                         <select
                           aria-label="Available invoice item"
@@ -640,19 +643,13 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                           <option value="">Choose an item</option>
                           {isContractCharge(detail.batch.sourceType)
                             ? chargeItems.map(x=><option key={x.id} value={x.value}>{x.label}</option>)
-                            : detail.batch.sourceType === 'MILESTONE_ACCEPTANCE'
-                            ? milestones.map((x) => (
+                            : milestones.map((x) => (
                                 <option key={x.id} value={'milestone:' + x.id}>
                                   {x.currency} {formatNativeAmount(x.currency, x.amount)} · {x.evidence.milestoneId} · {x.engagementId}
                                 </option>
-                              ))
-                            : matchingItems.map((x, index) => (
-                                <option key={x.id} value={x.id}>
-                                  Work {x.evidence.workDate} · {x.currency} {formatNativeAmount(x.currency, x.amount)} · Eligible {x.eligibleOn} · #{index + 1}
-                                </option>
                               ))}
                         </select>
-                      </label>
+                      </label>}
                       {timeBatch && !matchingItems.length && (
                         <p role="status">{registerNext
                           ? 'No matching items loaded yet. Choose More available items to check the next page.'
@@ -675,8 +672,8 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                             </button>
                           )}
                       {chosen && (
-                        <div key={chosen.id} className="space-y-2 rounded-lg bg-bg-secondary p-3">
-                          <div role="status" className="flex flex-wrap items-center justify-between gap-2">
+                        <div key={chosen.id} className="rounded-lg bg-bg-secondary px-3">
+                          <div role="status" className="hidden @min-[40rem]:flex flex-wrap items-center justify-between gap-2 pt-3">
                             <strong className="text-heading">Work date {chosen.evidence.workDate}</strong>
                             <span>Eligible {chosen.eligibleOn}</span>
                             <strong className="text-primary tabular-nums">{chosen.currency} {formatNativeAmount(chosen.currency, chosen.amount)}</strong>

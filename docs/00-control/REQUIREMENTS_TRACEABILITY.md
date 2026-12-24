@@ -88,7 +88,7 @@ WOS-COM-006/014, WOS-APR-003, WOS-NFR-OBS-005 and WOS-NFR-UX-005. The [validator
 
 ## Time and materials invoice selection
 
-WOS-INV-001/002/003 and WOS-NFR-UX-001/002/005. The [draft workspace](../../src/components/InvoiceDraftWorkspace.tsx) shows matching entries with both dates, amount and expandable source references. The [invoice journey](../../tests/invoice-draft-journey-browser-smoke.mjs) checks mismatched clients and dates, a later page, keyboard access, selection reset, reservation and the empty register. See [draft preparation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
+WOS-INV-001/002/003 and WOS-NFR-UX-001/002/005. The [draft workspace](../../src/components/InvoiceDraftWorkspace.tsx) and [time entry picker](../../src/components/InvoiceTimeItemPicker.tsx) show matching entries with both dates, amount and expandable source references. The [invoice journey](../../tests/invoice-draft-journey-browser-smoke.mjs) checks mismatched clients and dates, a later page, keyboard focus, narrow layouts, resizing, selection reset, reservation and the empty register. See [draft preparation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
 
 ## Invoice draft read recovery
 

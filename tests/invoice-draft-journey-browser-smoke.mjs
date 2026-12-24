@@ -922,6 +922,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const availablePicker = ui.getByLabel('Available invoice item');
         await ui.getByText(/No matching items loaded yet/).waitFor();
         assert.equal(await availablePicker.locator('option').count(), 1);
+        const compact = ui.getByRole('button', {name:/^Available item /});
+        const matches = ui.getByRole('group', {name:'Matching time entries'});
+        await p.setViewportSize({width:320,height:740});
+        await compact.waitFor();
+        assert.ok(await compact.isDisabled());
+        assert.equal(await availablePicker.isVisible(), false);
         await ui.getByRole('button', {name: 'More available items', exact: true}).press('Enter');
         const option = availablePicker.locator('option').nth(1);
         await option.waitFor({state: 'attached'});
@@ -929,6 +935,47 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(await option.getAttribute('value'), item.id);
         assert.ok((await option.innerText()).includes('Work ' + item.evidence.workDate));
         assert.ok((await option.innerText()).includes('Eligible ' + item.eligibleOn));
+        const displayDate = iso => new Intl.DateTimeFormat('en-GB', {
+          day:'numeric', month:'short', year:'numeric', timeZone:'UTC',
+        }).format(new Date(iso + 'T00:00:00Z'));
+        const choice = matches.getByRole('button', {name:/Work /});
+        await compact.press('Enter');
+        await choice.waitFor();
+        assert.equal(await matches.getByRole('button').count(), 1);
+        await choice.press('Escape');
+        assert.equal(await compact.getAttribute('aria-expanded'), 'false');
+        assert.ok(await compact.evaluate(el => document.activeElement === el));
+        assert.equal(await availablePicker.inputValue(), '');
+        for (const width of [320,375]) {
+          await p.setViewportSize({width,height:740});
+          await compact.press('Enter');
+          await choice.waitFor();
+          await choice.press('Enter');
+          assert.ok(await compact.evaluate(el => document.activeElement === el));
+          assert.equal(await availablePicker.inputValue(), item.id);
+          const text = await compact.innerText();
+          assert.ok(text.includes('Work ' + displayDate(item.evidence.workDate)));
+          assert.ok(text.includes('Eligible ' + displayDate(item.eligibleOn)));
+          assert.ok(text.includes('USD 125.15'));
+          assert.ok(await compact.evaluate(el => el.getBoundingClientRect().right <= innerWidth &&
+            [el,...el.querySelectorAll('span')].every(node => node.scrollWidth <= node.clientWidth)));
+          await ui.getByLabel('Invoice item reason').fill('Preserve this reason');
+          await compact.press('Enter');
+          assert.equal(await choice.getAttribute('aria-pressed'), 'true');
+          await choice.press('Enter');
+          assert.equal(await ui.getByLabel('Invoice item reason').inputValue(), 'Preserve this reason');
+          await p.setViewportSize(originalViewport);
+          await availablePicker.waitFor();
+          assert.equal(await availablePicker.inputValue(), item.id);
+          assert.equal(await ui.getByLabel('Invoice item reason').inputValue(), 'Preserve this reason');
+          await p.setViewportSize({width,height:740});
+          await compact.press('Enter');
+          await matches.getByRole('button',{name:'Clear selection'}).press('Enter');
+          assert.equal(await availablePicker.inputValue(), '');
+          assert.equal(await ui.getByLabel('Invoice item reason').inputValue(), '');
+          assert.ok(await ui.getByRole('button',{name:'Reserve selected whole item'}).isDisabled());
+        }
+        await p.setViewportSize(originalViewport);
         const cancelReason = ui.getByLabel('Invoice cancellation reason');
         const review = ui.getByRole('button', { name: 'Review cancellation' });
         const dialog = ui.getByRole('dialog', { name: 'Review invoice cancellation' });
