@@ -21,6 +21,53 @@ async function readContractCreationEvidence(pool, id) {
 }
 
 
+// Compare the isolated restore with the last authorized state, not just with its own dump.
+// Keep session hashes and account details out of assertion messages.
+async function accessEvidence(pool, userId) {
+  const {rows:[state]} = await pool.query(`
+    select
+      (select array_agg(id order by id) from user_permission_grants where user_id=$1) as personal,
+      (select array_agg(id order by id) from permission_change_history where user_id=$1) as history,
+      (select count(*)::int from session_revocations where user_id=$1) as logouts`, [userId]);
+  return state;
+}
+
+async function verifyWithdrawal(source, identities, contractId, contract) {
+  const identity = identities.denied;
+  const access = () => accessEvidence(source.pool, identity.id);
+  let grantId;
+  await withCommercialApi({...source, identities}, async ({request}) => {
+    assert.equal((await request('/workspace', {identity})).status, 403);
+    const granted = await request('/api/permissions/user-grants', {
+      method:'POST', body:{userId:identity.id, permissionKey:'commercial.contracts.view'},
+    });
+    assert.equal(granted.status, 200);
+    grantId = granted.body.id;
+    assert.equal((await request('/workspace', {identity})).status, 200);
+  });
+  const before = await access();
+  assert.deepEqual(before.personal, [grantId]);
+  assert.equal(before.logouts, 0);
+  await verifyRestoredArchive(source, 'Before access withdrawal', async earlier => {
+    // Only the source accepts requests. Keep the older recovery database offline.
+    await withCommercialApi({...source, identities}, async ({request}) => {
+      assert.equal((await request('/api/permissions/user-grants/'+grantId, {method:'DELETE'})).status, 200);
+      assert.equal((await request('/workspace', {identity})).status, 403);
+      assert.equal((await request('/api/auth/logout', {method:'POST', identity})).status, 200);
+    });
+    const latest = await access();
+    assert.equal(latest.personal, null);
+    assert.equal(latest.history.length, before.history.length + 1);
+    assert.equal(latest.logouts, 1);
+    assert.deepEqual(await readContractCreationEvidence(earlier.pool, contractId), contract);
+    assert.deepEqual(await readContractCreationEvidence(source.pool, contractId), contract);
+    const stale = await accessEvidence(earlier.pool, identity.id);
+    assert.deepEqual(stale, before);
+    assert.notDeepEqual(stale, latest, 'Do not reopen a restored database missing access withdrawals');
+  });
+  return access();
+}
+
 for (const historical082p of [false,true]) await withCommercialDatabase(async source => {
   if (historical082p) {
     await withCommercialMigrationsThrough('082p_wos06_retainer_credit',rootDir=>runMigrations({pool:source.pool,rootDir,logger:{log(){}}}));
@@ -42,6 +89,7 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
     contractId = saved.body.id;
   });
   const sourceEvidence = await readContractCreationEvidence(source.pool,contractId);
+  const expectedState = historical082p ? null : await verifyWithdrawal(source, identities, contractId, sourceEvidence);
   const sampled = await seedDeliverySignals(source.pool);
   const profile = {skills:[{skill:'Synthetic recovery skill',proficiency:'Experienced'}],certifications:[],availabilityNote:null};
   if (historical082p) {
@@ -50,6 +98,7 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
       [randomUUID(),commercialFixture.organizationId,commercialFixture.legalEntityId,commercialFixture.ownerId,profile,identities.manager.id]);
   }
   await verifyRestoredArchive(source,historical082p ? '082p archive recovery' : 'Commercial contract recovery',async target => {
+    if (expectedState) assert.deepEqual(await accessEvidence(target.pool, identities.denied.id), expectedState);
     await verifyConnectionBudget(target);
     await verifyRecoveredSignals(target.pool, sampled);
     assert.deepEqual(await readContractCreationEvidence(target.pool,contractId),sourceEvidence);
