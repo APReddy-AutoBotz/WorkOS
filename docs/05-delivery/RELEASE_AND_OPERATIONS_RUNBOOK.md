@@ -1435,6 +1435,8 @@ Inspect sanitized attempts in the event selector. Confirmed provider refusal fol
 
 ### External approval completion notices
 
+For final work approval, verify that the scoped operation, approval instance and recipient identify the same completion receipt. A missing match records a queue failure for recovery. Preserve the original decision and use its operation to reconcile every recipient before considering a resend. Check `npm run test:standard-profile` on a disposable database after changing the lookup. Inspect the final-stage 95th percentile and confirm that the receipt query constrains the instance before reading transitions. Rolling back the API requires no schema or policy changes for this lookup.
+
 Apply migration 169 before starting the application. Under **External delivery event**, select **Approval completed**. A settings operator can publish localized plain-text Email and Teams policies for the current legal entity. Select Optional to send only to recipients who selected the channel. Each recipient can turn In-app, Email and Teams on or off independently. To turn off an external channel for new completion notices and suppress its outstanding attempts, publish a Disabled version. Policies apply prospectively.
 
 The completion notification uses the retained final approval and its canonical recipient reasons. Eligible sources include work, assignments, leave, rate and cost candidates, budgets, purchase-order release, contract terms, T&M valuation policy, T&M and milestone eligibility, invoice batches and line reversal reviews. The worker checks current scope, channel preference, policy, release and destination before each attempt. Use external copy that directs recipients to the signed-in workspace.
