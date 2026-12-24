@@ -116,6 +116,10 @@ For example, a charge of 100 with an approved discount of 30 can support a write
 
 Every eligibility event records source type and immutable source version, organization/legal entity, client/contract/engagement, approval or contractual-due/acceptance evidence, eligible date, currency, decimal amount, calculation/policy/rounding evidence where applicable, event version/status, and reversal/supersession lineage.
 
+## Invoice owner discovery
+
+Invoice preparers can search active workers within their authorized directory scope by name or employee code. The server limits results to active accounts with current invoice ownership authority for the selected legal entity and source. It returns eligible roles for explicit selection. Search does not grant access to any item or guarantee a later reservation. Creation rechecks the named account and role. A preparer with an approved account ID and role may still supply them directly without widening directory visibility.
+
 ## Approved-unbilled register
 
 The only batchable object is a versioned `approved_unbilled_item`. Exactly one register item is created for one billing-eligibility-event version. The register item retains the complete event lineage and current/historical batch membership state.
