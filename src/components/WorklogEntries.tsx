@@ -111,11 +111,15 @@ export function WorklogEntries(p:Props) {
       </div>)}
   </section>;
   return <section aria-label="Time entries" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
-    {daily && <div className="grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
-      {labels.map((label,i)=><button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}
-        onClick={()=>p.selectDay(i)} className="min-w-0 border-b-2 border-transparent px-1 py-3 text-xs aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary-strong sm:text-sm">
-        {label.replace(/ [A-Za-z]+$/,'')}<strong className="mt-1 block tabular-nums">{p.totals[i]}h</strong>
-      </button>)}
+    {daily && <div className="@container grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
+      {labels.map((label,i)=>{
+        const [weekday,date] = label.split(' ');
+        return <button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}
+          onClick={()=>p.selectDay(i)} className="flex min-w-0 flex-col border-b-2 border-transparent px-px py-3 text-center text-xs aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary-strong @[28rem]:text-sm">
+          <span>{weekday} <span className="block tabular-nums @[22rem]:inline">{date}</span></span>
+          <strong className="mt-1 tabular-nums [overflow-wrap:anywhere]">{p.totals[i]}h</strong>
+        </button>;
+      })}
     </div>}
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
       <h2 className="font-semibold text-heading">{daily?labels[p.days[0]]+' · '+p.totals[p.days[0]]+'h':'Weekly hours'}</h2>

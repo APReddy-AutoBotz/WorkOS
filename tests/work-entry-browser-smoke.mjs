@@ -84,6 +84,26 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       const tap=name=>phone.getByRole('button',{name,exact:true}).click();
       await tap('Day');
       await phone.getByText('Week total · 3.25h',{exact:true}).waitFor();
+      const days=phone.getByRole('region',{name:'Time entries'}).locator('button[aria-pressed]');
+      await days.first().waitFor();
+      assert.equal(await days.count(),7);
+      for (const width of [320,360,375,390,412,768]) {
+        await phone.setViewportSize({width,height:812});
+        const layout=await days.evaluateAll(buttons=>buttons.map(button=>{
+          const hours=button.querySelector('strong');
+          const date=button.querySelector('span');
+          return {
+            top:hours.getBoundingClientRect().top,
+            lines:Math.round(date.getBoundingClientRect().height/parseFloat(getComputedStyle(date).lineHeight)),
+            overflow:button.scrollWidth-button.clientWidth,
+            hours:hours.textContent,
+          };
+        }));
+        assert.ok(layout.every(d=>Math.abs(d.top-layout[0].top)<1 && d.overflow===0),'Daily totals at '+width);
+        assert.ok(layout.some(d=>d.hours==='3.25h'));
+        if (width<=375 || width>=768) assert.ok(layout.every(d=>d.lines===(width<=375?2:1)));
+      }
+      await phone.setViewportSize({width:320,height:812});
       const editPhone=async()=>{
         await tap('Add time');
         const add=phone.getByRole('dialog',{name:'Add time'});

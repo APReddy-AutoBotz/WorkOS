@@ -495,6 +495,8 @@ Keep synthetic results separate from the buyer’s named role tests. If this reh
 
 ## Verify weekly work entry
 
+Run `node tests/work-entry-browser-smoke.mjs` with Chromium and disposable PostgreSQL. In Day view, resize the editor with a saved decimal entry. Compare the seven totals at 320, 360 and 375 pixels and again on desktop. Each weekday must have the same date layout and each total must start on the same line. Confirm the selected date and hours survive resizing. Restore the prior frontend to revert the layout.
+
 In a draft, enter invalid hours and move to another day. Try both week arrows and Reload work. Escape or Keep editing should preserve the original text. Discard and switch week should load only the selected week. After a save conflict, Discard and reload should restore the stored exact hours. Neither action may send a write. Verify that a successful save removes the prompt and a scope change clears a rejected week and its open confirmation.
 
 Run `npm run test:work-capture-modes-journey` with Chromium and a disposable PostgreSQL database. Edit a draft and refresh the browser. Cancel the browser warning and check that the value remains. Try closing a second tab after a save conflict. Cancelling should keep the local value without retrying the save. After a successful save, discarding the conflict or losing access, expect no browser warning.
