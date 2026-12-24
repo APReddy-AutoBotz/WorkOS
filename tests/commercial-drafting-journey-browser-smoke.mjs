@@ -3,6 +3,7 @@ import {verifyValue} from './support/service-valuation-receipt.mjs';
 import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
 import {verifyCrossModelReconciliation} from './support/cross-model-reconciliation.mjs';
+import {verifyCompactCharges} from './support/compact-charge-journey.mjs';
 import {verifyPortfolioBaseCurrency} from './support/portfolio-base-currency-verification.mjs';
 import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
@@ -1744,6 +1745,8 @@ const verifyCommercialDrafting = async reversalScenario => {
               await row.waitFor();
               assert.deepEqual(await row.getByRole('cell').allTextContents(), [a.currency, '2', '2', '0.00', '0']);
               assert.equal(await report.getByRole('button', {name: 'Download audited portfolio CSV'}).count(), 0);
+              await verifyCompactCharges(viewer.page, report.getByRole('region', {name: label + ' billing balances'}),
+                sourceType === 'FIXED_FEE_INSTALLMENT');
             } finally {
               await viewer.context.close();
             }
