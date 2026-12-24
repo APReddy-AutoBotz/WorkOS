@@ -18,6 +18,10 @@ Workers record reviewable daily or weekly work evidence under buyer-configurable
 
 Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
 
+## Confirming a draft
+
+After the server confirms a whole-week draft, show a single dismissible status beside Save Draft in compact Day and Week views. Keep the total visible. Do not announce success while a write is pending or after a refusal. Retire the confirmation on the next change, including invalid hour text. Switching to the detailed editor keeps its existing notice location. Saving a draft does not submit it for review.
+
 ## Leaving an unfinished week
 
 Before following a link, going Back or Forward, or opening another saved week, review unsaved changes on a draft or rejected week. Check the entire Saturday through Friday period, including invalid text on a hidden day. A jump within the same editor preserves edits. Cancellation keeps the local values. Explicit discard retires the editor even on an immediate return. Reopen the week from the server without submitting, resubmitting or altering retained history.

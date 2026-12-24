@@ -165,7 +165,12 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     return()=>{mounted.current=false;++generation.current;window.removeEventListener('workos:organization-scope-switch-requested',changed);window.removeEventListener('workos:organization-scope-changed',changed);window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
   },[]);
   const [assignedProjects, setAssignedProjects] = useState<AssignedWork[]>([]);
-  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean; routingRefused?: boolean } | null>(null);
+  const [lastNotice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean; routingRefused?: boolean } | null>(null);
+  // Only the exact rows acknowledged by this save can carry its confirmation.
+  // Invalid hour text lives outside the rows and must also retire that feedback.
+  const draftSaved = lastNotice?.type === 'success' && status === 'Draft';
+  const confirmedDraft = draftSaved && loaded && !saving && rows === savedRows.current && !hasInvalidHours;
+  const notice = draftSaved && (!confirmedDraft || !detailed) ? null : lastNotice;
   const noticeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (notice?.routingRefused) noticeRef.current?.scrollIntoView({block:'nearest'});
@@ -695,6 +700,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           const next=removeVisibleCaptureRow(rows,hourDrafts,id,[day]);setRows(next.rows);setHourDrafts(next.drafts);
         }}
         change={updateHours} apply={addTime} selectDay={setDailyIndex}
+        confirmation={confirmedDraft ? {message:lastNotice.message, dismiss:()=>setNotice(null)} : undefined}
         editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
         advanced={()=>layout.setDetailed(true)}/>}
       {loaded && editable() && weekOpen && (

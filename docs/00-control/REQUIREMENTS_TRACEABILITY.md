@@ -16,6 +16,10 @@ WOS-APR-002, WOS-NFR-UX-001 and WOS-NFR-UX-003. The [policy editor](../03-specif
 
 WOS-APR-003, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [approval specification](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#review-retained-work) covers individual and batch inspection. The [review journey](../../tests/work-approval-journey-browser-smoke.mjs) checks four widths, intact dates, table headings and entry contents before the ordered decisions. See [review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-retained-work-on-small-screens).
 
+## Confirm a saved week
+
+WOS-04 / PR-008, WOS-TIM-001 and WOS-NFR-UX-001/002. The [draft confirmation](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#confirming-a-draft) follows the server response in both compact entry modes. The [employee journey](../../tests/work-entry-browser-smoke.mjs) checks proximity, pending requests, invalid edits, dismissal and refusals. See [operator verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-draft-feedback).
+
 ## Preserve work when an approval route is unavailable
 
 WOS-TIM-001, WOS-TIM-006 and WOS-APR-002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md) keeps unsent work editable after a confirmed routing refusal. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) verifies both refusal codes, retained hours and remarks, a separate draft save, an uncertain response and a successful retry under the existing policy. See [route recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-refused-work-approval-route).
