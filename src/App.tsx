@@ -1,4 +1,4 @@
-import {reviewId} from './services/teamsReturn';
+import {reviewId, workspaceForSignIn} from './services/teamsReturn';
 import React, { Suspense } from 'react';
 import {lazyPage, PageLoadError} from './config/lazyPage';
 import {CommercialWorkspace} from './pages/CommercialWorkspace';
@@ -61,7 +61,8 @@ const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
   if (!authService.isAuthenticated()) {
     const preview = location.pathname === '/timesheets' && reviewId(location.search);
-    return <Navigate to={preview ? '/login?teamsPreview='+preview : '/login'} replace />;
+    return <Navigate to={preview ? '/login?teamsPreview='+preview : '/login'}
+      state={preview ? null : workspaceForSignIn(location.pathname)} replace />;
   }
   const user = authService.getCurrentUser();
   const canUseScopeFreeAudit = canOpenAuditWithoutOrganizationScope(user);

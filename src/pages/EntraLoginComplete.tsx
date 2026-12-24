@@ -1,4 +1,4 @@
-import {takeReview} from '../services/teamsReturn';
+import {takeSignInDestination} from '../services/teamsReturn';
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
@@ -19,7 +19,7 @@ export const EntraLoginComplete = () => {
       if (controller.signal.aborted) return;
       window.clearTimeout(timer);
       if (session) {
-        navigate(takeReview(), { replace: true });
+        navigate(takeSignInDestination(), { replace: true });
       } else {
         setFailure('entra_session_failed');
       }
