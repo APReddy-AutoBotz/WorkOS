@@ -48,6 +48,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     'commercial.tm_billing.view',
     'commercial.tm_billing.manage',
     'commercial.tm_billing.decide',
+    'commercial.invoice_drafts.view',
+    'commercial.invoice_export.view',
   ])
     await pool.query(
       "insert into role_permissions(role_name,permission_key,enabled)values('Admin',$1,true)on conflict(role_name,permission_key)do update set enabled=true",
@@ -387,6 +389,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                   'commercial.tm_billing.view',
                   'commercial.tm_billing.manage',
                   'commercial.tm_billing.decide',
+                  'commercial.invoice_drafts.view',
+                  'commercial.invoice_export.view',
                 ],
               },
               scope: { organizationId: f.organizationId, legalEntityId: f.legalEntityId },
@@ -674,6 +678,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(await next.count(), 0);
         await recovered();
 
+        const report = page.getByRole('region', { name: 'Billing reconciliation', exact: true });
+        const choose = report.getByLabel('Reconciliation engagement');
+        await choose.selectOption(roots.engagement.id);
+        const reportPath = '/api/v1/invoice-drafts/reconciliation';
+        const reportWait = wait(page, reportPath);
+        await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
+        assert.equal((await body(reportWait)).items.length, 1);
+        const result = report.getByText(/Control exceptions: 0/);
+        await result.waitFor();
         const setRead = async (enabled) => {
           const changed = await pool.query(
             "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.tm_billing.view'",
@@ -687,11 +700,47 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await billing.getByText(/Billing access changed/).waitFor();
           assert.equal(await register.count(), 0);
           assert.equal(await billing.getByText(/USD 80.0000/).count(), 0);
+          await report.getByText(/Reports cleared/).waitFor();
+          assert.equal(await result.count(), 0);
+          assert.equal(await choose.inputValue(), '');
         } finally {
           await setRead(true);
         }
         await recovered();
         assert.deepEqual(calls, Array.from({ length: 7 }, () => ['GET', registerPath]));
+        // A report authorized before withdrawal may arrive after the register has been refused.
+        await choose.selectOption(roots.engagement.id);
+        const captured = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        await page.route((url) => url.pathname === reportPath, async (route) => {
+          try {
+            const response = await route.fetch();
+            captured.resolve(response.status());
+            await release.promise;
+            await route.fulfill({ response });
+          } catch (error) {
+            captured.reject(error);
+            await route.abort();
+          }
+        }, { times: 1 });
+        const delayed = wait(page, reportPath);
+        await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
+        try {
+          assert.equal(await Promise.race([captured.promise, delayed]), 200);
+          await setRead(false);
+          await reload(403);
+          await billing.getByText(/Billing access changed/).waitFor();
+          assert.equal(await choose.inputValue(), '');
+        } finally {
+          release.resolve();
+          await setRead(true);
+        }
+        assert.equal((await body(delayed)).items.length, 1);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await result.count(), 0);
+        assert.equal(await report.getByText(/Reports cleared/).count(), 1);
+        await recovered();
+        assert.deepEqual(calls, Array.from({ length: 9 }, () => ['GET', registerPath]));
         await last.actor.p.evaluate(() =>
           window.dispatchEvent(new Event('workos:organization-scope-switch-requested')),
         );

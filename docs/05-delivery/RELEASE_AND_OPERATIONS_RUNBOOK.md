@@ -2232,7 +2232,7 @@ For an adopted rate conflict, inspect the two candidate version IDs shown at the
 
 Select **Load approved-unbilled register** again after a failed read, including a failure on a later page. This starts at the first page. Discard any earlier amounts or partial lists. Only a successful response can establish that there are no visible items. If billing access changed, verify the active account, role, organization and legal entity before reloading. Recheck current access with an administrator if the denial persists.
 
-Register reads issue no billing decisions. If a separate write is still awaiting confirmation, use **Read original billing receipt** before taking further action. Never resubmit a billing decision to refresh the register.
+An access denial on the register also clears the engagement and portfolio reconciliation results. After access is restored, select the engagement again and reload the reports. Register reads issue no billing decisions. If a separate write is still awaiting confirmation, use **Read original billing receipt** before taking further action. Never resubmit a billing decision to refresh the register.
 
 ### T&M billing review cancellation
 

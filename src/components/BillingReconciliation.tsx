@@ -79,6 +79,13 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     const check = () => {
       if (current.current && !isRateContextCurrent(current.current)) clear();
     };
+    const registerDenied = () => {
+      // Both reconciliation views require the register's read permissions.
+      clear();
+      setEngagement('');
+      setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+    };
+    window.addEventListener('workos:billing-register-access-denied', registerDenied);
     window.addEventListener('workos:organization-scope-switch-requested', clear);
     window.addEventListener('workos:organization-scope-changed', clear);
     window.addEventListener('focus', check);
@@ -86,6 +93,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     return () => {
       generation.current++;
       current.current = null;
+      window.removeEventListener('workos:billing-register-access-denied', registerDenied);
       window.removeEventListener('workos:organization-scope-switch-requested', clear);
       window.removeEventListener('workos:organization-scope-changed', clear);
       window.removeEventListener('focus', check);

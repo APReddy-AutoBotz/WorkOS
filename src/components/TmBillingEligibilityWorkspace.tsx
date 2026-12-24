@@ -283,6 +283,7 @@ const TmBillingEngagement = ({
       (error) => {
         if (error instanceof ApiClientError && [401, 403].includes(error.status)) {
           clear('Billing access changed. Check your role and organization before reloading the register.');
+          window.dispatchEvent(new Event('workos:billing-register-access-denied'));
           return;
         }
         setNotice(
