@@ -124,6 +124,7 @@ const TmBillingEngagement = ({
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
+    registerRead = useRef<RateContext | null>(null),
     context = useRef<RateContext | null>(null);
   useEffect(() => {
     onLockChange(busy || !!pending);
@@ -162,6 +163,7 @@ const TmBillingEngagement = ({
     setPolicyReason('');
     setPending(null);
     setBusy(false);
+    registerRead.current = null;
     setRegister(null);
     setNotice(message);
   };
@@ -171,6 +173,15 @@ const TmBillingEngagement = ({
     const check = () => {
       if (context.current && !isRateContextCurrent(context.current)) block();
     };
+    const reportDenied = () => {
+      // Reports require additional permissions. Discard the shared read, never a pending write receipt.
+      if (!registerRead.current) return;
+      if (registerRead.current === context.current)
+        setNotice('Register cleared. Check your access and reload the register.');
+      registerRead.current = null;
+      setRegister(null);
+    };
+    window.addEventListener('workos:billing-report-access-denied', reportDenied);
     window.addEventListener('workos:organization-scope-switch-requested', block);
     window.addEventListener('workos:organization-scope-changed', block);
     window.addEventListener('focus', check);
@@ -178,6 +189,7 @@ const TmBillingEngagement = ({
     return () => {
       mounted.current = false;
       ++generation.current;
+      window.removeEventListener('workos:billing-report-access-denied', reportDenied);
       window.removeEventListener('workos:organization-scope-switch-requested', block);
       window.removeEventListener('workos:organization-scope-changed', block);
       window.removeEventListener('focus', check);
@@ -273,14 +285,18 @@ const TmBillingEngagement = ({
     void run(
       async (c) => {
         const previous = append ? register : null;
+        registerRead.current = c;
         setRegister(null);
         setNotice('Loading the approved-unbilled register…');
         const page = await tmBillingEligibility.register(c, previous?.nextAfter ?? undefined);
+        if (registerRead.current !== c) return;
         const items = previous ? [...previous.items, ...page.items] : page.items;
         setRegister({ items, nextAfter: page.nextAfter });
         setNotice('');
       },
       (error) => {
+        if (!registerRead.current) return;
+        registerRead.current = null;
         if (error instanceof ApiClientError && [401, 403].includes(error.status)) {
           clear('Billing access changed. Check your role and organization before reloading the register.');
           window.dispatchEvent(new Event('workos:billing-register-access-denied'));
@@ -294,6 +310,7 @@ const TmBillingEngagement = ({
   const perform = (op: TmBillingOperation) => {
     if (pending) return;
     void run(async (c) => {
+      registerRead.current = null;
       setRegister(null);
       setPending(op);
       try {

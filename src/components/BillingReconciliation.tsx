@@ -3,6 +3,7 @@ import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
 import { reportExportKey } from '../services/invoiceWorkspacePermissions';
 import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
+import { ApiClientError } from '../services/apiClient';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -66,6 +67,20 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
   }, []);
+  const clearReports = useCallback(() => {
+    clear();
+    setEngagement('');
+    setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+  }, [clear]);
+  const reportFailure = (run: number, error: unknown, fallback: string) => {
+    if (generation.current !== run) return;
+    if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) {
+      clearReports();
+      if (error.status !== 404) window.dispatchEvent(new Event('workos:billing-report-access-denied'));
+      return;
+    }
+    setMessage(fallback);
+  };
   const reportContext = () => {
     if (current.current) {
       if (isRateContextCurrent(current.current)) return current.current;
@@ -79,13 +94,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     const check = () => {
       if (current.current && !isRateContextCurrent(current.current)) clear();
     };
-    const registerDenied = () => {
-      // Both reconciliation views require the register's read permissions.
-      clear();
-      setEngagement('');
-      setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
-    };
-    window.addEventListener('workos:billing-register-access-denied', registerDenied);
+    window.addEventListener('workos:billing-register-access-denied', clearReports);
     window.addEventListener('workos:organization-scope-switch-requested', clear);
     window.addEventListener('workos:organization-scope-changed', clear);
     window.addEventListener('focus', check);
@@ -93,13 +102,13 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     return () => {
       generation.current++;
       current.current = null;
-      window.removeEventListener('workos:billing-register-access-denied', registerDenied);
+      window.removeEventListener('workos:billing-register-access-denied', clearReports);
       window.removeEventListener('workos:organization-scope-switch-requested', clear);
       window.removeEventListener('workos:organization-scope-changed', clear);
       window.removeEventListener('focus', check);
       window.removeEventListener('storage', check);
     };
-  }, [clear]);
+  }, [clear, clearReports]);
   const allowed = canViewInvoiceWorkspace('export');
   const loadPortfolio = async (agingAfter?: string) => {
     const context = reportContext();
@@ -116,9 +125,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
         start, end, source, context, agingAfter, compareCurrency ? currencyInput : undefined,
       );
       if (generation.current === run) setPortfolio(value);
-    } catch {
-      if (generation.current === run)
-        setMessage('Portfolio reconciliation could not be confirmed. Check access and reload.');
+    } catch (error) {
+      reportFailure(run, error, 'Portfolio reconciliation could not be confirmed. Check access and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -142,11 +150,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       }
       const result = await invoiceDrafts.reconciliation(engagement, context);
       if (generation.current === run) setReport(result);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'The scoped reconciliation could not be confirmed. Check access or report size and reload.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'The scoped reconciliation could not be confirmed. Check access or report size and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -173,11 +178,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage(`Report export recorded. Reference ${result.requestId}; SHA-256 ${result.sha256}.`);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'Export could not be confirmed. Check audit history and reload before another explicit request.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'Export could not be confirmed. Check audit history and reload before another explicit request.');
     } finally {
       if (generation.current === run) setBusy(false);
     }

@@ -563,6 +563,17 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const review = accepted.approval;
         await ui.getByText(/may still be in flight/).waitFor();
         assert.equal(await ui.getByRole('region', { name: 'Approved-unbilled register' }).count(), 0);
+        // A refusal on a separate read must not unlock a duplicate write or lose its receipt.
+        const reportPath = '/api/v1/invoice-drafts/reconciliation';
+        const otherReport = p.getByRole('region', { name: 'Billing reconciliation', exact: true });
+        await otherReport.getByLabel('Reconciliation engagement').selectOption(roots.engagement.id);
+        await p.route((url) => url.pathname === reportPath,
+          (route) => route.fulfill({ status: 403, json: {} }), { times: 1 });
+        const failedReport = wait(p, reportPath);
+        await otherReport.getByRole('button', { name: 'Load billing reconciliation' }).click();
+        await body(failedReport, 403);
+        await otherReport.getByText(/Reports cleared/).waitFor();
+        assert.equal(await ui.getByRole('button', { name: 'Request billing review', exact: true }).isDisabled(), true);
         const receipt = wait(p, b + '/receipts/request/' + review.requestId);
         await ui.getByRole('button', { name: 'Read original billing receipt', exact: true }).click();
         assert.equal((await body(receipt)).approval.id, review.id);
@@ -681,16 +692,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const report = page.getByRole('region', { name: 'Billing reconciliation', exact: true });
         const choose = report.getByLabel('Reconciliation engagement');
         await choose.selectOption(roots.engagement.id);
-        const reportPath = '/api/v1/invoice-drafts/reconciliation';
         const reportWait = wait(page, reportPath);
         await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
         assert.equal((await body(reportWait)).items.length, 1);
         const result = report.getByText(/Control exceptions: 0/);
         await result.waitFor();
-        const setRead = async (enabled) => {
+        const setRead = async (enabled, permission = 'commercial.tm_billing.view') => {
           const changed = await pool.query(
-            "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.tm_billing.view'",
-            [enabled],
+            "update role_permissions set enabled=$1 where role_name='Admin' and permission_key=$2",
+            [enabled, permission],
           );
           assert.equal(changed.rowCount, 1);
         };
@@ -710,19 +720,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.deepEqual(calls, Array.from({ length: 7 }, () => ['GET', registerPath]));
         // A report authorized before withdrawal may arrive after the register has been refused.
         await choose.selectOption(roots.engagement.id);
-        const captured = Promise.withResolvers();
-        const release = Promise.withResolvers();
-        await page.route((url) => url.pathname === reportPath, async (route) => {
-          try {
-            const response = await route.fetch();
-            captured.resolve(response.status());
-            await release.promise;
-            await route.fulfill({ response });
-          } catch (error) {
-            captured.reject(error);
-            await route.abort();
-          }
-        }, { times: 1 });
+        const holdRead = async (path) => {
+          const captured = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          await page.route((url) => url.pathname === path, async (route) => {
+            try {
+              const response = await route.fetch();
+              captured.resolve(response.status());
+              await release.promise;
+              await route.fulfill({ response });
+            } catch (error) {
+              captured.reject(error);
+              await route.abort();
+            }
+          }, { times: 1 });
+          return { captured, release };
+        };
+        const { captured, release } = await holdRead(reportPath);
         const delayed = wait(page, reportPath);
         await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
         try {
@@ -741,6 +755,42 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(await report.getByText(/Reports cleared/).count(), 1);
         await recovered();
         assert.deepEqual(calls, Array.from({ length: 9 }, () => ['GET', registerPath]));
+        // A report can be the first request to detect a shared or report-only permission loss.
+        const denyReport = async (permission) => {
+          await choose.selectOption(roots.engagement.id);
+          await setRead(false, permission);
+          try {
+            const refused = wait(page, reportPath);
+            await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
+            await body(refused, 403);
+            await report.getByText(/Reports cleared/).waitFor();
+            await billing.getByText(/Register cleared/).waitFor();
+            assert.equal(await register.count(), 0, 'A refused reconciliation must remove the old register');
+            if (permission === 'commercial.invoice_export.view') await recovered();
+          } finally {
+            await setRead(true, permission);
+          }
+        };
+        await denyReport('commercial.tm_billing.view');
+        await recovered();
+        await denyReport('commercial.invoice_export.view');
+        const held = await holdRead(registerPath);
+        const lateRegister = reload();
+        try {
+          assert.equal(await Promise.race([held.captured.promise, lateRegister]), 200);
+          await denyReport('commercial.tm_billing.view');
+        } finally {
+          held.release.resolve();
+        }
+        assert.equal((await lateRegister).items[0].id, rr.items[0].id);
+        await page.waitForFunction(() =>
+          Array.from(document.querySelectorAll('button')).some(
+            (button) => button.textContent.trim() === 'Load approved-unbilled register' && !button.disabled,
+          ));
+        assert.equal(await register.count(), 0);
+        assert.equal(await billing.getByText(/Register cleared/).count(), 1);
+        await recovered();
+        assert.deepEqual(calls, Array.from({ length: 13 }, () => ['GET', registerPath]));
         await last.actor.p.evaluate(() =>
           window.dispatchEvent(new Event('workos:organization-scope-switch-requested')),
         );
