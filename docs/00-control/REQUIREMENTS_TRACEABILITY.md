@@ -212,6 +212,10 @@ WOS-08, WOS-INT-004, WOS-OPS-005/006 and WOS-NFR-REL-007/008, WOS-NFR-OBS-003/00
 
 WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-NFR-SEC-007, WOS-NFR-DPL-002 and WOS-OPS-005/006. The [handover check](../../server/database-capacity.mjs) verifies client and PostgreSQL transport in a read-only transaction. The [driver test](../../tests/database-tls-smoke.mjs) exercises the TLS handshake with synthetic catalog responses. The [capacity test](../../tests/support/database-capacity.mjs) checks option handling and plaintext refusal. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover).
 
+## Recovered invoice evidence
+
+WOS-08 · WOS-OPS-005 · WOS-NFR-REL-006/008 · WOS-INV-003/006/007/008. The [operator comparison](../../server/invoice-recovery.mjs) checks the invoice record history before reopening billing. The [confirmation journey](../../tests/invoice-billing-confirmation-postgres-smoke.mjs) exercises stale and malformed references. The [provider journey](../../tests/invoice-export-notification-journey-postgres-smoke.mjs) covers pending, uncertain and terminal outcomes. The [credit restore](../../tests/support/retainer-credit-recovery.mjs) compares an actual archive before the recovered API starts. Follow the [recovery procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-recovered-invoice-records) with independent Finance evidence.
+
 ## Integrated engineering decisions
 
 WOS-GOV-005 and WOS-OPS-007 · [Reviewed application](https://github.com/APReddy-AutoBotz/WorkOS/pull/843) · [Hosted result](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/50349661469) · [Evidence checker](../../scripts/verify-acceptance-jobs.mjs) · [Negative cases](../../tests/release-baseline-smoke.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-workstream-evidence)
