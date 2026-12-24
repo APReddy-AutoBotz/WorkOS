@@ -686,6 +686,8 @@ To roll back, restore the previous frontend bundle and preserve all batch, occup
 
 ## Verify invoice review actions
 
+Inspect a time-based draft containing equal amounts on different days. Check the original work dates and line numbers against the retained source. Use Enter on each line's references to check the item version, event, snapshot and work entry. Repeat in the individual and bulk review screens. At phone width, open the confirmation dialog, expand **Inspect batch lines**, verify the same amounts and dates and dismiss with Escape. No decision should be recorded until confirmation.
+
 Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
 
 Before submitting a draft, inspect the lines and signed total. Compare the selected policy version, effective date and ordered reviewers. The list shows configured stages. The server checks current authority and any eligible delegation. Submission starts review without exporting the invoice.

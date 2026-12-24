@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Identify time entries during invoice review
+
+WOS-INV-002/003/005/006 and WOS-NFR-UX-001/002. [Invoice review lines](../../src/components/InvoiceReviewLines.tsx) show retained work dates, line numbers, amounts and keyboard-accessible references. The [approval journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) checks the draft and confirmation dialog before a decision is sent. See [review actions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).

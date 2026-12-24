@@ -124,6 +124,8 @@ A raw work entry, commercial snapshot, milestone, fixed-fee schedule, retainer e
 
 ## Invoice readiness
 
+For time-based invoice reviews, show each retained work date alongside the original line number and native amount during submission, single and bulk inspection, and decision confirmation. Keep the item version, eligibility event, snapshot and work entry references available for inspection. The work date is independent of the batch period basis. Preserve the server's line order and control total. The confirmation dialog describes the proposed action until the server records a decision.
+
 Finance users query the approved-unbilled register and create batches by client, legal entity, engagement, period and currency. Every invoice-ready line references exactly one approved-unbilled-item version and, through it, exactly one billing-eligibility-event version and source version.
 
 WorkOS v1 does not split one approved-unbilled-item version across multiple invoice-ready lines. A separately billable portion must originate upstream as a distinct authorized/versioned eligibility event and approved-unbilled item with reconciled source and control totals.
