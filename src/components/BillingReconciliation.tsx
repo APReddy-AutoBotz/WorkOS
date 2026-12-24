@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
 import { reportExportKey } from '../services/invoiceWorkspacePermissions';
@@ -28,6 +28,7 @@ const Evidence = ({ label, children }: { label: string; children: ReactNode }) =
 const stateLabel = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
 export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
+  const eligibilityHint = useId();
   const [engagement, setEngagement] = useState('');
   const selected=choices.find(choice=>(choice.selectionId ?? choice.id)===engagement);
   const chargeLabel=selected?.source==='fixed-fee'?'Fixed-fee':selected?.source==='retainer'?'Retainer':selected?.source==='service-units'?'Managed-service unit':'Managed-service period';
@@ -187,11 +188,15 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           <div className="space-y-4 p-4 sm:p-6">
           <fieldset disabled={busy} className="min-w-0">
             <legend>Portfolio reconciliation</legend>
+            <p id={eligibilityHint} className="mb-3">
+              Choose the dates when items became eligible for billing. Work completed in one week can become eligible in a later week.
+            </p>
             <div className="billing-fields">
             <label>
               Eligible from{' '}
               <input
                 type="date"
+                aria-describedby={eligibilityHint}
                 value={start}
                 onChange={(e) => {
                   setPortfolio(null);
@@ -203,6 +208,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               Eligible through{' '}
               <input
                 type="date"
+                aria-describedby={eligibilityHint}
                 value={end}
                 onChange={(e) => {
                   setPortfolio(null);
@@ -338,7 +344,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                 <p>Ask the finance owner to inspect the affected engagements for this source and date range before exporting.</p>
               )}
               {portfolio.controls.length === 0 ? (
-                <p>No visible eligibility events in this period.</p>
+                <p role="status">
+                  No visible items became eligible in this period. Check the selected sources and dates.
+                  {portfolio.source === 'time_and_materials' && ' For an individual item, check its eligibility date under Engagement reconciliation below.'}
+                </p>
               ) : (
                 <>
                   <div className="portfolio-controls">
@@ -544,6 +553,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                     <p><strong>{item.currency} {formatNativeAmount(item.currency, item.amount)}</strong> · {stateLabel(item.status)}</p>
                     <dl>
                       <Evidence label="Register item">{item.itemId} v{item.itemVersion}</Evidence>
+                      <Evidence label="Eligibility date"><time dateTime={item.eligibleOn}>{item.eligibleOn}</time></Evidence>
                       <Evidence label="Eligibility event">{item.eventId} v{item.eventVersion}</Evidence>
                       <Evidence label="Source">{'milestoneId' in item ? item.milestoneId ?? item.snapshotId : item.snapshotId}</Evidence>
                       <Evidence label="Eligibility approval">{item.eligibilityApprovalId}</Evidence>

@@ -54,6 +54,8 @@ WOS-RPT-005/006, WOS-NFR-PERF-005 and WOS-NFR-UX-001/002/005. [Data Quality](../
 
 ## Narrow portfolio reconciliation
 
+WOS-RPT-007 and WOS-NFR-UX-001/005. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) explains both portfolio date fields and shows the server eligibility date on engagement items. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) verifies keyboard recovery from an empty period, date evidence and populated controls. See [the runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
+
 WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Portfolio controls](../../src/components/BillingReconciliation.tsx) show counts and native amounts together when the full table does not fit. The [billing journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) compares the compact rows at 320 and 375 px with the desktop table and exercises keyboard access to the scrolling view. The [currency journey](../../tests/support/portfolio-base-currency-verification.mjs) compares sources, counts, exceptions and converted amounts across layouts. See [portfolio review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-controls-on-narrow-screens).
 
 ## Review staged work routing
