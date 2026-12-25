@@ -222,6 +222,8 @@ Use `npm run test:persistent-auth-throttle` with disposable PostgreSQL. Run the 
 
 ## Sign-in recovery
 
+If one check reports a definitive refusal such as pending migrations or a disabled provider, the browser cancels the other pending check and offers **Try again** immediately. A cancelled request beside a refusal is expected. Investigate the refusal first. Once the service is ready, use **Try again** to run both checks again. Verify that the Microsoft link appears only after both succeed.
+
 Run `node tests/production-frontend-browser.mjs` with the locked Playwright browser installed. The production sign-in page checks readiness and Microsoft configuration together. Each pair has an eight-second deadline. HTTP 502, HTTP 504 or a deadline expiry can trigger retries. The first two waits are three and eight seconds. The third wait is at most 16 seconds. If earlier checks were slow, the page shortens that wait to target a fourth pair 36 seconds from the start, always leaving at least three seconds after the third pair finishes.
 
 For example, an immediate gateway refusal and two timeouts put the fourth check near 36 seconds. Three timeouts put it near 38 seconds. If the fourth pair still encounters a transient failure, the page schedules one last pair at the one-minute mark from the start of the sequence, allowing at least three seconds after the previous response. Browser scheduling may delay these checks.

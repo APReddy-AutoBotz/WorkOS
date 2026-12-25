@@ -125,6 +125,7 @@ try {
   await page.getByText(/Server sign-out could not be confirmed/).waitFor();
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
   assert.deepEqual(errors, []);
+  await verifyRefusedPair(browser,origin,valid);
   await verifyStartupRecovery(browser,origin,valid);
   await verifySessionRecovery(browser,origin,valid);
   await verifyWorkspaceReturn(browser,origin,valid);
@@ -406,6 +407,55 @@ async function verifySessionRecovery(browser,origin,provider) {
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(errors,[]);
   await page.close();
+}
+
+async function verifyRefusedPair(browser,origin,provider) {
+  const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
+  const health = '/api/health/ready', config = '/api/auth/entra/config';
+  for (const slow of [health,config]) {
+    const page = await browser.newPage({viewport:{width:320,height:740}});
+    await page.clock.install();
+    const held = Promise.withResolvers(), release = Promise.withResolvers();
+    let refused = true;
+    const checks = [];
+    await page.route('**/api/**',async route=>{
+      const path = new URL(route.request().url()).pathname;
+      if (path==='/api/organization-setup/login-brand') return route.fulfill({json:{}});
+      checks.push(path);
+      if (refused && path===slow) {
+        held.resolve();
+        await release.promise;
+      } else if (refused) {
+        await held.promise;
+        return route.fulfill({json:path===health ? {...ready,migrations:'pending'} : {...provider,enabled:false}});
+      }
+      return route.fulfill({json:path===health ? ready : provider});
+    });
+    try {
+      // The refused check must cancel its peer before the eight-second deadline.
+      await Promise.all([
+        page.waitForEvent('requestfailed',{predicate:r=>r.url()===origin+slow,timeout:5000}),
+        page.goto(origin+'/login'),
+      ]);
+      const retry = page.getByRole('button',{name:'Try again'});
+      const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+      await retry.waitFor({timeout:5000});
+      assert.equal(await enter.count(),0);
+      assert.equal(await page.locator('form,input').count(),0);
+      await page.clock.fastForward(60000);
+      assert.deepEqual(checks.slice().sort(),[config,health]);
+      refused=false;
+      await retry.press('Enter');
+      await enter.waitFor({timeout:5000});
+      release.resolve();
+      await page.clock.fastForward(60000);
+      assert.ok(await enter.evaluate(el=>el===document.activeElement));
+      assert.deepEqual(checks.slice(2).sort(),[config,health]);
+    } finally {
+      release.resolve();
+      await page.close();
+    }
+  }
 }
 
 async function verifyStartupRecovery(browser,origin,provider) {
