@@ -1,3 +1,4 @@
+import {checkProviderRecovery} from './support/invoice-recovery.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import assert from 'node:assert/strict';
 import {assertCsvOperationAudit, readCsvOperationAudit} from './support/invoice-csv-audit-test.mjs';
@@ -1282,11 +1283,13 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.equal(read.status,status);
             assert.equal(new Date(read.recordedAt).toISOString(),attempt.attempted_at.toISOString());
           };
+          checkProviderRecovery(databaseUrl, 1, 0);
           if (permanentRejection) {
             const rejectedResponse = await deliver();
             assert.equal(ok(rejectedResponse,201).deliveryStatus,'permanently_rejected');
             const rejectedState = await assertAttemptAudit(rejectedResponse, reservedAuditState, 'permanently_rejected', 2);
             await assertFinanceDeliveryHealth('permanently_rejected',rejectedState.attemptId);
+            checkProviderRecovery(databaseUrl, 0, 0);
             const failure = await assertProviderFailureExportAudit(
               rejectedResponse,rejectedState.attemptId,'PROVIDER_DELIVERY_REJECTED',
             );
@@ -1340,6 +1343,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(ok(unconfirmedResponse,201).deliveryStatus,'unconfirmed');
           const unconfirmedAuditState = await assertAttemptAudit(unconfirmedResponse, reservedAuditState, 'unconfirmed', 2);
           await assertFinanceDeliveryHealth('unconfirmed',unconfirmedAuditState.attemptId);
+          checkProviderRecovery(databaseUrl, 1, 0);
           await assertProviderFailureExportAudit(unconfirmedResponse,unconfirmedAuditState.attemptId,'PROVIDER_DELIVERY_UNCONFIRMED');
           await expectUnconfirmed();
           await noSuccessIntent();
@@ -1369,6 +1373,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const acceptedResponse = await deliver();
           const accepted = ok(acceptedResponse,201);
           const acceptedState = await assertAttemptAudit(acceptedResponse, unconfirmedAuditState, 'accepted', 3);
+          checkProviderRecovery(databaseUrl, 0, 1);
           await assertFinanceDeliveryHealth('accepted',acceptedState.attemptId);
           if (!digestJourney) {
             await pool.query(

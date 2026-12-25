@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {withCommercialApi} from './commercial-drafting-test.mjs';
 import {verifyRestoredArchive} from './postgres-archive-recovery.mjs';
+import {captureInvoices, compareInvoices} from './invoice-recovery.mjs';
 
 export async function verifyRecoveredCredit(source, evidence) {
   assert.ok(evidence?.original && evidence?.credit, 'A billed retainer and an applied credit are required');
+  const reference = captureInvoices(source.databaseUrl);
+  assert.ok(reference.confirmations >= 2);
   await verifyRestoredArchive(source, 'Billed retainer and applied credit recovery', async target => {
+    compareInvoices(target.databaseUrl, reference, {matches:true, artifacts:reference.artifacts,
+      confirmations:reference.confirmations, unresolved:0});
     const {original,credit,finance} = evidence;
     const prefix = '/api/v1/invoice-csv';
     await withCommercialApi({...target, identities:source.identities}, async ({request}) => {

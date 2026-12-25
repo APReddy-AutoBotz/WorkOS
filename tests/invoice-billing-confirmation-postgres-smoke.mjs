@@ -1,3 +1,4 @@
+import {captureInvoices, compareInvoices, checkReferenceErrors} from './support/invoice-recovery.mjs';
 import {assertFinalInvoiceReview} from './support/invoice-approval-finality.mjs';
 import {assertInvoiceSuccessProjection,configureInvoiceSuccessChannels,invoiceSuccessProjection,
   invoiceSuccessSettings} from './support/invoice-success-channel-test.mjs';
@@ -1099,6 +1100,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           expectedTotal: sourceCsv.control.total,
           reason: 'Synthetic invoice export',
         };
+        const approvedCapture = captureInvoices(databaseUrl);
+        assert.equal(approvedCapture.artifacts, 0);
         await assert.rejects(
           pool.query(
             "insert into invoice_csv_request_keys(organization_id,legal_entity_id,actor_id,request_id,result_kind,result_id)values($1,$2,$3,$4,'artifact',$5)",
@@ -1164,6 +1167,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const visibleOutstanding=async()=>ok(await request('/lifecycle/Project/'+roots.project.id+'/readiness')).evidence.tmBilling.visibleUnconfirmedItems;
         const outstandingBefore=await visibleOutstanding();
         assert.ok(outstandingBefore>0);
+        compareInvoices(databaseUrl, approvedCapture, {matches:false, artifacts:1, confirmations:0, unresolved:0});
+        const beforeConfirmation = captureInvoices(databaseUrl);
         const confirmationPath = csv + '/confirmations',
           inspection = ok(await request(csv + '/confirmation-sources/' + draft.batch.id)),
           confirmationSource = inspection.source;
@@ -1261,6 +1266,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const confirmed = ok(confirmedResponse, 201).confirmation;
         assert.deepEqual(ok(confirmations.find((x) => x.status === 200)).confirmation, confirmed);
         assert.equal(confirmed.method, 'MANUAL_ATTESTATION');
+        compareInvoices(databaseUrl, beforeConfirmation, {matches:false, artifacts:1, confirmations:1, unresolved:0});
+        const completed = captureInvoices(databaseUrl);
+        compareInvoices(databaseUrl, completed, {matches:true, artifacts:1, confirmations:1, unresolved:0});
+        checkReferenceErrors(databaseUrl, completed);
         const priorAudit=(await pool.query('select count(*) from audit_logs')).rows[0].count;
         assert.deepEqual(await inspectReferences(),[...exportReferences,'invoiceConfirmation']);
         assert.equal((await request(correctionPath,{identity:ids.reader})).status,403);
