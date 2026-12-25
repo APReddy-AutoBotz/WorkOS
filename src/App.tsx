@@ -99,10 +99,10 @@ const FeatureRoute = ({
   return <RoleRoute roles={roles}>{children}</RoleRoute>;
 };
 
-const getRoleHome = (role: UserRole) => {
-  if (role === 'Employee') return {path: '/ess', roles: ROUTE_ROLES.ess};
-  if (role === 'ProjectManager') return {path: '/pm-workspace', roles: ROUTE_ROLES.projectManagerWorkspace};
-  if (role === 'TeamLead') return {path: '/timesheets/approval', roles: ROUTE_ROLES.timesheetApproval};
+const getRoleHomePath = (role: UserRole) => {
+  if (role === 'Employee') return '/ess';
+  if (role === 'ProjectManager') return '/pm-workspace';
+  if (role === 'TeamLead') return '/timesheets/approval';
   return null;
 };
 
@@ -113,7 +113,7 @@ const DashboardRoute = () => {
     return <Navigate to="/audit-trail" replace />;
   }
   if (!hasRouteRole(user, ROUTE_ROLES.dashboard)) {
-    return <Navigate to={getRoleHome(user.role)?.path || '/no-access'} replace />;
+    return <Navigate to={getRoleHomePath(user.role) || '/no-access'} replace />;
   }
   return <Dashboard />;
 };
@@ -138,11 +138,17 @@ const NotFound = () => (
   </div>
 );
 
+const landingRoles = {
+  '/ess': ROUTE_ROLES.ess,
+  '/pm-workspace': ROUTE_ROLES.projectManagerWorkspace,
+  '/timesheets/approval': ROUTE_ROLES.timesheetApproval,
+};
+
 const NoAccess = () => {
   const user = authService.getCurrentUser();
-  const home = user && getRoleHome(user.role);
+  const home = user && getRoleHomePath(user.role);
   // A role's usual landing page may itself be the page that was denied.
-  const canReturn = hasRouteRole(user, ROUTE_ROLES.dashboard) || (home && hasRouteRole(user, home.roles));
+  const canReturn = hasRouteRole(user, ROUTE_ROLES.dashboard) || (home && hasRouteRole(user, landingRoles[home]));
   return (
     <div className="flex min-h-[60vh] items-center justify-center py-6">
       <section aria-labelledby="denied-title" className="w-full max-w-md rounded-2xl border border-border-light bg-white p-6 shadow-sm sm:p-8">
