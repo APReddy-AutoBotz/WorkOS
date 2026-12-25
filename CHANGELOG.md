@@ -1,5 +1,27 @@
 # Changelog
 
+## Enterprise pilot through PR #931
+
+Changes since the [previous checkpoint](#enterprise-pilot-through-pr-921) are in the integrated source. Verify the deployed revision before using these recovery steps in a pilot.
+
+### Sign-in and workspace access
+
+- After Microsoft sign-in, the health and session checks share a 12-second deadline. If the app cannot confirm the session, return to sign-in. A timeout does not confirm logout.
+- If the workspace list or selection stalls, use **Try again**. Access must be confirmed before the workspace opens.
+
+### Worklogs and approvals
+
+- When another tab has saved the week, review the entries still visible in this tab before choosing whether to reload. Reloading discards local edits.
+- If the approval route refuses a submission, save a draft while the administrator checks reviewer access and coverage.
+- Reviewers can inspect dates, notes and references in narrow panels. Policy editors can filter loaded workers and check selected workers without losing earlier choices when more pages arrive.
+
+### Finance
+
+- Milestone invoice inspection avoids repeated permission checks across lines. Migration 244 lets PostgreSQL reuse the query plan. Each read still evaluates current access and supporting evidence.
+- If the invoice CSV response is interrupted, use **Read original invoice export receipt**. Keep the batch and request IDs for Finance if the receipt remains unavailable. Hold further submissions until Finance reconciles the request.
+
+See the [release checks](docs/04-quality/WOS_07_ACCEPTANCE_REVIEW.md#recovery-checks-for-the-integrated-pilot) before handover.
+
 ## Enterprise pilot through PR #921
 
 ### Recording and approving work

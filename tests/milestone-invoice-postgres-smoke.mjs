@@ -511,13 +511,11 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
         await ui.getByLabel('Available invoice item').selectOption('milestone:' + final.itemId);
         await ui.getByLabel('Invoice item reason').fill('Synthetic browser reservation');
         await ui.getByRole('button', { name: 'Reserve selected whole item' }).click();
-        await ui
-          .getByText('Operation recorded. Reload the current draft and register before another action.')
-          .waitFor();
-        await ui.getByRole('button', { name: 'Load drafts and available items' }).click();
-        await ui.getByLabel('Invoice draft', { exact: true }).selectOption(uiDraft.batch.id);
-        await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+        await ui.getByText('Item reserved. Available items refreshed.').waitFor();
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), uiDraft.batch.id);
+        assert.equal(await ui.getByLabel('Invoice item reason').inputValue(), '');
         await ui.getByText(/Retained lines 1/).waitFor();
+        await ui.getByText('1. Accepted milestone', {exact:true}).waitFor();
         await verifyRevocation(1);
         await ui.getByText('Supporting evidence', { exact: true }).click();
         for (const assertion of evidence) {
@@ -795,7 +793,11 @@ for (const verifyPurchaseOrder of [false, true]) await withCommercialDatabase(as
           await ui.getByLabel('Invoice draft', { exact: true }).selectOption(draft.batch.id);
           await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
           const inspected = ui.getByRole('region', { name: 'Inspected invoice draft' });
-          await inspected.getByText(new RegExp('^' + state + ' · Owner')).waitFor();
+          await inspected.getByText(state, {exact:true}).waitFor();
+          const references = inspected.getByText('Owner and draft references', {exact:true});
+          await references.press('Enter');
+          await inspected.getByText('Owner ' + draft.batch.ownerUserId + ' (' + draft.batch.ownerRole + ') · Client ' + draft.batch.clientId, {exact:true}).waitFor();
+          await references.press('Enter');
           return inspected;
         };
         const pendingPanel = await inspectForCancellation('Under Review');

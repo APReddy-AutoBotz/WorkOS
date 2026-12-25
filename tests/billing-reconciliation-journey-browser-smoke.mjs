@@ -1628,11 +1628,31 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await failed.count(), 0);
           assert.equal(await reconciliationDownload.isEnabled(), true);
           const eligible = reconciliation.items[0].eligibleOn;
+          assert.equal(await referenceValue('Eligibility date'), eligible);
+          assert.equal(await reconUi.locator('.billing-lineage time').getAttribute('datetime'), eligible);
+          for (const label of ['Eligible from', 'Eligible through']) {
+            const hint = await reconUi.getByLabel(label, {exact: true}).evaluate(input =>
+              document.getElementById(input.getAttribute('aria-describedby'))?.textContent);
+            assert.match(hint, /dates when items became eligible for billing/);
+          }
           await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
           await reconUi.getByLabel('Eligible through', { exact: true }).fill('2000-01-01');
           await reconUi.getByText('Choose an end date on or after the start date.').waitFor();
           const loadPortfolio = reconUi.getByRole('button', { name: 'Load portfolio reconciliation' });
           assert.equal(await loadPortfolio.isDisabled(), true);
+          await reconUi.getByLabel('Eligible from', { exact: true }).fill('1999-12-31');
+          const emptyWait = wait(requester.p, route + '/reconciliation/portfolio');
+          await loadPortfolio.press('Enter');
+          assert.deepEqual((await body(emptyWait)).controls, []);
+          const emptyPeriod = reconUi.getByRole('status').filter({hasText: 'No visible items became eligible'});
+          await emptyPeriod.waitFor();
+          const portfolioPanel = reconUi.getByRole('region', {name: 'Portfolio reconciliation results'});
+          const periodTitle = portfolioPanel.getByRole('heading', {level: 3});
+          assert.equal(await periodTitle.innerText(), 'Portfolio reconciliation · 31 Dec 1999 to 1 Jan 2000');
+          assert.match(await emptyPeriod.innerText(), /eligibility date under Engagement reconciliation/);
+          assert.equal(await referenceValue('Eligibility date'), eligible);
+          await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
+          await emptyPeriod.waitFor({state: 'detached'});
           await reconUi.getByLabel('Eligible through', { exact: true }).fill(eligible);
           const portfolioWait = wait(requester.p, route + '/reconciliation/portfolio');
           await loadPortfolio.click();
@@ -1645,6 +1665,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const balance = reconUi.getByRole('list', {name: 'Billing by source and currency'});
           await balance.waitFor();
           assert.ok(portfolio.summary.length > 0);
+          const dateLabel = new Date(eligible).toLocaleDateString('en-GB', {
+            day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+          });
+          assert.equal(await periodTitle.innerText(), 'Portfolio reconciliation · ' + dateLabel);
+          const asOfTime = portfolioPanel.locator('time').first();
+          assert.equal(await asOfTime.getAttribute('datetime'), portfolio.asOf);
+          assert.match(await asOfTime.innerText(), / UTC$/);
+          for (const label of ['Portfolio export reason', 'Report export reason']) {
+            const field = reconUi.getByRole('textbox', {name: label, exact: true});
+            assert.equal(await field.evaluate(input =>
+              document.getElementById(input.getAttribute('aria-describedby'))?.textContent),
+              'Enter at least 3 characters for the audit record.');
+            assert.equal(await field.getAttribute('maxlength'), '1000');
+          }
+          const auditReason = portfolioPanel.getByRole('textbox', {name: 'Portfolio export reason'});
+          const downloadCsv = portfolioPanel.getByRole('button', {name: 'Download audited portfolio CSV'});
+          await auditReason.fill('  ab ');
+          assert.ok(await downloadCsv.isDisabled());
+          await auditReason.fill(' abc ');
+          assert.ok(await downloadCsv.isEnabled());
+          await auditReason.clear();
+          assert.ok(await downloadCsv.isDisabled());
           assert.equal(await balance.getByRole('listitem').count(), portfolio.summary.length);
           assert.match(await balance.innerText(), /manually confirmed/);
           const disclosure = reconUi.getByText('Control totals and register states', {exact:true});
@@ -1799,6 +1841,45 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             ).rows[0].n,
             1,
           );
+          // Keep both reports open while access changes outside this browser session.
+          const engagementLoad = reconUi.getByRole('button', {name: 'Load billing reconciliation'});
+          const reasons = [reconUi.getByLabel('Report export reason'), reconUi.getByLabel('Portfolio export reason')];
+          const reloadReports = async () => {
+            await reconUi.getByLabel('Reconciliation engagement').selectOption(roots.engagement.id);
+            await engagementLoad.click();
+            await reasons[0].waitFor();
+            await loadPortfolio.click();
+            await reasons[1].waitFor();
+            for (const input of reasons) assert.equal(await input.inputValue(), '');
+          };
+          for (const [action, suffix, method] of [
+            [loadPortfolio, '/portfolio', 'GET'],
+            [engagementLoad, '', 'GET'],
+            [reconciliationDownload, '/exports', 'POST'],
+            [reconUi.getByRole('button', {name: 'Download audited portfolio CSV'}), '/portfolio/exports', 'POST'],
+          ]) {
+            await portfolioPanel.waitFor();
+            for (const input of reasons) await input.fill('Check current review scope');
+            const toggle = enabled => pool.query(
+              "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.invoice_export.view'",
+              [enabled],
+            );
+            await toggle(false);
+            try {
+              const refusal = wait(requester.p, route + '/reconciliation' + suffix, method);
+              await action.click();
+              await body(refusal, 403);
+              await reconUi.getByRole('status').filter({hasText:'Reports cleared.'}).waitFor();
+              assert.equal(await portfolioPanel.count(), 0);
+              assert.equal(await reconUi.locator('.billing-lineage').count(), 0);
+              assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 0);
+              assert.equal(await reconUi.getByLabel('Reconciliation engagement').inputValue(), '');
+            } finally {
+              await toggle(true);
+            }
+            await reloadReports();
+          }
+          console.log('Both billing views and export reasons cleared on four server refusals and recovered.');
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');

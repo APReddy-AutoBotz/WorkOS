@@ -14,6 +14,7 @@ import {addPortfolioBaseCurrency, portfolioCurrencyInput, validPortfolioCurrency
 import { combinePortfolioReconciliation, portfolioSummary, readBillingReconciliation, readPortfolioReconciliation } from './reconciliation.mjs';
 import { milestoneBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { assertDraftSourceAccess } from './source-access.mjs';
+import { invoiceOwnerChoices } from './owner-choices.mjs';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -313,6 +314,20 @@ export const createInvoiceDraftRouter = (o) => {
       details: 'No cost, invoice issuance, provider delivery or ledger posting.',
     });
   const bodyBase = { expectedOwnerKey: key, requestId: uuid, reason };
+  router.get(
+    '/owner-choices',
+    handle(false, async (c, r) => {
+      const input = parse(z.object({
+        engagementId: id,
+        period: z.enum(['true', 'false']).transform(x => x === 'true'),
+        search: z.string().trim().max(100),
+        after: uuid.optional(),
+      }).strict(), r.query);
+      await authorize(c, r, 'prepare');
+      const choices = await invoiceOwnerChoices(c, r, input, o.buildEmployeeScopeWhere, fail);
+      return {...await envelope(c, r), ...choices};
+    }),
+  );
   router.post(
     '/batches',
     handle(true, async (c, r) => {
