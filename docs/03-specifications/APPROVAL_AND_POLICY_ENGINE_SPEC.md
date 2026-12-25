@@ -8,6 +8,12 @@ An administrator can search the loaded directory by worker name or code and show
 
 Explain the project and direct-report requirements of the selected reviewers before adoption. Showing a held role does not establish eligibility for a particular week. The server checks scope and permissions at submission and decision time.
 
+## Check an unconfirmed work decision
+
+If the reviewer loses a decision response, focus the history check and hide the previous decision controls. This check reads the same approval under current permissions. Confirm only a retained transition matching the attempted request, actor, role, source, stage sequence, decision and reason in the same owner scope. A different request may have completed the stage. Never resubmit automatically.
+
+After an unavailable read, the reviewer can try the check again. Opening a different record, leaving the workspace or changing scope clears the in-memory check. Current server evidence determines whether another decision is available.
+
 ## Review retained work
 
 Individual and batch reviewers must see each submitted date, work context, exact hours, source billability, notes and available references together in the original order. Keep each date on one line. On narrow panels stack the fields within each entry and retain their accessible column headings. Changing the available width must preserve the current submission, decision and evidence links.
@@ -211,6 +217,8 @@ The native correction transaction reserves external intents with the same canoni
 The worker retains the correlation ID, provider outcome and scheduled retry. An accepted provider request has one terminal receipt. Confirmed failures retry with exponential backoff and observe a longer provider-requested delay. A lost or unconfirmed send is held for operator reconciliation. Scope refusals and changed destinations are suppressed. [Graph send acceptance](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0) · [Graph throttling](https://learn.microsoft.com/en-us/graph/throttling)
 
 ## Reassign a pending timesheet reviewer
+
+Sending a reassignment retires the displayed assessment, replacement choice and reason. If the result is unconfirmed, the administrator must inspect the pending reviewer again. The interface must not imply that the previous reviewer still lacks authority or that the transfer succeeded or failed. A new attempt requires a fresh eligible choice and reason.
 
 An independent scoped Admin with permission to manage approval configuration can reassign the current governed timesheet stage when its named reviewer loses current decision authority. Select an eligible account with the same held role and direct authority over this source. The replacement must be independent of the requester and worker. It cannot be the administrator performing the reassignment, a reviewer named at another stage or an earlier decision actor.
 

@@ -10,6 +10,30 @@ const netAmount = (amounts) => decimalDifference(
   sumHours(amounts.filter(amount => amount.startsWith('-')).map(amount => amount.slice(1))),
 );
 
+// Feed only signed register items or same-sign charge groups, never state nets or
+// control rows. Keep a bounded accumulator across pages of the same snapshot.
+export function portfolioSummary() {
+  const currencies = new Map();
+  return {
+    add({currency, amount, lineCount = 1}) {
+      const row = currencies.get(currency) ?? {currency, charges: 0, credits: 0, gross: '0', adjustments: '0'};
+      if (amount.startsWith('-')) {
+        row.credits += lineCount;
+        row.adjustments = netAmount([row.adjustments, amount]);
+      } else {
+        row.charges += lineCount;
+        row.gross = sumHours([row.gross, amount]);
+      }
+      currencies.set(currency, row);
+    },
+    rows(source) {
+      return [...currencies.values()]
+        .sort((a, b) => a.currency.localeCompare(b.currency))
+        .map(row => ({...row, billingSource: source, net: netAmount([row.gross, row.adjustments])}));
+    },
+  };
+}
+
 // Read a bounded, scope-filtered population in the caller's repeatable-read transaction.
 // Suppress an item if any linked batch contains a worker outside the caller's scope;
 // neither an occupancy nor a historical batch may disclose that worker indirectly.
@@ -254,6 +278,7 @@ export function combinePortfolioReconciliation(reports, includeToken) {
   const token = includeToken ? createHash('sha256')
     .update(JSON.stringify(['all', ...reports.map(report => report.reportToken)])).digest('hex') : null;
   return {version, start, end, source:'all', asOf, controls, totals, exceptionCount,
+    ...(reports.every(report => report.summary) ? {summary: reports.flatMap(report => report.summary)} : {}),
     ...(aging ? {aging} : {}), ...(token ? {reportToken:token} : {})};
 }
 
@@ -261,11 +286,12 @@ export async function readPortfolioReconciliation(
   client,
   req,
   options,
-  { start, end, source },
+  { start, end, source, summary },
   includeToken = false,
   agingPolicy = null,
 ) {
   const aged = [];
+  const balances = summary ? portfolioSummary() : null;
   const fingerprint = includeToken ? createHash('sha256') : null;
   fingerprint?.update(
     JSON.stringify([
@@ -319,6 +345,7 @@ export async function readPortfolioReconciliation(
             ),
         );
       if (agingPolicy) retainUnbatchedAgingRows(aged, report.items, agingPolicy);
+      if (balances) for (const item of report.items) balances.add(item);
       asOf = report.asOf;
       exceptionCount += report.exceptionCount;
       for (const row of report.totals) add(grouped, 'status', row);
@@ -341,6 +368,7 @@ export async function readPortfolioReconciliation(
     asOf,
     exceptionCount,
     totals: sorted(grouped),
+    ...(balances ? {summary: balances.rows(source)} : {}),
     controls: sorted(boundaries),
   };
 }
