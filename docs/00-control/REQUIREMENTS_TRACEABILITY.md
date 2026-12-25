@@ -1,9 +1,5 @@
 # WorkOS Requirements Traceability
 
-## Invoice notification history
-
-WOS-INV-006/007, WOS-INT-002, WOS-IAM-005/008 and WOS-NFR-UX-001/002. The [scoped status read](../../server/modules/invoice-export/router.mjs) uses the [channel history lookup](../../server/modules/invoice-export/channel-history.mjs) only for an authorized receipt. The [notification panel](../../src/components/InvoiceNotificationCheck.tsx) keeps the export or billing outcome separate from notice recovery. [PostgreSQL checks](../../tests/invoice-billing-confirmation-postgres-smoke.mjs) cover an actual enqueue failure and its history after recovery. [Browser checks](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) and [client checks](../../tests/milestone-invoice-client-smoke.mjs) cover scope loss, mismatched evidence and read-only retry. See the [operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-notification-against-an-invoice-receipt).
-
 ## Sign out across open tabs
 
 WOS-IAM-005/008 and WOS-NFR-SEC-003. After a confirmed sign-out the [session service](../../src/services/authService.ts) asks open tabs to check their own access. The [application](../../src/App.tsx) retires expired workspaces before redirecting. [Browser handover](../../tests/session-logout-browser-smoke.mjs) and [late responses](../../tests/terminology-runtime-smoke.mjs) cover unsaved work, replacement sessions and [recovery limits](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
@@ -39,6 +35,10 @@ WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/B
 ## Invoice owner selection
 
 WOS-IAM-005, WOS-INV-002 and WOS-NFR-UX-001/002/005. [Scoped account discovery](../../server/modules/invoice-drafts/owner-choices.mjs) feeds the [invoice owner picker](../../src/components/InvoiceOwnerPicker.tsx). The [owner journey](../../tests/support/invoice-owner-journey.mjs) checks permissions, visibility, paging and keyboard selection. See [selecting a batch owner](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#select-a-batch-owner).
+
+## Invoice notification history
+
+WOS-INV-006/007, WOS-INT-002, WOS-IAM-005/008 and WOS-NFR-UX-001/002. The [scoped status read](../../server/modules/invoice-export/router.mjs) uses the [channel history lookup](../../server/modules/invoice-export/channel-history.mjs) only for an authorized receipt. The [notification panel](../../src/components/InvoiceNotificationCheck.tsx) keeps the export or billing outcome separate from notice recovery. [PostgreSQL checks](../../tests/invoice-billing-confirmation-postgres-smoke.mjs) cover an actual enqueue failure and its history after recovery. [Browser checks](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) and [client checks](../../tests/milestone-invoice-client-smoke.mjs) cover scope loss, mismatched evidence and read-only retry. See the [operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-notification-against-an-invoice-receipt).
 
 ## Invoice confirmation on narrow screens
 
