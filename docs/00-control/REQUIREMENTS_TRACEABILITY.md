@@ -56,6 +56,10 @@ WOS-APR-002, WOS-NFR-UX-001 and WOS-NFR-UX-003. The [policy editor](../03-specif
 
 WOS-APR-003, WOS-APR-006, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Decision recovery](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#check-an-unconfirmed-work-decision) uses a fresh authorized read. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) distinguishes a stale request from a committed decision with a lost response, including another failed read and keyboard recovery. See [recovery checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-an-interrupted-work-decision).
 
+## Identify the submitted week in the approval inbox
+
+WOS-APR-003, WOS-APR-006 and WOS-NFR-UX-001. The [inbox](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#review-retained-work) identifies each retained week before inspection. Tests cover [scoped dates](../../tests/work-approval-postgres-smoke.mjs), [ID matching and compatibility](../../tests/work-approval-service-smoke.mjs) and [accessible selection and conflicting detail](../../tests/work-approval-journey-browser-smoke.mjs).
+
 ## Inspect retained work on narrow screens
 
 WOS-APR-003, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [approval specification](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#review-retained-work) covers individual and batch inspection. The [review journey](../../tests/work-approval-journey-browser-smoke.mjs) checks four widths, intact dates, table headings and entry contents before the ordered decisions. See [review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-retained-work-on-small-screens).

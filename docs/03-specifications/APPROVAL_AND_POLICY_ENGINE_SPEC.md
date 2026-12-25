@@ -16,6 +16,8 @@ After an unavailable read, the reviewer can try the check again. Opening a diffe
 
 ## Review retained work
 
+Show the week ending from each authorized submission snapshot beside the worker and in the inspection control’s accessible name. Submission sequence alone can repeat across weeks. Return only the dates for the current page, keyed by approval ID. Older servers may omit the entire date index. If an index is present, reject incomplete or invalid dates. A disagreement with the inspected submission ID or week must stop review until the record is reloaded.
+
 Individual and batch reviewers must see each submitted date, work context, exact hours, source billability, notes and available references together in the original order. Keep each date on one line. On narrow panels stack the fields within each entry and retain their accessible column headings. Changing the available width must preserve the current submission, decision and evidence links.
 
 ## Outcome

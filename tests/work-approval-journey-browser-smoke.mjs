@@ -322,6 +322,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             const source = workInbox.getByRole('article', { name: 'Approval source ' + instance.id });
             await source.waitFor();
             await workInbox.getByText('1 work approval loaded').waitFor();
+            const ending = JSON.parse(instance.source_canonical).header.weekEnding;
+            await source.getByText('Week ending ' + ending, { exact: true }).waitFor();
+            await source.getByRole('button', { name: 'Week ending ' + ending }).waitFor();
+            await a.route(listRoute, async route => {
+                const response = await route.fetch();
+                const json = await response.json();
+                json.weekEndings[instance.id] = ending === '2001-04-06' ? '2001-04-13' : '2001-04-06';
+                await route.fulfill({ response, json });
+            }, { times: 1 });
+            await list.click();
+            await source.getByRole('button', { name: /Week ending 2001-/ }).click();
+            await workInbox.getByText('Current source, policy or stage could not be confirmed. Reload explicitly.').waitFor();
+            assert.equal(await source.count(), 0);
+            await list.click();
+            await source.waitFor();
             await a.route(listRoute, route => route.fulfill({ status: 503, json: {} }), { times: 1 });
             await list.click();
             await workInbox.getByText('Current source, policy or stage could not be confirmed. Reload explicitly.').waitFor();
