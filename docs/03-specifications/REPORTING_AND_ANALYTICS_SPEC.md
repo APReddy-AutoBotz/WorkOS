@@ -148,6 +148,10 @@ The All billing sources portfolio runs T&M, accepted milestone, fixed-fee instal
 
 Viewers with Settings management permission can compare the combined control totals and register states in the organization base currency. They select one rate date, decimal precision and rounding method. The report uses the organization profile effective on the selected date and the current directed rate revision for that exact date in the active legal entity. It uses a factor of one when the native and base currencies match. The comparison preserves the native rows and applies decimal rounding to each displayed total. Missing profile or rate coverage withholds all base amounts and blocks export of the comparison. The export audit retains the profile, selected inputs and rate revisions, and any revision change requires a fresh inspection.
 
+Portfolio readers may request `summary=true` on the existing GET. Derive gross charges, signed credits, counts and net from visible register items in the same snapshot, once per item. Keep native currencies separate and use the report's source grouping, including separate rows for each source in All billing sources. The two-source combined selection retains its joint currency totals. A credit can be eligible in a different period from its charge. Never add control boundaries together. The summary changes neither report tokens nor audited CSV content.
+
+Show confirmed item counts from the confirmation control independently of reservation. Suppress the summary and expand evidence when reconciliation has exceptions. Preserve compact and wide controls, register states, rate evidence, scope checks and the independent export permission. Show a single eligibility date once or both endpoints for a range. Label the snapshot time in UTC and retain its original value. Describe the minimum audit reason on both export fields.
+
 ## Scope and exports
 
 Server-side permission and organization/entity scope apply before aggregation and drilldown. Report export uses the same scoped query, records filters/as-of/version, output hash/reference and audit event. Cost/margin columns require separate permissions.

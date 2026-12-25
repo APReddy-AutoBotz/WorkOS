@@ -28,6 +28,70 @@ const Evidence = ({ label, children }: { label: string; children: ReactNode }) =
 
 const stateLabel = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
+const reportDay = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+});
+const reportTime = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  second: '2-digit', hourCycle: 'h23', timeZone: 'UTC',
+});
+const ReportTime = ({value}: {value: string}) =>
+  <time dateTime={value} title={value}>{reportTime.format(new Date(value))} UTC</time>;
+
+function ExportReason({label, value, disabled, onChange}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  onChange: (reason: string) => void;
+}) {
+  const hint = useId();
+  return (
+    <label>
+      {label}
+      <span id={hint} className="mt-1 block text-xs font-normal">Enter at least 3 characters for the audit record.</span>
+      <input
+        aria-label={label}
+        aria-describedby={hint}
+        disabled={disabled}
+        maxLength={1000}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+type Portfolio = Awaited<ReturnType<typeof invoiceDrafts.portfolio>>;
+function PortfolioBalances({report}: {report: Portfolio}) {
+  if (!report.summary.length || report.exceptionCount) return null;
+  return (
+    <ul className="portfolio-balances" aria-label="Billing by source and currency">
+      {report.summary.map(row => {
+        const source = row.billingSource === 'both'
+          ? 'Time and materials and accepted milestones' : billingSourceLabel[row.billingSource];
+        const confirmed = report.controls.find(control =>
+          ('billingSource' in control ? control.billingSource : report.source) === row.billingSource &&
+          control.currency === row.currency &&
+          (control.boundary === 'MANUALLY_CONFIRMED_LINE' || control.boundary === 'Confirmed line')
+        )?.lineCount ?? 0;
+        return (
+          <li key={row.billingSource + '/' + row.currency}>
+            <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <h4 className="font-semibold text-heading">{source} · {row.currency}</h4>
+              <span className="text-xs">{confirmed} of {row.charges + row.credits} manually confirmed</span>
+            </header>
+            <dl>
+              <div><dt>Gross charges · {row.charges}</dt><dd>{formatNativeAmount(row.currency, row.gross)}</dd></div>
+              <div><dt>Credits · {row.credits}</dt><dd>{formatNativeAmount(row.currency, row.adjustments)}</dd></div>
+              <div><dt>Net billing</dt><dd>{row.currency} {formatNativeAmount(row.currency, row.net)}</dd></div>
+            </dl>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
   const eligibilityHint = useId();
   const [engagement, setEngagement] = useState('');
@@ -39,7 +103,6 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
   const [reason, setReason] = useState('');
   const [portfolioReason, setPortfolioReason] = useState('');
   const [busy, setBusy] = useState(false);
-  type Portfolio = Awaited<ReturnType<typeof invoiceDrafts.portfolio>>;
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [start, setStart] = useState(''),
     [end, setEnd] = useState('');
@@ -289,12 +352,14 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           {portfolio && (!portfolio.baseCurrency || canCompareCurrency) && (
             <section aria-label="Portfolio reconciliation results" className="space-y-4">
               <h3>
-                Portfolio reconciliation · {portfolio.start} through {portfolio.end}
+                Portfolio reconciliation · {reportDay.format(new Date(portfolio.start))}
+                {portfolio.start !== portfolio.end && <> to {reportDay.format(new Date(portfolio.end))}</>}
               </h3>
               <p className={portfolio.exceptionCount ? 'billing-issues' : 'billing-status'}>
-                As of {portfolio.asOf}. Control exceptions: {portfolio.exceptionCount}.
+                As of <ReportTime value={portfolio.asOf} />. Control exceptions: {portfolio.exceptionCount}.
               </p>
               {portfolio.source==='all' && <p>All six billing sources. Control totals are grouped by source and currency.</p>}
+              <PortfolioBalances report={portfolio} />
               {baseCurrency && (
                 <section aria-label="Organization base currency comparison" className="space-y-2">
                   <h4>Organization base currency comparison</h4>
@@ -343,7 +408,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                     {portfolio.aging.next && <button type="button" disabled={busy}
                       onClick={() => void loadPortfolio(portfolio.aging?.next ?? undefined)}>Next aging page</button>}
                   </>
-                ) : <p>The buyer aging policy is unconfigured.</p>}
+                ) : <p>No aging threshold is set for this workspace.</p>}
               </section>
               {portfolio.exceptionCount > 0 && (
                 <p>Ask the finance owner to inspect the affected engagements for this source and date range before exporting.</p>
@@ -354,7 +419,9 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                   {portfolio.source === 'time_and_materials' && ' For an individual item, check its eligibility date under Engagement reconciliation below.'}
                 </p>
               ) : (
-                <>
+                <details className="portfolio-evidence" open={portfolio.exceptionCount > 0}>
+                  <summary>Control totals and register states</summary>
+                  <p className="mb-3">Reserved items belong to an invoice batch. Manual confirmation records billing, not payment.</p>
                   <div className="portfolio-controls">
                     <label className="portfolio-wide">
                       <input type="checkbox" /> Use wide table
@@ -418,25 +485,17 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                         const billingSource = 'billingSource' in x ? x.billingSource : null;
                         return <li key={`${billingSource}/${x.currency}/${x.status}`}>
                           <strong>{x.currency} {formatNativeAmount(x.currency, x.amount)}</strong>
-                          {billingSource && `${billingSourceLabel[billingSource]} · `}{stateLabel(x.status)} · {x.lineCount} {x.lineCount === 1 ? 'item' : 'items'}
+                          {billingSource && `${billingSourceLabel[billingSource]} · `}{x.status === 'OCCUPIED' ? 'reserved in a batch' : stateLabel(x.status)} · {x.lineCount} {x.lineCount === 1 ? 'item' : 'items'}
                           {baseCurrency?.available && <span className="block">{baseCurrency.target} equivalent {baseCurrency.totals[index]}</span>}
                         </li>;
                       })}
                     </ul>
                   )}
-                </>
+                </details>
               )}
               {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">
-                  <label>
-                    Portfolio export reason{' '}
-                    <input
-                      maxLength={1000}
-                      disabled={busy}
-                      value={portfolioReason}
-                      onChange={(e) => setPortfolioReason(e.target.value)}
-                    />
-                  </label>
+                  <ExportReason label="Portfolio export reason" value={portfolioReason} disabled={busy} onChange={setPortfolioReason} />
                   <button
                     type="button"
                     disabled={busy || portfolioReason.trim().length < 3 || portfolio.exceptionCount > 0 ||
@@ -549,7 +608,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           {report && (
             <div className="space-y-3">
               <p className={report.exceptionCount ? 'billing-issues' : 'billing-status'}>
-                As of {report.asOf}. Control exceptions: {report.exceptionCount}.
+                As of <ReportTime value={report.asOf} />. Control exceptions: {report.exceptionCount}.
               </p>
               <h3>Visible control totals</h3>
               <ul aria-label="Visible control totals" className="billing-totals">
@@ -579,15 +638,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               ))}
               {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">
-                  <label>
-                    Report export reason{' '}
-                    <input
-                      aria-label="Report export reason"
-                      value={reason}
-                      disabled={busy}
-                      onChange={(e) => setReason(e.target.value)}
-                    />
-                  </label>
+                  <ExportReason label="Report export reason" value={reason} disabled={busy} onChange={setReason} />
                   <button
                     type="button"
                     disabled={busy || reason.trim().length < 3 || report.exceptionCount > 0}

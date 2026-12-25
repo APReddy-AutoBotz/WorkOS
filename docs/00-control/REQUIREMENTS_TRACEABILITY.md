@@ -80,6 +80,10 @@ WOS-NFR-UX-001/002/005. The [page loader](../../src/config/lazyPage.ts) distingu
 
 WOS-RPT-005/006, WOS-NFR-PERF-005 and WOS-NFR-UX-001/002/005. [Data Quality](../../src/pages/DataQuality.tsx) presents smaller pages of verified exceptions while retaining the server filter and export scope. [Navigation checks](../../tests/support/data-quality-review.mjs) cover ordered rows, changed workspace, response boundaries and keyboard controls. The [browser and PostgreSQL journey](../../tests/data-quality-export-browser-smoke.mjs) reconciles exports from a partial view and checks denied access. See [exception review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions).
 
+## Portfolio billing balances
+
+WOS-RPT-007, WOS-CORE-008, WOS-INV-007 and WOS-NFR-UX-001/002. [Scoped register summaries](../../server/modules/invoice-drafts/reconciliation.mjs) preserve signed amounts by source and currency. [Boundary tests](../../tests/billing-reconciliation-boundaries-smoke.mjs) cover paging, signed credits and precision. The [T&M browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks one-day and multi-day headings, UTC timestamps, export reason guidance and validation, the disclosure, denied reads and unchanged export token. The [commercial journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks offsetting confirmed lines. See [portfolio verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-controls-on-narrow-screens).
+
 ## Narrow portfolio reconciliation
 
 WOS-RPT-007 and WOS-NFR-UX-001/005. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) explains both portfolio date fields and shows the server eligibility date on engagement items. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) verifies keyboard recovery from an empty period, date evidence and populated controls. See [the runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
