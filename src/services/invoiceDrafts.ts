@@ -387,13 +387,14 @@ const balanceFields = {
   gross: balanceAmount, adjustments: balanceAmount, net: balanceAmount,
 };
 const count=z.number().int().nonnegative();
-const chargeBalance=z.object({...balanceFields,charges:count}).strict().refine(row => {
+function matchesSignedAmounts(row: {gross:string; adjustments:string; net:string; charges:number; credits:number}) {
   if (![row.gross,row.adjustments,row.net].every(value => balanceAmount.safeParse(value).success)) return false;
   const gross = balanceUnits(row.gross), credits = balanceUnits(row.adjustments);
   return row.charges + row.credits > 0 && gross >= 0n && credits <= 0n &&
     (row.charges === 0) === (gross === 0n) && (row.credits === 0) === (credits === 0n) &&
     gross + credits === balanceUnits(row.net);
-});
+}
+const chargeBalance=z.object({...balanceFields,charges:count}).strict().refine(matchesSignedAmounts);
 const fixedFeeBalance=z.object({...balanceFields,installments:count}).strict()
   .transform(({installments,...row})=>({...row,charges:installments})).pipe(chargeBalance);
 export type FixedFeeBalance=z.input<typeof fixedFeeBalance>;
@@ -420,6 +421,41 @@ const agingCursor = z.string().length(47).refine(value => {
   const [eligibleOn,itemId] = value.split('/');
   return date.safeParse(eligibleOn).success && uuid.safeParse(itemId).success;
 });
+const agingSignal = z.object({
+  itemId: uuid, itemVersion: z.number().int().positive(),
+  eventId: uuid, eventVersion: z.number().int().positive(),
+  engagementId: id, eligibleOn: date,
+  sourceType: z.enum([
+    'TM_SNAPSHOT', 'MILESTONE_ACCEPTANCE', 'FIXED_FEE_INSTALLMENT', 'RETAINER_PERIOD',
+    'MANAGED_SERVICE_UNIT', 'MANAGED_SERVICE_PERIOD', 'FULL_LINE_REVERSAL', 'CHARGE_ADJUSTMENT',
+  ]),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  amount: z.string().regex(/^-?(?:0|[1-9]\d{0,15})(?:\.\d{1,4})?$/),
+  ageDays: z.number().int().positive(),
+  severity: z.literal('warning'), owner: z.string().min(1),
+  reason: z.string().min(1), action: z.string().min(1),
+}).strict().refine(row => {
+  const credit = row.sourceType === 'FULL_LINE_REVERSAL' || row.sourceType === 'CHARGE_ADJUSTMENT';
+  return row.amount.startsWith('-') === credit && /[1-9]/.test(row.amount);
+});
+
+const portfolioAging = z.object({
+  asOf: date, maxAgeDays: z.number().int().nonnegative(),
+  after: agingCursor.nullable(), next: agingCursor.nullable(),
+  signals: z.array(agingSignal).max(100),
+}).strict().refine(({asOf, maxAgeDays, after, next, signals}) => {
+  const seen = new Set<string>();
+  let cursor = after;
+  for (const row of signals) {
+    const key = row.eligibleOn + '/' + row.itemId;
+    const days = (Date.parse(asOf) - Date.parse(row.eligibleOn)) / 86_400_000;
+    if (days !== row.ageDays || days <= maxAgeDays || seen.has(row.itemId) || (cursor && key <= cursor)) return false;
+    seen.add(row.itemId);
+    cursor = key;
+  }
+  return next === null || (signals.length === 100 && next === cursor);
+});
+
 export const canReadPortfolioSource=(source:PortfolioSource)=>{
   if (source==='all') return hasRatePermission('commercial.milestone_billing.view') && chargeSources.options.every(canReadChargeReport);
   if (source==='both' || source==='milestone') return hasRatePermission('commercial.milestone_billing.view');
@@ -448,6 +484,40 @@ const combinedPortfolioTotals = {
     chargePortfolioTotals.totals.element.safeExtend({billingSource:chargeSources}),
   ])),
 };
+const portfolioBalance = z.object({
+  billingSource: portfolioSource.exclude(['all']),
+  currency: balanceFields.currency,
+  charges: count,
+  credits: count,
+  gross: balanceAmount,
+  adjustments: balanceAmount,
+  net: balanceAmount,
+}).strict();
+
+// Check the server's projection against the inspected register states. Never
+// derive a missing charge or credit split from occupancy or FX controls.
+function matchesPortfolioBalances(
+  source: PortfolioSource,
+  summary: z.infer<typeof portfolioBalance>[],
+  totals: {billingSource?: string; currency: string; lineCount: number; amount: string}[],
+) {
+  const states = new Map<string, {items: number; net: bigint}>();
+  for (const row of totals) {
+    const key = (row.billingSource ?? source) + '/' + row.currency;
+    const state = states.get(key) ?? {items: 0, net: 0n};
+    state.items += row.lineCount;
+    state.net += balanceUnits(row.amount);
+    states.set(key, state);
+  }
+  for (const {billingSource, ...row} of summary) {
+    const key = billingSource + '/' + row.currency;
+    const state = states.get(key);
+    if (!state || !matchesSignedAmounts(row) ||
+      row.charges + row.credits !== state.items || balanceUnits(row.net) !== state.net) return false;
+    states.delete(key);
+  }
+  return states.size === 0;
+}
 const portfolioCurrencyFields = {
   fxRateOn: date,
   fxPrecision: z.enum(['0', '1', '2', '3', '4']),
@@ -549,7 +619,7 @@ export const invoiceDrafts = {
       return bad();
     const raw = await call(
       'GET',
-      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',...(agingAfter ? {agingAfter} : {}),...fx}),
+      '/reconciliation/portfolio?' + new URLSearchParams({start,end,source,forExport:'true',summary:'true',...(agingAfter ? {agingAfter} : {}),...fx}),
       c,
       'view',
     );
@@ -561,20 +631,11 @@ export const invoiceDrafts = {
         start: date,
         end: date,
         source: portfolioSource,
+        summary: z.array(portfolioBalance),
         asOf: instant,
         ...(source==='all' ? combinedPortfolioTotals : source in reconciliationGrants ? chargePortfolioTotals : reconciliationTotals),
         baseCurrency: portfolioBaseCurrency.optional(),
-        aging: z.object({
-          asOf: date, maxAgeDays: z.number().int().nonnegative(), after: agingCursor.nullable(), next: agingCursor.nullable(),
-          signals: z.array(z.object({
-            itemId: uuid, itemVersion: z.number().int().positive(),
-            eventId: uuid, eventVersion: z.number().int().positive(),
-            engagementId: id, eligibleOn: date, sourceType: z.string().min(1),
-            currency: z.string(), amount, ageDays: z.number().int().positive(),
-            severity: z.literal('warning'), owner: z.string().min(1),
-            reason: z.string().min(1), action: z.string().min(1),
-          }).strict()).max(100),
-        }).strict().optional(),
+        aging: portfolioAging.optional(),
         exceptionCount: z.number().int().nonnegative(),
       })
       .strict()
@@ -585,10 +646,12 @@ export const invoiceDrafts = {
       parsed.data.start !== start ||
       parsed.data.end !== end ||
       parsed.data.source !== source ||
+      !matchesPortfolioBalances(source, parsed.data.summary, parsed.data.totals) ||
       (parsed.data.aging?.after ?? null) !== (agingAfter ?? null) ||
       !matchesCurrencySelection(parsed.data.baseCurrency, fx)
     )
       return bad();
+    if (parsed.data.aging?.signals.some(row => row.eligibleOn < start || row.eligibleOn > end)) return bad();
     const {baseCurrency, controls, totals} = parsed.data;
     if (baseCurrency) {
       const {available, target, profileId, rates, missingCurrencies} = baseCurrency;
@@ -925,6 +988,22 @@ export const invoiceDrafts = {
     if (data.length !== out.data.bytes || hash !== out.data.sha256 || !c || !isRateContextCurrent(c))
       return bad();
     return out.data;
+  },
+  owners: async (c: RateContext, engagementId: string, period: boolean, search: string, after?: string) => {
+    const query = new URLSearchParams({engagementId, period: String(period), search});
+    if (after) query.set('after', after);
+    const raw = await call('GET', '/owner-choices?' + query, c, 'prepare');
+    const page = z.object({
+      ...envelope, engagementId: z.literal(engagementId), period: z.literal(period), search: z.literal(search),
+      users: z.array(z.object({id: uuid, name: id, code: id, roles: z.array(id).min(1)}).strict()).max(25),
+      nextAfter: uuid.nullable(),
+    }).strict().safeParse(raw);
+    if (!page.success) return bad();
+    const {users, nextAfter} = page.data;
+    if (users.some((user, i) => user.id <= (i ? users[i - 1].id : after ?? '') ||
+        new Set(user.roles).size !== user.roles.length) ||
+        (nextAfter && (users.length !== 25 || users.at(-1)?.id !== nextAfter))) return bad();
+    return {users, nextAfter};
   },
   list: async (c: RateContext | null, after?: string) => {
     if (after && !uuid.safeParse(after).success) return bad();

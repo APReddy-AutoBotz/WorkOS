@@ -1115,10 +1115,37 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await pool.query(
           'drop trigger synthetic_csv_audit_refusal on audit_logs;drop function synthetic_csv_audit_refusal()',
         );
-        const raced = await Promise.all([
-          request(csv + '/exports', { method: 'POST', body: cmd }),
-          request(csv + '/exports', { method: 'POST', body: cmd }),
-        ]);
+        // Queue two distinct requests behind a locked batch so both inspect the same approval.
+        const gate = await pool.connect();
+        const attempts = [];
+        const queueExport = async (body, blocker) => {
+          attempts.push(request(csv + '/exports', { method: 'POST', body }));
+          const deadline = Date.now() + 5000;
+          do {
+            const {rows:[waiting]} = await pool.query(`select pid from pg_stat_activity
+              where datname=current_database() and $1::integer=any(pg_blocking_pids(pid))`, [blocker]);
+            if (waiting) return waiting.pid;
+            await delay(25);
+          } while (Date.now() < deadline);
+          assert.fail('The competing invoice export did not wait for the batch lock.');
+        };
+        const other = {...cmd, requestId:randomUUID()};
+        try {
+          await gate.query('begin');
+          await gate.query('select id from invoice_draft_batches where id=$1 for update', [cmd.batchId]);
+          const first = await queueExport(cmd, gate.processID);
+          await queueExport(other, first);
+          attempts.push(request(csv + '/exports', { method: 'POST', body: cmd }));
+        } finally {
+          await gate.query('rollback');
+          gate.release();
+          await Promise.allSettled(attempts);
+        }
+        const [accepted, conflict, replay] = await Promise.all(attempts);
+        assert.equal(conflict.status, 409, JSON.stringify(conflict.body));
+        assert.equal(conflict.body.error.code, 'INVOICE_CSV_SOURCE');
+        assert.equal((await request(csv + '/receipts/' + other.requestId)).status, 404);
+        const raced = [accepted, replay];
         assert.deepEqual(raced.map((x) => x.status).sort(), [200, 201]);
         const result = ok(
           raced.find((x) => x.status === 201),
