@@ -1,9 +1,5 @@
 # WorkOS Release and Operations Runbook
 
-## Check partial billing visibility
-
-Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with isolated PostgreSQL and Chromium against the built frontend. Use a period with some confirmed entries and some available entries. Before opening the details, compare the native amounts with the matching confirmation control and available register rows. Net covers all register items. No payment status is implied. On a control exception the summary must disappear and the details must open. Restore the preceding frontend bundle for rollback. No API, permission or database changes are needed.
-
 ## Check draft client and owner search
 
 Run `npm run test:commercial-drafting-service` and `npm run test:commercial-drafting-journey` with the isolated PostgreSQL and Chromium test configuration. With over 200 clients and workers, use **Find client** and the owner search on a new engagement. Page through duplicate names, check the code or record reference, and reload the saved drafts to confirm both links. Check that removing workforce viewing access prevents searching by employee code. Removing contract management access must deny the search.
@@ -77,6 +73,10 @@ Open **Review data quality** on the dashboard and compare open exceptions, emplo
 With more than 25 matches, use **Rows per page** and the page buttons. Check the displayed range after resizing. Use **Back to filters and pages** after a long list. A filter or refresh restarts the review at page one. A later read can reflect a changed population. If records have disappeared, return to the first page and refresh. If the workspace changes, reload in the intended scope.
 
 For an authorized export, reconcile the CSV against all current matches for the selected issue type across pages. Account for changes since the displayed snapshot. Reverting the frontend restores the prior page size without changing report data, scope or export records.
+
+## Check partial billing visibility
+
+Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with isolated PostgreSQL and Chromium against the built frontend. Use a period with some confirmed entries and some available entries. Before opening the details, compare the native amounts with the matching confirmation control and available register rows. Net covers all register items. No payment status is implied. On a control exception the summary must disappear and the details must open. Restore the preceding frontend bundle for rollback. No API, permission or database changes are needed.
 
 ## Portfolio controls on narrow screens
 

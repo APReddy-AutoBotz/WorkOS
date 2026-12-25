@@ -1,9 +1,5 @@
 # WorkOS Requirements Traceability
 
-## Partial billing in the portfolio
-
-WOS-RPT-003, WOS-RPT-007 and WOS-INV-001. [Portfolio reconciliation](../../src/components/BillingReconciliation.tsx) displays the server's confirmed amount and available register balances by source and native currency when billing is incomplete. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks partial occupancy, signed amounts, currency isolation, small screens, evidence disclosure and suppression on exceptions.
-
 ## Sign out across open tabs
 
 WOS-IAM-005/008 and WOS-NFR-SEC-003. After a confirmed sign-out the [session service](../../src/services/authService.ts) asks open tabs to check their own access. The [application](../../src/App.tsx) retires expired workspaces before redirecting. [Browser handover](../../tests/session-logout-browser-smoke.mjs) and [late responses](../../tests/terminology-runtime-smoke.mjs) cover unsaved work, replacement sessions and [recovery limits](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
@@ -35,6 +31,10 @@ WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-00
 ## Read engagement balances in narrow panels
 
 WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/BillingReconciliation.tsx) and controls keep amounts beside counts in narrow panels. The [commercial browser check](../../tests/support/compact-charge-journey.mjs) verifies keyboard switching and matches the compact rows to the tables. See the [reconciliation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
+
+## Partial billing in the portfolio
+
+WOS-RPT-003, WOS-RPT-007 and WOS-INV-001. [Portfolio reconciliation](../../src/components/BillingReconciliation.tsx) displays the server's confirmed amount and available register balances by source and native currency when billing is incomplete. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks partial occupancy, signed amounts, currency isolation, small screens, evidence disclosure and suppression on exceptions.
 
 ## Invoice owner selection
 
