@@ -100,13 +100,22 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
   const chargeLabel=selected?.source==='fixed-fee'?'Fixed-fee':selected?.source==='retainer'?'Retainer':selected?.source==='service-units'?'Managed-service unit':'Managed-service period';
   const [report, setReport] = useState<Report | null>(null);
   const [balances,setBalances]=useState<Awaited<ReturnType<typeof invoiceDrafts.chargeReport>> | null>(null);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<string | { reload: 'portfolio' | 'engagement' }>('');
+  const portfolioButton = useRef<HTMLButtonElement>(null);
+  const engagementButton = useRef<HTMLButtonElement>(null);
+  const reload = typeof message === 'string' ? null : message.reload;
   const [reason, setReason] = useState('');
   const [portfolioReason, setPortfolioReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [start, setStart] = useState(''),
     [end, setEnd] = useState('');
+  useEffect(() => {
+    if (!busy && reload) {
+      const button = reload === 'portfolio' ? portfolioButton : engagementButton;
+      button.current?.focus();
+    }
+  }, [busy, reload]);
   const [source, setSource] = useState<Portfolio['source']>('time_and_materials');
   const [showBaseCurrency, setShowBaseCurrency] = useState(false);
   const [currencyInput, setCurrencyInput] = useState<PortfolioCurrencyInput>({
@@ -234,8 +243,21 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
         crypto.randomUUID(),
         exportReason.trim(),
         context,
-      );
+      ).catch((error: unknown) => {
+        if (error instanceof ApiClientError && error.status === 409 && error.code === 'BILLING_REPORT_STALE') return null;
+        throw error;
+      });
       if (generation.current !== run) return;
+      if (result === null) {
+        // Both reports can include the changed item. Keep the filters for a deliberate reload.
+        setPortfolio(null);
+        setReport(null);
+        setBalances(null);
+        setReason('');
+        setPortfolioReason('');
+        setMessage({reload: 'source' in selected ? 'portfolio' : 'engagement'});
+        return;
+      }
       const url = URL.createObjectURL(new Blob([result.csv], { type: 'text/csv;charset=utf-8' }));
       const link = document.createElement('a');
       link.href = url;
@@ -347,6 +369,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               </div>
             )}
             <button
+              ref={portfolioButton}
               type="button"
               className="mt-4"
               disabled={!start || !end || start > end || (compareCurrency && !currencyInput.fxRateOn)}
@@ -354,6 +377,11 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
             >
               Load portfolio reconciliation
             </button>
+            {reload === 'portfolio' && (
+              <p role="alert" className="billing-issues mt-3">
+                Billing records changed. No CSV was downloaded. Reload the portfolio and review the new totals before exporting.
+              </p>
+            )}
           </fieldset>
           {portfolio && (!portfolio.baseCurrency || canCompareCurrency) && (
             <section aria-label="Portfolio reconciliation results" className="space-y-4">
@@ -512,10 +540,15 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               ))}
             </select>
           </label>
-          <button type="button" disabled={busy || !engagement} onClick={() => void load()}>
+          <button ref={engagementButton} type="button" disabled={busy || !engagement} onClick={() => void load()}>
             Load billing reconciliation
           </button>
           </div>
+          {reload === 'engagement' && (
+            <p role="alert" className="billing-issues">
+              Billing records changed. No CSV was downloaded. Reload the engagement and review the new totals before exporting.
+            </p>
+          )}
           {balances && selected?.source && canReadChargeReport(selected.source) && <section aria-label={chargeLabel+' billing balances'} className="space-y-4">
             <h3>Registered {selected.source==='fixed-fee'?'installments':'charges'} and credits</h3>
             {balances.balances.length ? (
@@ -677,7 +710,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
             </div>
           )}
           </div>
-          {message && <p role="status" className="billing-status m-4">{message}</p>}
+          {typeof message === 'string' && message && <p role="status" className="billing-status m-4">{message}</p>}
         </>
       )}
     </section>
