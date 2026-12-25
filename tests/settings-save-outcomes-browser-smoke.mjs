@@ -28,7 +28,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      await exerciseRemovalVersions({pool,request,identities:ids});
    }
    let rejectLoad=!baselineSave,held=null,holdSave=true,saveCount=0;
+   let healthChecks=0, settingsReads=0;
+   if (!baselineSave) await page.route('**/api/health', route => {
+    if (++healthChecks === 1) return route.fulfill({status:503,json:{database:'unavailable'}});
+    return route.continue();
+   });
    await page.route('**/api/settings',async route=>{
+    if(route.request().method()==='GET')settingsReads++;
     if(route.request().method()==='GET'&&rejectLoad){rejectLoad=false;return route.fulfill({status:503,json:{error:'Synthetic unavailable'}});}
     if(route.request().method()==='POST'){saveCount++;if(holdSave){held=route;return;}}
     return route.continue();
@@ -43,7 +49,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
     assert.equal(await page.getByRole('button',{name:'Settings Saved',exact:true}).count(),0,'An unacknowledged held request must not display saved');
     return;
    }
-   await page.getByRole('alert').filter({hasText:'Governance settings could not be loaded'}).waitFor();
+   const loadFailure=page.getByRole('alert').filter({hasText:'Governance settings could not be loaded'});
+   await loadFailure.waitFor();
+   assert.deepEqual([healthChecks,settingsReads,saveCount],[1,0,0]);
+   // The service recovers first. The settings read still fails and must remain retryable.
+   const retrySettings=page.getByRole('button',{name:'Retry loading settings',exact:true});
+   const failedRead=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/settings');
+   await retrySettings.press('Enter');
+   assert.equal((await failedRead).status(),503);
+   await loadFailure.waitFor();
+   assert.deepEqual([healthChecks,settingsReads,saveCount],[2,1,0]);
+   assert.equal(await page.getByLabel('Over-allocation Trigger (%)',{exact:true}).count(),0);
    const setup=page.getByRole('region',{name:'Organization setup readiness'});
    const readiness=await request('/api/organization-setup/readiness');
    assert.equal(readiness.status,200);
@@ -73,9 +89,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      const failure=faulty[reads++];
      return failure ? route.fulfill(failure) : route.continue();
    });
-   await page.getByRole('button',{name:'Retry loading settings',exact:true}).click();
+   await retrySettings.click();
    const high=page.getByLabel('Over-allocation Trigger (%)',{exact:true});
    await high.waitFor();
+   assert.deepEqual([healthChecks,settingsReads,saveCount],[3,2,0]);
    const guarded = () => page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', {cancelable:true})));
    assert.equal(await guarded(),false,'a clean business rules form must not block browser exit');
    const form = page.getByRole('region',{name:'Business rules', exact:true});

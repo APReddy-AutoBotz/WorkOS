@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
+import { chooseInvoiceOwner, exerciseOwnerDirectory } from './support/invoice-owner-journey.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
@@ -751,6 +752,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         available = ok(await request(b + '/register')).items;
       assert.equal(available.length, 1);
       const item = available[0];
+      const selectedOwner = await exerciseOwnerDirectory(pool, request, ids, roots.engagement.id);
       const fixture = await startFixtureServer({
         root: fileURLToPath(new URL('../', import.meta.url)),
         fixtures: ['invoice-draft'],
@@ -840,8 +842,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await ui.getByLabel('Invoice period start').fill(fx.today);
         await ui.getByLabel('Invoice period end').fill(fx.today);
         await ui.getByLabel('Invoice period basis').selectOption('WORK_DATE');
-        await ui.getByLabel('Invoice owner user ID').fill(ids.manager.id);
-        await ui.getByLabel('Invoice owner role').fill('Admin');
+        await failOnce(route + '/owner-choices?*', 503);
+        await ui.getByRole('button',{name:'Find owners'}).click();
+        await ui.getByText('Owner search is unavailable. Check the engagement and try again.').waitFor();
+        assert.equal(await ui.getByRole('listitem').count(),0);
+        await chooseInvoiceOwner(ui, selectedOwner);
         const prepare = ui.getByRole('group', { name: 'Create an invoice draft' });
         const originalViewport = p.viewportSize();
         await p.setViewportSize({ width: 360, height: 740 });
@@ -870,6 +875,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         await ui.getByRole('button', { name: 'Create invoice Draft' }).click();
         await confirmed;
+        assert.equal(created.batch.ownerUserId, selectedOwner.id);
+        assert.equal(created.batch.ownerRole, 'Admin');
         await ui.getByText(/may still be in flight/).waitFor();
         await failOnce(route + '/receipts/batch/' + created.batch.requestId, 503);
         await receiptButton.click();
@@ -907,8 +914,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await createDraft.waitFor();
         assert.equal(await draftConfirmation.isChecked(), false, 'recovered batch must not pre-confirm a new draft');
         assert.equal(await createDraft.isDisabled(), true);
+        assert.equal(await ui.getByRole('group', {name: 'Batch owner', exact: true}).count(), 0);
+        assert.ok(!(await ui.innerText()).includes(selectedOwner.name));
         for (const label of ['Invoice engagement', 'Invoice period start', 'Invoice period end',
-          'Invoice period basis', 'Invoice owner user ID', 'Invoice owner role', 'Invoice draft reason']) {
+          'Invoice period basis', 'Invoice draft reason']) {
           assert.equal(await ui.getByLabel(label, { exact: true }).inputValue(), '', label);
         }
         await ui.getByLabel('Invoice draft', { exact: true }).selectOption(created.batch.id);

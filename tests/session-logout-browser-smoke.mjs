@@ -93,6 +93,15 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       const {rows:changes}=await pool.query(`select old_value,new_value from audit_logs
         where user_id=$1 and entity_id=$1 and action='Change Password'`,[identities.manager.id]);
       assert.deepEqual(changes,[{old_value:{mustChangePassword:true},new_value:{mustChangePassword:false}}]);
+      // Open from the signed-in tab so the browser copies its real session storage.
+      const opened = page.waitForEvent('popup');
+      await page.evaluate(() => { window.open('/', '_blank'); });
+      const sibling = await opened;
+      await sibling.getByTestId('organization-scope-selected').waitFor({state:'attached'});
+      const tabState = () => sibling.evaluate(() =>
+        ['workos_api_token','workos_organization_scope','workos_session'].map(key => !!sessionStorage.getItem(key)));
+      assert.deepEqual(await tabState(), [true, true, true]);
+      await page.bringToFront();
       let releaseLogout, observeLogout;
       const logoutHeld = new Promise(resolve => {releaseLogout = resolve;});
       const logoutObserved = new Promise(resolve => {observeLogout = resolve;});
@@ -120,6 +129,11 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await page.waitForURL(`${origin}/login`);
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${first}`}})).status,401);
       assert.deepEqual(await page.evaluate(() => ['workos_api_token','workos_organization_scope','workos_session'].map(k=>sessionStorage.getItem(k))),[null,null,null]);
+      await sibling.reload({waitUntil:'commit'});
+      await sibling.getByRole('button',{name:'Open Workspace',exact:true}).waitFor();
+      assert.deepEqual(await tabState(), [false, false, false]);
+      assert.equal(await sibling.getByTestId('organization-scope-selected').count(), 0);
+      await sibling.close();
       assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Logout'")).rows[0].n,1);
       await page.unroute('**/api/auth/logout');
 
