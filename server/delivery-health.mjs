@@ -46,6 +46,56 @@ export async function readDeliveryHealth(db) {
   return completeSample(rows);
 }
 
+// Fixed worker ledgers only. An approval can have several attempts, so aggregate
+// the queue and its receipts separately to avoid multiplying delivery counts.
+const channelQueues = [
+  ['corrections', 'protected_approval_channel'],
+  ['workPeriods', 'work_period_channel'],
+  ['approvalStages', 'approval_stage_channel'],
+  ['assignments', 'assignment_notice_channel'],
+  ['commercialPrompts', 'commercial_prompt_channel'],
+  ['commercialRisks', 'commercial_risk_channel'],
+  ['invoiceActions', 'invoice_action_channel'],
+  ['approvalCompletions', 'approval_completion_channel'],
+  ['invoiceSuccesses', 'invoice_success_channel'],
+  ['legacy', 'legacy_notification_channel'],
+  ['digests', 'informational_digest'],
+];
+
+export async function readChannelHealth(db) {
+  // Migration 171 parks daily items in these two source queues indefinitely.
+  // Only their assembled bundle can be sent. Keep finite scheduled retries.
+  const digestSources = new Set(['approvalCompletions', 'invoiceSuccesses']);
+  const counts = channelQueues.map(([name, prefix]) => `
+    select '${name}' as source, json_build_object(
+      'pending', count(*) filter (where status = 'Pending'),
+      'retrying', count(*) filter (where status = 'Pending' and attempt_count > 0),
+      'due', count(*) filter (where status = 'Pending' and next_attempt_at <= statement_timestamp()),
+      'oldestDueSeconds', floor(extract(epoch from statement_timestamp() -
+        min(next_attempt_at) filter (where status = 'Pending' and next_attempt_at <= statement_timestamp()))),
+      'sending', count(*) filter (where status = 'Sending'),
+      'failed', count(*) filter (where status = 'Failed'),
+      'unconfirmed', count(*) filter (where status = 'Unconfirmed'),
+      'attempts15m', (select json_build_object(
+          'refused', count(*) filter (where outcome = 'NotDelivered'),
+          'unconfirmed', count(*) filter (where outcome = 'Unconfirmed'))
+        from public.${prefix}_attempts
+        where settled_at between statement_timestamp() - interval '15 minutes' and statement_timestamp()
+          and outcome in ('NotDelivered', 'Unconfirmed'))
+    ) as gauges, (pg_catalog.row_security_active('public.${prefix}_deliveries')
+      or pg_catalog.row_security_active('public.${prefix}_attempts')) as filtered
+    from public.${prefix}_deliveries
+    where status in ('Pending', 'Sending', 'Failed', 'Unconfirmed')
+      ${digestSources.has(name) ? "and not (status = 'Pending' and next_attempt_at = 'infinity'::timestamptz)" : ''}
+  `).join(' union all ');
+  const {rows} = await db.query(`
+    select json_build_object('sampledAt', statement_timestamp(),
+      'queues', json_object_agg(source, gauges)) as health, bool_or(filtered) as filtered
+    from (${counts}) queues
+  `);
+  return completeSample(rows);
+}
+
 const riskQueues = [
   ['fixedFee', 'fixed_fee_risk_dispatch'],
   ['purchaseOrder', 'po_risk_dispatch'],
@@ -106,8 +156,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(JSON.stringify(result));
       if (!(args[0] === '--commercial-routing' ? result.allListedResolved : result.complete)) process.exitCode = 2;
     } else {
-      if (args.length && (args.length !== 1 || args[0] !== '--commercial-risk')) throw new Error('Unknown monitoring mode');
-      console.log(JSON.stringify(await sample(args.length ? readCommercialRiskHealth : readDeliveryHealth)));
+      const modes = new Map([['--commercial-risk', readCommercialRiskHealth], ['--channels', readChannelHealth]]);
+      const reader = args.length ? modes.get(args[0]) : readDeliveryHealth;
+      if (!reader || args.length > 1) throw new Error('Unknown monitoring mode');
+      console.log(JSON.stringify(await sample(reader)));
     }
   } catch {
     console.error(JSON.stringify({error: 'DELIVERY_HEALTH_UNAVAILABLE'}));

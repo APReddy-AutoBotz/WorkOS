@@ -75,6 +75,7 @@ Run the [non-administrator walkthrough](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify
 - [ ] The operator and buyer reconciled every scoped [commercial routing batch](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-mandatory-commercial-routing) with the approved roster and retained the revision, sample time and totals in restricted storage. Record any exclusions and the responsible owner.
 - [ ] Verified recipient loss, restoration, retry and provider receipts in the approved environment. Record the support and recovery owners, alert escalation route and the last successful exercise.
 - [ ] Backup schedule, retention, encryption, restore owner and RPO/RTO approved.
+- [ ] Before starting the recovered API, retain the [channel ledger comparison](RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-channel-deliveries), independent provider receipts and the recovery owner’s decision on outstanding work.
 - [ ] Restore rehearsal completed against the accepted release. Retain the [connection plan and database settings](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-connection-capacity) for the target topology and rolling replacement.
 - [ ] Compare [delivery and queue monitoring after restore](RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring) with known failures, the sample window and the intended monitoring account. Confirm a filtered read produces an unavailable alert.
 - [ ] Migration, rollback/roll-forward and incident procedures rehearsed.

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, ClipboardCheck, ListChecks } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { validTmEligibilityPolicy } from '../../shared/tm-billing-eligibility.mjs';
 import { ApiClientError } from '../services/apiClient';
 import {
@@ -40,6 +41,7 @@ const BillingSnapshotEvidence = ({ source }: { source: TmBillingEvidence }) => (
 export const TmBillingEligibilityWorkspace = ({ choices }: { choices: Choice[] }) => {
   const [engagement, setEngagement] = useState(''),
     [locked, setLocked] = useState(false);
+  const selected = choices.find((choice) => choice.id === engagement);
   const canRead = [
     'commercial.contracts.view',
     'commercial.tm_billing.view',
@@ -47,33 +49,46 @@ export const TmBillingEligibilityWorkspace = ({ choices }: { choices: Choice[] }
     'notifications.view',
   ].every(hasRatePermission);
   return (
-    <section aria-label="T&M billing eligibility" className="my-4 rounded-xl border p-4 space-y-3">
-      <h2>T&M billing eligibility</h2>
-      <p>
-        Only a separate named approval can establish billing eligibility. A retained calculation alone is not
-        invoice authority.
-      </p>
+    <section
+      aria-label="T&M billing eligibility"
+      className="billing-review my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6"
+    >
+      <header>
+        <h2 className="mb-2 border-l-4 border-primary pl-3 text-xl font-semibold text-heading">T&M billing eligibility</h2>
+        <p>Each calculation needs a separate named approval before it becomes eligible for billing.</p>
+      </header>
       {!canRead ? (
         <p role="status">Scoped billing review and worker access are required.</p>
       ) : (
         <>
-          <label>
+          <label className="block">
             Billing engagement
-            <select
-              aria-label="Billing engagement"
-              value={engagement}
-              disabled={locked}
-              onChange={(e) => setEngagement(e.target.value)}
-            >
-              <option value="">Choose an engagement</option>
-              {choices.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            <span className="relative mt-1 block">
+              <select
+                aria-label="Billing engagement"
+                className="peer absolute inset-0 m-0! h-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                value={engagement}
+                disabled={locked}
+                onChange={(e) => setEngagement(e.target.value)}
+              >
+                <option value="">Choose an engagement</option>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {/* Keep native keyboard and touch selection while allowing long names to wrap. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none flex min-h-11 items-center justify-between gap-2 rounded-lg border border-slate-300 px-3 py-2 text-base font-normal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-heading peer-disabled:bg-slate-100 sm:text-sm"
+              >
+                <span className="min-w-0">{selected?.label ?? 'Choose an engagement'}</span>
+                <ChevronDown size={16} className="shrink-0" />
+              </span>
+            </span>
           </label>
-          {engagement && (
+          {selected && (
             <TmBillingEngagement key={engagement} engagementId={engagement} onLockChange={setLocked} />
           )}
         </>
@@ -89,6 +104,7 @@ const TmBillingEngagement = ({
   onLockChange: (v: boolean) => void;
   key?: string;
 }) => {
+  const viewId = useId();
   const [policies, setPolicies] = useState<TmBillingPolicy[]>([]),
     [morePolicies, setMorePolicies] = useState(false),
     [sources, setSources] = useState<TmBillingEvidence[]>([]),
@@ -119,13 +135,12 @@ const TmBillingEngagement = ({
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
   const [register, setRegister] = useState<
-      Array<Awaited<ReturnType<typeof tmBillingEligibility.register>>['items'][number]>
-    >([]),
-    [registerNext, setRegisterNext] = useState<string | null>(null),
-    [registerLoaded, setRegisterLoaded] = useState(false);
+    Pick<Awaited<ReturnType<typeof tmBillingEligibility.register>>, 'items' | 'nextAfter'> | null
+  >(null);
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
+    registerRead = useRef<RateContext | null>(null),
     context = useRef<RateContext | null>(null);
   useEffect(() => {
     onLockChange(busy || !!pending);
@@ -164,9 +179,8 @@ const TmBillingEngagement = ({
     setPolicyReason('');
     setPending(null);
     setBusy(false);
-    setRegister([]);
-    setRegisterNext(null);
-    setRegisterLoaded(false);
+    registerRead.current = null;
+    setRegister(null);
     setNotice(message);
   };
   useEffect(() => {
@@ -175,6 +189,15 @@ const TmBillingEngagement = ({
     const check = () => {
       if (context.current && !isRateContextCurrent(context.current)) block();
     };
+    const reportDenied = () => {
+      // Reports require additional permissions. Discard the shared read, never a pending write receipt.
+      if (!registerRead.current) return;
+      if (registerRead.current === context.current)
+        setNotice('Register cleared. Check your access and reload the register.');
+      registerRead.current = null;
+      setRegister(null);
+    };
+    window.addEventListener('workos:billing-report-access-denied', reportDenied);
     window.addEventListener('workos:organization-scope-switch-requested', block);
     window.addEventListener('workos:organization-scope-changed', block);
     window.addEventListener('focus', check);
@@ -182,13 +205,14 @@ const TmBillingEngagement = ({
     return () => {
       mounted.current = false;
       ++generation.current;
+      window.removeEventListener('workos:billing-report-access-denied', reportDenied);
       window.removeEventListener('workos:organization-scope-switch-requested', block);
       window.removeEventListener('workos:organization-scope-changed', block);
       window.removeEventListener('focus', check);
       window.removeEventListener('storage', check);
     };
   }, [engagementId]);
-  const run = async (fn: (c: RateContext) => Promise<void>) => {
+  const run = async (fn: (c: RateContext) => Promise<void>, onFailure?: (error: unknown) => void) => {
     if (inFlight.current) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
@@ -206,11 +230,14 @@ const TmBillingEngagement = ({
     setNotice('');
     try {
       await fn(c);
-    } catch {
-      if (mounted.current && generation.current === n)
-        setNotice(
-          'The operation could not be confirmed. Read its original receipt if offered; otherwise reload.',
-        );
+    } catch (error) {
+      if (mounted.current && generation.current === n) {
+        if (onFailure) onFailure(error);
+        else
+          setNotice(
+            'The operation could not be confirmed. Read its original receipt if offered; otherwise reload.',
+          );
+      }
     } finally {
       if (mounted.current && generation.current === n) {
         inFlight.current = false;
@@ -270,16 +297,37 @@ const TmBillingEngagement = ({
       setInspected({ approval: x.approval, source: x.source });
     });
   };
-  const loadRegister = (after?: string) =>
-    void run(async (c) => {
-      const x = await tmBillingEligibility.register(c, after);
-      setRegister((old) => (after ? [...old, ...x.items] : x.items));
-      setRegisterNext(x.nextAfter);
-      setRegisterLoaded(true);
-    });
+  const loadRegister = (append = false) =>
+    void run(
+      async (c) => {
+        const previous = append ? register : null;
+        registerRead.current = c;
+        setRegister(null);
+        setNotice('Loading the approved-unbilled register…');
+        const page = await tmBillingEligibility.register(c, previous?.nextAfter ?? undefined);
+        if (registerRead.current !== c) return;
+        const items = previous ? [...previous.items, ...page.items] : page.items;
+        setRegister({ items, nextAfter: page.nextAfter });
+        setNotice('');
+      },
+      (error) => {
+        if (!registerRead.current) return;
+        registerRead.current = null;
+        if (error instanceof ApiClientError && [401, 403].includes(error.status)) {
+          clear('Billing access changed. Check your role and organization before reloading the register.');
+          window.dispatchEvent(new Event('workos:billing-register-access-denied'));
+          return;
+        }
+        setNotice(
+          'Could not load the approved-unbilled register. Reload the register to start from the first page.',
+        );
+      },
+    );
   const perform = (op: TmBillingOperation) => {
     if (pending) return;
     void run(async (c) => {
+      registerRead.current = null;
+      setRegister(null);
       setPending(op);
       try {
         await tmBillingEligibility.run(op, engagementId, c);
@@ -404,13 +452,30 @@ const TmBillingEngagement = ({
   };
   return (
     <div className="space-y-3">
-      <button type="button" disabled={busy || !!pending} onClick={load}>
-        Load billing evidence and reviews
-      </button>
-      <button type="button" disabled={busy || !!pending} onClick={() => loadRegister()}>
-        Load approved-unbilled register
-      </button>
-      {notice && <p role="status">{notice}</p>}
+      <div role="group" aria-label="Billing views" className="grid min-w-0 gap-3 sm:grid-cols-2">
+        {[
+          { id: 'evidence', label: 'Load billing evidence and reviews', scope: 'Selected engagement', icon: ClipboardCheck, open: load },
+          { id: 'register', label: 'Load approved-unbilled register', scope: 'All accessible engagements', icon: ListChecks, open: () => loadRegister() },
+        ].map(({ id, label, scope, icon: Icon, open }) => (
+          <button
+            key={id}
+            type="button"
+            aria-labelledby={viewId + id}
+            aria-describedby={viewId + id + '-scope'}
+            disabled={busy || !!pending}
+            onClick={open}
+            className="flex min-w-0 items-center gap-3 rounded-xl border border-border-light bg-white p-3 text-left text-heading enabled:hover:border-primary enabled:hover:bg-primary-soft disabled:opacity-70"
+          >
+            <span className="metric-symbol hidden md:grid"><Icon size={19} aria-hidden="true" /></span>
+            <span className="min-w-0 grow">
+              <span id={viewId + id + '-scope'} className="mb-1 block text-xs font-semibold text-primary-strong">{scope}</span>
+              <span id={viewId + id} className="block">{label}</span>
+            </span>
+            <ArrowRight className="shrink-0" size={17} aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+      {notice && <p role="status" className="billing-status">{notice}</p>}
       {pending && (
         <div>
           <p>
@@ -422,14 +487,14 @@ const TmBillingEngagement = ({
           </button>
         </div>
       )}
-      {registerLoaded && (
+      {register && (
         <section aria-label="Approved-unbilled register">
           <h3>Approved-unbilled register</h3>
-          {register.length === 0 ? (
+          {register.items.length === 0 ? (
             <p>No visible available items.</p>
           ) : (
             <ul>
-              {register.map((x) => (
+              {register.items.map((x) => (
                 <li key={x.id}>
                   {x.currency} {x.amount} · eligible {x.eligibleOn} · event {x.eventId} · snapshot{' '}
                   {x.snapshotId} · client {x.clientId} · contract {x.contractId} · engagement {x.engagementId}
@@ -437,8 +502,8 @@ const TmBillingEngagement = ({
               ))}
             </ul>
           )}
-          {registerNext && (
-            <button type="button" disabled={busy || !!pending} onClick={() => loadRegister(registerNext)}>
+          {register.nextAfter && (
+            <button type="button" disabled={busy || !!pending} onClick={() => loadRegister(true)}>
               More approved-unbilled items
             </button>
           )}

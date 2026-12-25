@@ -1628,17 +1628,71 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           assert.equal(await failed.count(), 0);
           assert.equal(await reconciliationDownload.isEnabled(), true);
           const eligible = reconciliation.items[0].eligibleOn;
+          assert.equal(await referenceValue('Eligibility date'), eligible);
+          assert.equal(await reconUi.locator('.billing-lineage time').getAttribute('datetime'), eligible);
+          for (const label of ['Eligible from', 'Eligible through']) {
+            const hint = await reconUi.getByLabel(label, {exact: true}).evaluate(input =>
+              document.getElementById(input.getAttribute('aria-describedby'))?.textContent);
+            assert.match(hint, /dates when items became eligible for billing/);
+          }
           await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
           await reconUi.getByLabel('Eligible through', { exact: true }).fill('2000-01-01');
           await reconUi.getByText('Choose an end date on or after the start date.').waitFor();
           const loadPortfolio = reconUi.getByRole('button', { name: 'Load portfolio reconciliation' });
           assert.equal(await loadPortfolio.isDisabled(), true);
+          await reconUi.getByLabel('Eligible from', { exact: true }).fill('1999-12-31');
+          const emptyWait = wait(requester.p, route + '/reconciliation/portfolio');
+          await loadPortfolio.press('Enter');
+          assert.deepEqual((await body(emptyWait)).controls, []);
+          const emptyPeriod = reconUi.getByRole('status').filter({hasText: 'No visible items became eligible'});
+          await emptyPeriod.waitFor();
+          const portfolioPanel = reconUi.getByRole('region', {name: 'Portfolio reconciliation results'});
+          const periodTitle = portfolioPanel.getByRole('heading', {level: 3});
+          assert.equal(await periodTitle.innerText(), 'Portfolio reconciliation · 31 Dec 1999 to 1 Jan 2000');
+          assert.match(await emptyPeriod.innerText(), /eligibility date under Engagement reconciliation/);
+          assert.equal(await referenceValue('Eligibility date'), eligible);
+          await reconUi.getByLabel('Eligible from', { exact: true }).fill(eligible);
+          await emptyPeriod.waitFor({state: 'detached'});
           await reconUi.getByLabel('Eligible through', { exact: true }).fill(eligible);
           const portfolioWait = wait(requester.p, route + '/reconciliation/portfolio');
           await loadPortfolio.click();
           const portfolio = await body(portfolioWait);
           assert.deepEqual(portfolio.controls, reconciliation.controls);
           assert.deepEqual(portfolio.totals, reconciliation.totals);
+          assert.deepEqual(portfolio.summary, [
+            {billingSource:'time_and_materials', currency:'USD', charges:1, credits:0, gross:'80', adjustments:'0', net:'80'},
+          ]);
+          const balance = reconUi.getByRole('list', {name: 'Billing by source and currency'});
+          await balance.waitFor();
+          assert.ok(portfolio.summary.length > 0);
+          const dateLabel = new Date(eligible).toLocaleDateString('en-GB', {
+            day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+          });
+          assert.equal(await periodTitle.innerText(), 'Portfolio reconciliation · ' + dateLabel);
+          const asOfTime = portfolioPanel.locator('time').first();
+          assert.equal(await asOfTime.getAttribute('datetime'), portfolio.asOf);
+          assert.match(await asOfTime.innerText(), / UTC$/);
+          for (const label of ['Portfolio export reason', 'Report export reason']) {
+            const field = reconUi.getByRole('textbox', {name: label, exact: true});
+            assert.equal(await field.evaluate(input =>
+              document.getElementById(input.getAttribute('aria-describedby'))?.textContent),
+              'Enter at least 3 characters for the audit record.');
+            assert.equal(await field.getAttribute('maxlength'), '1000');
+          }
+          const auditReason = portfolioPanel.getByRole('textbox', {name: 'Portfolio export reason'});
+          const downloadCsv = portfolioPanel.getByRole('button', {name: 'Download audited portfolio CSV'});
+          await auditReason.fill('  ab ');
+          assert.ok(await downloadCsv.isDisabled());
+          await auditReason.fill(' abc ');
+          assert.ok(await downloadCsv.isEnabled());
+          await auditReason.clear();
+          assert.ok(await downloadCsv.isDisabled());
+          assert.equal(await balance.getByRole('listitem').count(), portfolio.summary.length);
+          assert.match(await balance.innerText(), /manually confirmed/);
+          const disclosure = reconUi.getByText('Control totals and register states', {exact:true});
+          assert.equal(await disclosure.evaluate(el => el.parentElement.open), false);
+          await disclosure.focus();
+          await requester.p.keyboard.press('Enter');
           await reconUi.getByRole('rowheader', { name: 'manually confirmed line' }).waitFor();
           const desktop = requester.p.viewportSize();
           const totalsPane = reconUi.getByRole('region', {name: 'Portfolio control table'});
@@ -1672,7 +1726,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               assert.ok(await totalsPane.isVisible() && !await compact.isVisible() && !await wide.isVisible());
             }
           }
-          await loadPortfolio.focus();
+          await disclosure.focus();
           await requester.p.keyboard.press('Tab');
           assert.ok(await wide.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'));
           await requester.p.keyboard.press('Space');
@@ -1693,11 +1747,105 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             '/reconciliation/portfolio?' +
             new URLSearchParams({ start: eligible, end: eligible, source: 'time_and_materials' });
           assert.equal((await request(portfolioPath, { identity: ids.reader })).status, 403);
+          assert.equal((await request(portfolioPath+'&summary=true', {identity:ids.reader})).status,403);
+          const legacy = await request(portfolioPath+'&forExport=true', {identity:ids.requester});
+          assert.equal(legacy.status, 200);
+          assert.equal(legacy.body.summary, undefined);
+          assert.equal(legacy.body.reportToken, portfolio.reportToken);
           assert.equal(
             (await request(portfolioPath.replace('time_and_materials', 'both'), { identity: ids.requester }))
               .status,
             403,
           );
+          // Exercise the browser contract without changing the database clock or exporting simulated evidence.
+          {
+            const agingUi = reconUi.getByRole('region', {name:'Unbatched billing aging'});
+            const asOf = new Date(Date.parse(eligible) + 3 * 86400000).toISOString().slice(0,10);
+            const warning = {
+              itemId:randomUUID(), itemVersion:2, eventId:randomUUID(), eventVersion:1,
+              engagementId:roots.engagement.id, eligibleOn:eligible, ageDays:3,
+              sourceType:'FULL_LINE_REVERSAL', currency:'USD', amount:'-80.0000',
+              severity:'warning', owner:'Finance', reason:'Awaiting a batch.', action:'Review the register.',
+            };
+            const page = {asOf, maxAgeDays:2, after:null, next:null, signals:[warning]};
+            const simulate = async (aging, button = loadPortfolio) => {
+              await requester.p.route(url => url.pathname === route + '/reconciliation/portfolio',
+                intercept => intercept.fulfill({json:{...portfolio, aging}}), {times:1});
+              const response = wait(requester.p, route + '/reconciliation/portfolio');
+              await button.click();
+              const received = await response;
+              assert.equal(new URL(received.url()).searchParams.get('agingAfter'), aging.after);
+            };
+            const signals = Array.from({length:100}, () => ({
+              ...warning, itemId:'0' + randomUUID().slice(1), eventId:randomUUID(), sourceType:'TM_SNAPSHOT', amount:'5.25',
+            })).sort((a,b) => a.itemId.localeCompare(b.itemId));
+            const separateOwners = [signals[0], {
+              ...signals[1], owner:'Delivery billing lead', reason:'Check the client reference.', action:'Review the evidence.',
+            }];
+            await requester.p.setViewportSize({width:320,height:800});
+            await simulate({...page, signals:separateOwners});
+            await agingUi.getByText('2 warnings on this page').waitFor();
+            for (const [index,item] of separateOwners.entries()) {
+              const group = agingUi.locator('details').nth(index);
+              const row = group.locator('summary');
+              await row.getByText(item.owner, {exact:true}).waitFor();
+              const action = group.getByText(item.action, {exact:true});
+              assert.equal(await action.isVisible(), false);
+              await row.press('Space');
+              await action.waitFor();
+              await group.getByText(item.reason, {exact:true}).waitFor();
+              assert.equal(await group.getByText(separateOwners[1-index].action, {exact:true}).count(), 0);
+              assert.ok(await group.evaluate(d => d.scrollWidth <= d.clientWidth + 1));
+              await row.press('Enter');
+              assert.equal(await action.isVisible(), false);
+            }
+            await requester.p.setViewportSize(desktop);
+            const next = eligible + '/' + signals.at(-1).itemId;
+            await simulate({...page, signals, next});
+            await agingUi.getByText('100 warnings on this page').waitFor();
+            assert.equal(await agingUi.getByText('Finance', {exact:true}).count(), 1);
+            const adjustment = {...warning, sourceType:'CHARGE_ADJUSTMENT', amount:'-0.0001',
+              itemId:'ffffffff-ffff-4fff-bfff-ffffffffffff', engagementId:'unlisted-engagement'};
+            await simulate({...page, after:next, signals:[adjustment]}, agingUi.getByRole('button',{name:'Next aging page'}));
+            await agingUi.getByText('USD -0.0001').waitFor();
+            await agingUi.getByText('unlisted-engagement',{exact:true}).waitFor();
+            await simulate(page, agingUi.getByRole('button',{name:'First aging page'}));
+            await agingUi.getByText('USD -80.00').waitFor();
+            await agingUi.getByText('Finance', {exact:true}).waitFor();
+            const dates = await agingUi.locator('time').evaluateAll(nodes => nodes.map(t => [t.dateTime, t.textContent]));
+            const day = value => new Intl.DateTimeFormat('en-GB', {
+              day:'numeric', month:'short', year:'numeric', timeZone:'UTC',
+            }).format(new Date(value));
+            assert.deepEqual(dates, [[asOf, day(asOf)], [eligible, day(eligible)]]);
+            assert.equal(await agingUi.getByText(warning.action, {exact:true}).isVisible(), false);
+            await requester.p.setViewportSize({width:320,height:800});
+            const detail = agingUi.getByText('Eligibility ' + warning.eventId + ' v1');
+            assert.equal(await detail.isVisible(), false);
+            await agingUi.locator('summary').press('Enter');
+            await agingUi.getByText(warning.reason, {exact:true}).waitFor();
+            await agingUi.getByText(warning.action, {exact:true}).waitFor();
+            await detail.waitFor();
+            await agingUi.getByText('Item ' + warning.itemId + ' v2').waitFor();
+            assert.ok(await agingUi.evaluate(el => [el, ...el.querySelectorAll('*')].every(
+              node => node.clientWidth === 0 || node.scrollWidth <= node.clientWidth + 1)));
+            await requester.p.setViewportSize(desktop);
+            for (const invalid of [
+              {amount:'80'}, {amount:'-0.0000'}, {amount:'-1.00001'}, {sourceType:'TM_SNAPSHOT'},
+              {sourceType:'UNKNOWN'}, {ageDays:4}, {currency:'usd'},
+            ]) {
+              await simulate({...page, signals:[{...warning, ...invalid}]});
+              await reconUi.getByText(/Portfolio reconciliation could not be confirmed/).waitFor();
+              assert.equal(await agingUi.count(), 0);
+              assert.equal(await reconUi.getByRole('button',{name:'Download audited portfolio CSV'}).count(), 0);
+            }
+            for (const invalid of [{maxAgeDays:3}, {signals:[warning, warning]}, {next}]) {
+              await simulate({...page, ...invalid});
+              await reconUi.getByText(/Portfolio reconciliation could not be confirmed/).waitFor();
+              assert.equal(await agingUi.count(), 0);
+            }
+            await loadPortfolio.click();
+            await agingUi.getByText('No aging threshold is set for this workspace.').waitFor();
+          }
           const portfolioExports = route + '/reconciliation/portfolio/exports';
           const command = {
             expectedOwnerKey: portfolio.ownerKey,
@@ -1782,6 +1930,45 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             ).rows[0].n,
             1,
           );
+          // Keep both reports open while access changes outside this browser session.
+          const engagementLoad = reconUi.getByRole('button', {name: 'Load billing reconciliation'});
+          const reasons = [reconUi.getByLabel('Report export reason'), reconUi.getByLabel('Portfolio export reason')];
+          const reloadReports = async () => {
+            await reconUi.getByLabel('Reconciliation engagement').selectOption(roots.engagement.id);
+            await engagementLoad.click();
+            await reasons[0].waitFor();
+            await loadPortfolio.click();
+            await reasons[1].waitFor();
+            for (const input of reasons) assert.equal(await input.inputValue(), '');
+          };
+          for (const [action, suffix, method] of [
+            [loadPortfolio, '/portfolio', 'GET'],
+            [engagementLoad, '', 'GET'],
+            [reconciliationDownload, '/exports', 'POST'],
+            [reconUi.getByRole('button', {name: 'Download audited portfolio CSV'}), '/portfolio/exports', 'POST'],
+          ]) {
+            await portfolioPanel.waitFor();
+            for (const input of reasons) await input.fill('Check current review scope');
+            const toggle = enabled => pool.query(
+              "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.invoice_export.view'",
+              [enabled],
+            );
+            await toggle(false);
+            try {
+              const refusal = wait(requester.p, route + '/reconciliation' + suffix, method);
+              await action.click();
+              await body(refusal, 403);
+              await reconUi.getByRole('status').filter({hasText:'Reports cleared.'}).waitFor();
+              assert.equal(await portfolioPanel.count(), 0);
+              assert.equal(await reconUi.locator('.billing-lineage').count(), 0);
+              assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 0);
+              assert.equal(await reconUi.getByLabel('Reconciliation engagement').inputValue(), '');
+            } finally {
+              await toggle(true);
+            }
+            await reloadReports();
+          }
+          console.log('Both billing views and export reasons cleared on four server refusals and recovered.');
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');
