@@ -702,6 +702,8 @@ This change does not rewrite previous publications. If a name or status changed 
 
 ## Verify financial period review
 
+Inspect a date with a weekly period and overlapping monthly and fiscal locks. Check both codes, then review reopening the month. The fiscal lock should remain in the warning. Cancel and confirm the revisions are unchanged. Repeat with no weekly coverage. After a confirmed reopening, inspect again to refresh other periods before investigating a blocked valuation. Approval Closed still prevents work entry and approval decisions. Reverting this advisory display leaves all server checks and period revisions intact.
+
 Run `node tests/governed-tm-journey-browser-smoke.mjs` with Chromium and disposable PostgreSQL via `WORKOS_TEST_DATABASE_URL`. Check that cancel and Escape leave the period untouched, a scope change clears the review and each confirmation sends one transition. Verify locked valuation rejection and the final Closed state using synthetic records only.
 
 Enter a transition reason and dismiss a browser reload. Follow a link to another tool, first with only the reason and then with unsaved business rules as well. Check that one dialog explains both when applicable. Staying preserves the inputs. Confirm departure and return with Back. The reason must be empty and the request count unchanged. Hold a lock request open and verify the warning explains that leaving cannot cancel it. A verified change releases the warning. An interrupted comparison stays protected until dismissed, including after a cancelled scope switch.
