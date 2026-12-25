@@ -48,6 +48,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
     'commercial.tm_billing.view',
     'commercial.tm_billing.manage',
     'commercial.tm_billing.decide',
+    'commercial.invoice_drafts.view',
+    'commercial.invoice_export.view',
   ])
     await pool.query(
       "insert into role_permissions(role_name,permission_key,enabled)values('Admin',$1,true)on conflict(role_name,permission_key)do update set enabled=true",
@@ -359,7 +361,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
       try {
         const origin = fixture.url;
         browser = await chromium.launch({ headless: true });
-        const open = async (identity) => {
+        const open = async (identity, showManagement = true) => {
           const ctx = await browser.newContext({
             viewport: { width: 1800, height: 1400 },
             timezoneId: 'UTC',
@@ -385,8 +387,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                   'commercial.contracts.view',
                   'commercial.contracts.manage',
                   'commercial.tm_billing.view',
-                  'commercial.tm_billing.manage',
+                  ...(showManagement ? ['commercial.tm_billing.manage'] : []),
                   'commercial.tm_billing.decide',
+                  'commercial.invoice_drafts.view',
+                  'commercial.invoice_export.view',
                 ],
               },
               scope: { organizationId: f.organizationId, legalEntityId: f.legalEntityId },
@@ -416,6 +420,36 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const requester = await open(ids.requester),
           ui = requester.ui,
           p = requester.p;
+        const views = ui.getByRole('group', { name: 'Billing views' });
+        const reviewAction = views.getByRole('button', { name: 'Load billing evidence and reviews', exact: true });
+        const registerAction = views.getByRole('button', { name: 'Load approved-unbilled register', exact: true });
+        for (const width of [320, 375, 768, 1440]) {
+          await p.setViewportSize({ width, height: 860 });
+          const selector = ui.getByLabel('Billing engagement');
+          await selector.focus();
+          await selector.scrollIntoViewIfNeeded();
+          const display = await selector.evaluate((el) => {
+            const visible = el.nextElementSibling;
+            const box = visible.getBoundingClientRect();
+            return {
+              current: visible.textContent === el.selectedOptions[0].textContent,
+              fits: visible.scrollWidth <= visible.clientWidth + 1 && box.right <= innerWidth + 1,
+              native: document.elementFromPoint(box.left + 10, box.bottom - 5) === el,
+            };
+          });
+          assert.deepEqual(display, { current: true, fits: true, native: true });
+          for (const [action, scope] of [[reviewAction, 'Selected engagement'], [registerAction, 'All accessible engagements']]) {
+            await p.keyboard.press('Tab');
+            assert.equal(await action.evaluate((el) => el === document.activeElement), true);
+            assert.equal(await action.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent), scope);
+            const box = await action.boundingBox();
+            assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width + 1);
+            assert.equal(await action.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true);
+          }
+          const a = await reviewAction.boundingBox(), b = await registerAction.boundingBox();
+          assert.ok(width < 640 ? b.y >= a.y + a.height + 8 : b.x >= a.x + a.width + 8);
+        }
+        await p.setViewportSize({ width: 1800, height: 1400 });
         let pw = wait(p, b + '/policies'),
           sw = wait(p, b + '/sources'),
           iw = wait(p, b + '/instances');
@@ -550,15 +584,91 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           },
           { times: 1 },
         );
+        const empty = wait(p, b + '/register');
+        await ui.getByRole('button', { name: 'Load approved-unbilled register' }).click();
+        assert.deepEqual((await body(empty)).items, []);
+        await ui.getByText('No visible available items.').waitFor();
         await ui.getByRole('button', { name: 'Request billing review', exact: true }).click();
         await acceptedOnce;
-        const review = accepted.approval;
+        let review = accepted.approval;
         await ui.getByText(/may still be in flight/).waitFor();
+        assert.equal(await ui.getByRole('region', { name: 'Approved-unbilled register' }).count(), 0);
+        // A refusal on a separate read must not unlock a duplicate write or lose its receipt.
+        const reportPath = '/api/v1/invoice-drafts/reconciliation';
+        const otherReport = p.getByRole('region', { name: 'Billing reconciliation', exact: true });
+        await otherReport.getByLabel('Reconciliation engagement').selectOption(roots.engagement.id);
+        await p.route((url) => url.pathname === reportPath,
+          (route) => route.fulfill({ status: 403, json: {} }), { times: 1 });
+        const failedReport = wait(p, reportPath);
+        await otherReport.getByRole('button', { name: 'Load billing reconciliation' }).click();
+        await body(failedReport, 403);
+        await otherReport.getByText(/Reports cleared/).waitFor();
+        assert.equal(await ui.getByRole('button', { name: 'Request billing review', exact: true }).isDisabled(), true);
         const receipt = wait(p, b + '/receipts/request/' + review.requestId);
         await ui.getByRole('button', { name: 'Read original billing receipt', exact: true }).click();
         assert.equal((await body(receipt)).approval.id, review.id);
         await ui.getByText('The original request was confirmed by a read-only receipt. Reload.').waitFor();
         assert.equal((await pool.query('select count(*)::int n from approved_unbilled_items')).rows[0].n, 0);
+        // Restoring the owner's access does not repair the original review.
+        for (const active of [false, true]) {
+          const change = await pool.query(
+            'update user_organization_scopes set active=$1 where user_id=$2 and organization_id=$3 and legal_entity_id=$4',
+            [active, ids.manager.id, f.organizationId, f.legalEntityId],
+          );
+          assert.equal(change.rowCount, 1);
+        }
+        const original = review.id;
+        const inspectOriginal = async () => {
+          await loadPolicySelection();
+          await ui.getByLabel('Billing review', { exact: true }).selectOption(original);
+          const read = wait(p, b + '/instances/' + original);
+          await ui.getByRole('button', { name: 'Inspect retained billing evidence' }).click();
+          const result = await body(read);
+          assert.equal(result.approval.current, false);
+          return result.approval.state.status;
+        };
+        const inspected = ui.getByRole('region', { name: 'Inspected billing review' });
+        assert.equal(await inspectOriginal(), 'Pending');
+        await inspected.getByText('This review can no longer be approved').waitFor();
+        await inspected.getByText(/Cancel this review with a reason/).waitFor();
+        assert.equal(await inspected.getByRole('button', { name: 'Record billing decision' }).count(), 0);
+        await inspected.getByText('Review and owner details').click();
+        await inspected.getByText(original, { exact: true }).waitFor();
+        await inspected.getByText(ids.manager.id, { exact: true }).waitFor();
+        // The same stale review in a reviewer-only interface must not suggest self-service cancellation.
+        const reviewer = await open(ids.second, false);
+        await reviewer.p.setViewportSize({ width: 390, height: 844 });
+        await reviewer.ui.getByRole('button', { name: 'Load billing evidence and reviews' }).click();
+        const picker = reviewer.ui.getByLabel('Billing review', { exact: true });
+        await picker.selectOption(original);
+        assert.match(await picker.locator('option:checked').innerText(), /Needs attention/);
+        await reviewer.ui.getByRole('button', { name: 'Inspect retained billing evidence' }).click();
+        const limited = reviewer.ui.getByRole('region', { name: 'Inspected billing review' });
+        await limited.getByText(/Ask a billing manager/).waitFor();
+        assert.equal(await limited.getByRole('button', { name: /Cancel billing review|Record billing decision/ }).count(), 0);
+        assert.equal(await limited.getByText(/Cancel this review with a reason/).count(), 0);
+        assert(await limited.evaluate((region) => region.scrollWidth <= region.clientWidth + 1));
+        await inspected.getByLabel('Billing cancellation reason').fill('Owner access changed during review');
+        const stopped = wait(p, b + '/instances/' + original + '/cancellations', 'POST');
+        await inspected.getByRole('button', { name: 'Cancel billing review' }).click();
+        assert.equal((await body(stopped, 201)).approval.state.status, 'Cancelled');
+        await ui.getByText(/Operation recorded/).waitFor();
+        assert.equal(await inspectOriginal(), 'Cancelled');
+        await inspected.getByText('Cancelled', { exact: true }).waitFor();
+        assert.equal(await inspected.getByText(/can no longer be approved/).count(), 0);
+        assert.equal(await inspected.getByRole('button', { name: 'Cancel billing review' }).count(), 0);
+        assert.equal((await pool.query('select count(*)::int n from approved_unbilled_items')).rows[0].n, 0);
+        await ui.getByLabel('Billing snapshot', { exact: true }).selectOption(calc.id);
+        await ui.getByLabel('Billing review policy', { exact: true }).selectOption(pOut.policy.id);
+        await ui.getByLabel('Billing change owner user ID').fill(ids.manager.id);
+        await ui.getByLabel('Billing change owner role').fill('Admin');
+        await ui.getByLabel('Billing request reason').fill('Fresh review after verifying the owner');
+        const renewed = wait(p, b + '/requests', 'POST');
+        await ui.getByRole('button', { name: 'Request billing review', exact: true }).click();
+        review = (await body(renewed, 201)).approval;
+        assert.notEqual(review.id, original);
+        assert.equal(review.state.sequence, 0);
+        await ui.getByText(/Operation recorded/).waitFor();
         const decideUI = async (identity, blocked = false) => {
           const actor = await open(identity),
             u = actor.ui,
@@ -574,6 +684,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const observed = wait(page, b + '/instances/' + review.id);
           await u.getByRole('button', { name: 'Inspect retained billing evidence', exact: true }).click();
           const source = await body(observed);
+          await u.getByRole('region', { name: 'Inspected billing review' }).getByText('Pending', { exact: true }).waitFor();
+          assert.equal(await u.getByText(/can no longer be approved/).count(), 0);
           assert(!JSON.stringify(source).includes('costValue'));
           await inspectEvidence(u.getByRole('region', { name: 'Inspected billing review' }), source.source);
           await u.getByLabel('Billing decision', { exact: true }).selectOption('Approved');
@@ -627,6 +739,148 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           .getByRole('region', { name: 'Approved-unbilled register', exact: true })
           .getByText(/USD 80.0000/)
           .waitFor();
+        const { p: page, ui: billing } = last.actor;
+        const register = billing.getByRole('region', { name: 'Approved-unbilled register', exact: true });
+        const refresh = billing.getByRole('button', { name: 'Load approved-unbilled register', exact: true });
+        const registerPath = b + '/register';
+        const calls = [];
+        page.on('request', (req) => {
+          const path = new URL(req.url()).pathname;
+          if (path.startsWith(b + '/')) calls.push([req.method(), path]);
+        });
+        const reload = async (status = 200) => {
+          const response = wait(page, registerPath);
+          await refresh.press('Enter');
+          return body(response, status);
+        };
+        const recovered = async () => {
+          assert.equal((await reload()).items[0].id, rr.items[0].id);
+          await register.getByText(/USD 80.0000/).waitFor();
+          assert.equal(await billing.getByText(/could not load|access changed/i).count(), 0);
+        };
+        const unavailable = async () => {
+          await billing.getByText(/could not load the approved-unbilled register/i).waitFor();
+          assert.equal(await register.count(), 0);
+          assert.equal(await billing.getByText(/no visible available items|original receipt/i).count(), 0);
+        };
+        await page.route('**' + registerPath, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+        await reload(503);
+        await billing.getByRole('status').first().waitFor();
+        assert.equal(await register.count(), 0, 'A failed refresh must remove the old Finance result');
+        await unavailable();
+        await recovered();
+
+        // Exercise a later page failure with the original, server-validated first item.
+        await page.route('**' + registerPath, (route) =>
+          route.fulfill({ json: { ...rr, nextAfter: rr.items[0].id } }), { times: 1 });
+        await reload();
+        const next = billing.getByRole('button', { name: 'More approved-unbilled items' });
+        await page.route('**' + registerPath + '?after=*', (route) => route.abort('failed'), { times: 1 });
+        await next.click();
+        await unavailable();
+        assert.equal(await next.count(), 0);
+        await recovered();
+
+        const report = page.getByRole('region', { name: 'Billing reconciliation', exact: true });
+        const choose = report.getByLabel('Reconciliation engagement');
+        await choose.selectOption(roots.engagement.id);
+        const reportWait = wait(page, reportPath);
+        await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
+        assert.equal((await body(reportWait)).items.length, 1);
+        const result = report.getByText(/Control exceptions: 0/);
+        await result.waitFor();
+        const setRead = async (enabled, permission = 'commercial.tm_billing.view') => {
+          const changed = await pool.query(
+            "update role_permissions set enabled=$1 where role_name='Admin' and permission_key=$2",
+            [enabled, permission],
+          );
+          assert.equal(changed.rowCount, 1);
+        };
+        await setRead(false);
+        try {
+          await reload(403);
+          await billing.getByText(/Billing access changed/).waitFor();
+          assert.equal(await register.count(), 0);
+          assert.equal(await billing.getByText(/USD 80.0000/).count(), 0);
+          await report.getByText(/Reports cleared/).waitFor();
+          assert.equal(await result.count(), 0);
+          assert.equal(await choose.inputValue(), '');
+        } finally {
+          await setRead(true);
+        }
+        await recovered();
+        assert.deepEqual(calls, Array.from({ length: 7 }, () => ['GET', registerPath]));
+        // A report authorized before withdrawal may arrive after the register has been refused.
+        await choose.selectOption(roots.engagement.id);
+        const holdRead = async (path) => {
+          const captured = Promise.withResolvers();
+          const release = Promise.withResolvers();
+          await page.route((url) => url.pathname === path, async (route) => {
+            try {
+              const response = await route.fetch();
+              captured.resolve(response.status());
+              await release.promise;
+              await route.fulfill({ response });
+            } catch (error) {
+              captured.reject(error);
+              await route.abort();
+            }
+          }, { times: 1 });
+          return { captured, release };
+        };
+        const { captured, release } = await holdRead(reportPath);
+        const delayed = wait(page, reportPath);
+        await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
+        try {
+          assert.equal(await Promise.race([captured.promise, delayed]), 200);
+          await setRead(false);
+          await reload(403);
+          await billing.getByText(/Billing access changed/).waitFor();
+          assert.equal(await choose.inputValue(), '');
+        } finally {
+          release.resolve();
+          await setRead(true);
+        }
+        assert.equal((await body(delayed)).items.length, 1);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        assert.equal(await result.count(), 0);
+        assert.equal(await report.getByText(/Reports cleared/).count(), 1);
+        await recovered();
+        assert.deepEqual(calls, Array.from({ length: 9 }, () => ['GET', registerPath]));
+        // A report can be the first request to detect a shared or report-only permission loss.
+        const denyReport = async (permission) => {
+          await choose.selectOption(roots.engagement.id);
+          await setRead(false, permission);
+          try {
+            const refused = wait(page, reportPath);
+            await report.getByRole('button', { name: 'Load billing reconciliation' }).click();
+            await body(refused, 403);
+            await report.getByText(/Reports cleared/).waitFor();
+            await billing.getByText(/Register cleared/).waitFor();
+            assert.equal(await register.count(), 0, 'A refused reconciliation must remove the old register');
+            if (permission === 'commercial.invoice_export.view') await recovered();
+          } finally {
+            await setRead(true, permission);
+          }
+        };
+        await denyReport('commercial.tm_billing.view');
+        await recovered();
+        await denyReport('commercial.invoice_export.view');
+        const held = await holdRead(registerPath);
+        const lateRegister = reload();
+        try {
+          assert.equal(await Promise.race([held.captured.promise, lateRegister]), 200);
+          await denyReport('commercial.tm_billing.view');
+        } finally {
+          held.release.resolve();
+        }
+        assert.equal((await lateRegister).items[0].id, rr.items[0].id);
+        // Wait for the named control to be enabled without starting a second request.
+        await refresh.click({ trial: true });
+        assert.equal(await register.count(), 0);
+        assert.equal(await billing.getByText(/Register cleared/).count(), 1);
+        await recovered();
+        assert.deepEqual(calls, Array.from({ length: 13 }, () => ['GET', registerPath]));
         await last.actor.p.evaluate(() =>
           window.dispatchEvent(new Event('workos:organization-scope-switch-requested')),
         );
@@ -638,7 +892,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await last.actor.p.getByRole('region', { name: 'Approved-unbilled register', exact: true }).count(),
           0,
         );
-        for (const x of [requester, first.actor, last.actor]) {
+        for (const x of [requester, reviewer, first.actor, last.actor]) {
           assert.deepEqual(x.errors, []);
           assert.deepEqual(x.external, []);
         }

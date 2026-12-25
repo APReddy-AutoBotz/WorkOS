@@ -5355,10 +5355,13 @@ for (const migration of manifest.slice(1).filter(item => item.id < '038_')) {
 }
 
 await withDisposableDatabase(async (pool) => {
-  const concurrent = await Promise.all([
-    runMigrations({pool, rootDir: serverDir, logger: quietLogger}),
-    runMigrations({pool, rootDir: serverDir, logger: quietLogger}),
-  ]);
+  const messages = [[], []];
+  const concurrent = await Promise.all(messages.map(lines =>
+    runMigrations({pool, rootDir: serverDir, logger: {log: line => lines.push(line)}})));
+  concurrent.forEach(({applied}, index) => {
+    assert.deepEqual(messages[index].filter(line => line.startsWith('Applied migration ')),
+      applied.map(id => `Applied migration ${id}`), 'each runner reports only its own committed migrations');
+  });
   assert.equal(concurrent.reduce((count, result) => count + result.applied.length, 0), manifest.length,
     'concurrent first runs must apply every migration exactly once');
 
@@ -5541,15 +5544,29 @@ try {
   );
 
   await withDisposableDatabase(async (pool) => {
+    const messages = [];
+    const logger = {log: line => messages.push(line)};
+    const assertRolledBack = async () => {
+      const ledger = await pool.query("select to_regclass('public.schema_migrations') as name");
+      const probe = await pool.query("select to_regclass('public.migration_rollback_probe') as name");
+      assert.equal(ledger.rows[0].name, null, 'failed migration must roll back its ledger and baseline creation');
+      assert.equal(probe.rows[0].name, null, 'failed migration must roll back baseline DDL');
+    };
     await assert.rejects(
-      () => runMigrations({pool, rootDir: failedMigrationRoot, logger: quietLogger}),
+      () => runMigrations({pool, rootDir: failedMigrationRoot, logger}),
       error => error.code === 'MIGRATION_FAILED',
       'a failing migration must expose only its stable migration failure code',
     );
-    const ledger = await pool.query("select to_regclass('public.schema_migrations') as name");
-    const probe = await pool.query("select to_regclass('public.migration_rollback_probe') as name");
-    assert.equal(ledger.rows[0].name, null, 'failed migration must roll back its ledger and baseline creation');
-    assert.equal(probe.rows[0].name, null, 'failed migration must roll back baseline DDL');
+    assert.deepEqual(messages, [], 'the rolled-back baseline must not be reported as applied');
+    await assertRolledBack();
+    // Both ledger inserts succeed. Only COMMIT checks the deferred foreign key.
+    await writeFile(join(failedMigrationRoot, 'migrations', '001_forced_failure.sql'), `
+      create table migration_child (parent integer references migration_rollback_probe(id) deferrable initially deferred);
+      insert into migration_child values (1);
+    `);
+    await assert.rejects(() => runMigrations({pool, rootDir: failedMigrationRoot, logger}), {code: '23503'});
+    assert.deepEqual(messages, [], 'a failed commit must not announce any migration as applied');
+    await assertRolledBack();
   });
 } finally {
   await rm(failedMigrationRoot, {recursive: true, force: true});
