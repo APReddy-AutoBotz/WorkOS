@@ -789,6 +789,34 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
         assert.equal((await body(pageReply)).members[0].valuationId, accepted.valuation.id);
         const membersTable = tm.getByRole('table', { name: 'Entries in retained period version 1' });
         await membersTable.getByRole('cell', { name: '125.15', exact: true }).waitFor();
+        await tm.getByRole('button', {name:'Reconcile period pricing'}).click();
+        const results = tm.getByRole('region', { name: 'Period margin results' });
+        await results.getByRole('table', {name:'Pricing adjustments for retained version 1'}).waitFor();
+        const priorViewport = p.viewportSize();
+        for (const width of [320, 375, 1440]) {
+          await p.setViewportSize({ width, height: 850 });
+          await p.evaluate(() => document.fonts.ready);
+          const layout = await results.evaluate(region => {
+            const tables = [...region.querySelectorAll('table')];
+            const fields = tables.flatMap(table => [...table.querySelectorAll('td')]);
+            const fits = node => node.scrollWidth <= node.clientWidth + 1;
+            return {
+              fits: [region, ...tables, ...fields].every(fits),
+              visibleLabels: fields.every(cell => {
+                const label = cell.querySelector('[data-label]');
+                const header = cell.closest('table').querySelectorAll('thead th')[cell.cellIndex];
+                return label && label.offsetWidth > 0 && label.dataset.label === header.textContent;
+              }),
+              count: tables.length,
+            };
+          });
+          assert.ok(layout.fits, 'Period evidence fits at ' + width);
+          assert.ok(layout.count >= 4);
+          assert.equal(layout.visibleLabels, width < 400);
+          assert.equal(await budgetTable.getByRole('cell', {name: '4500.0002', exact: true}).count(), 1);
+          assert.equal(await membersTable.getByRole('cell', {name: '125.15', exact: true}).count(), 1);
+        }
+        await p.setViewportSize(priorViewport);
         const detailReply = reply(base + '/valuations/' + accepted.valuation.id);
         await membersTable.getByRole('button', { name: 'Inspect valuation ' + entry.entryId }).click();
         assert.equal((await body(detailReply)).billingRate.adoptionId, billing.id);

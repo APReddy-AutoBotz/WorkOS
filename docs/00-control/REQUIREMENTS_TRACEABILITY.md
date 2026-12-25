@@ -1569,6 +1569,8 @@ WOS-COM-002/003/011 — Snapshot inspection reads effective periods, binding and
 
 WOS-COM-003/004/011 — T&M calculation evidence presents the approved quantity, hourly rates, exact products and rounded billable and cost amounts, gross margin arithmetic, policy version, calculation version, actor and timestamp. The real browser journey verifies receipt recovery and later inspection with a different prospective rounding policy.
 
+WOS-COM-004, WOS-COM-005, WOS-COM-011 and WOS-RPT-003. In Commercial Drafting, the period comparison keeps project allocation and work-date amounts distinct on narrow screens. `tests/governed-tm-journey-browser-smoke.mjs` checks retained totals, pricing, budgets and supporting entries at 320, 375 and 1440 pixels, including the exact allocation and billable amount and navigation to the valuation receipt.
+
 WOS-COM-011, WOS-COM-002 and WOS-COM-004 — The T&M period report totals retained valuation snapshots by currency. The governed T&M journey verifies the weighted margin across a rate change, date boundaries and restricted access. Formal period locking is tracked separately.
 
 WOS-COM-011 and WOS-COM-015 — Numbered T&M period snapshots retain exact membership and protected historical totals. The governed T&M browser journey verifies replay, concurrent capture, immutable history across a rate change and current worker-scope restrictions.
