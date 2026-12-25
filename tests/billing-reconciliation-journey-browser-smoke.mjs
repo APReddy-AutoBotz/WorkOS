@@ -1799,6 +1799,46 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             ).rows[0].n,
             1,
           );
+          // Keep both reports open while access changes outside this browser session.
+          const engagementLoad = reconUi.getByRole('button', {name: 'Load billing reconciliation'});
+          const reasons = [reconUi.getByLabel('Report export reason'), reconUi.getByLabel('Portfolio export reason')];
+          const portfolioPanel = reconUi.getByRole('region', {name: 'Portfolio reconciliation results'});
+          const reloadReports = async () => {
+            await reconUi.getByLabel('Reconciliation engagement').selectOption(roots.engagement.id);
+            await engagementLoad.click();
+            await reasons[0].waitFor();
+            await loadPortfolio.click();
+            await reasons[1].waitFor();
+            for (const input of reasons) assert.equal(await input.inputValue(), '');
+          };
+          for (const [action, suffix, method] of [
+            [loadPortfolio, '/portfolio', 'GET'],
+            [engagementLoad, '', 'GET'],
+            [reconciliationDownload, '/exports', 'POST'],
+            [reconUi.getByRole('button', {name: 'Download audited portfolio CSV'}), '/portfolio/exports', 'POST'],
+          ]) {
+            await portfolioPanel.waitFor();
+            for (const input of reasons) await input.fill('Check current review scope');
+            const toggle = enabled => pool.query(
+              "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.invoice_export.view'",
+              [enabled],
+            );
+            await toggle(false);
+            try {
+              const refusal = wait(requester.p, route + '/reconciliation' + suffix, method);
+              await action.click();
+              await body(refusal, 403);
+              await reconUi.getByRole('status').filter({hasText:'Reports cleared.'}).waitFor();
+              assert.equal(await portfolioPanel.count(), 0);
+              assert.equal(await reconUi.locator('.billing-lineage').count(), 0);
+              assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 0);
+              assert.equal(await reconUi.getByLabel('Reconciliation engagement').inputValue(), '');
+            } finally {
+              await toggle(true);
+            }
+            await reloadReports();
+          }
+          console.log('Both billing views and export reasons cleared on four server refusals and recovered.');
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');

@@ -122,6 +122,8 @@ Follow the same invoice from draft through independent review, export and manual
 
 In Commercial Drafting, load billing reconciliation for an authorized engagement. Compare the visible control totals, boundary amounts and item lineage in the same currency. Native amounts use the currency's usual decimal places and keep every additional significant digit. For example, USD 250.3 displays as USD 250.30 and GBP 100.025 stays GBP 100.025. Organization base equivalents retain the selected conversion precision. Check the source records and report date if amounts differ after accounting for trailing zeros.
 
+In an isolated session, load both billing reports and fill both export reasons. Withdraw invoice export view access and request either report again. Confirm both results and download controls disappear. Use **Refresh my access** from the account menu to update navigation. Repeat with each CSV action. After authorized access returns, load both reports again and check that the reasons are blank. For an interrupted export, check the audit history before retrying.
+
 Verify the controls at desktop and phone widths. Confirm that the audited CSV retains the server values and remains available only to authorized reviewers. This presentation change requires no grants or migrations. Restore the preceding frontend bundle to roll it back.
 
 ## Commercial policy setup failures
