@@ -176,7 +176,11 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
           clearInspection();
           setPending(null);
-          setNotice('Attestation was refused. Reload before a deliberate new request.');
+          setNotice(
+            e.status === 409 && e.code === 'INVOICE_CONFIRMATION_SOURCE'
+              ? 'The invoice details or billing status changed. Load invoice confirmation batches again and inspect this batch for an existing attestation.'
+              : 'Attestation was refused. Reload before a deliberate new request.',
+          );
           return;
         }
         throw e;
