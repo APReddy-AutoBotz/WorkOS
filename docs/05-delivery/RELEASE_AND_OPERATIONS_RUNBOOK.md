@@ -1978,6 +1978,12 @@ Submission assurance describes retained operational evidence, not billing eligib
 
 MyTimesheet displays assurance only after the selected worker/week loads. Changing week or identity abandons the old view's presentation; an already-dispatched save can still complete on its original period. Return to that period and reload to reconcile its history before repeating an uncertain submission. A failed load keeps submission disabled; reload the current view to recover.
 
+## Recover a stalled Worklog
+
+If the week takes more than 12 seconds to load, the employee sees an alert and can choose **Reload work**. Confirm the week and assignments before editing. If the problem persists, check server readiness and timings for the employee’s work history, assignments, capture modes and activity choices. Record the time and operation identifiers without session data. The alert concerns a read. For an uncertain save, check the stored version before repeating any action.
+
+Run `node tests/work-entry-browser-smoke.mjs` with disposable PostgreSQL and Chromium. It holds the history and category reads separately, checks that editing stays unavailable, retries by keyboard and releases the late response. No automatic write should occur. Roll back using the prior web bundle. No database change is involved.
+
 ## Daily and weekly work capture (PR-008C)
 
 An authorized scoped settings manager must explicitly enable weekly grid, daily entry or both; no default mode or permission is installed. Both presentations save the same complete weekly header. Daily entry reaches all seven Saturday-Friday dates and does not create daily approval. Hidden dates, distinct contexts and preserved entries remain part of the complete save.
