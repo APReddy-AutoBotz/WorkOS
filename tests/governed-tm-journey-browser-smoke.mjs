@@ -455,11 +455,46 @@ for (const pricingCase of ['standard', 'capped', 'excluded']) await withCommerci
           ).rows[0].n,
           0,
         );
+        const checks = controls.getByRole('note', {name:'Valuation checks'});
+        const inspect = controls.getByRole('button', {name:'Inspect reporting periods'});
+        const choose = controls.getByLabel('Reporting period', {exact:true});
+        const preview = async (periods, expected) => {
+          await admin.route('**/financial-periods?date=*', async route => {
+            const response = await route.fetch();
+            const result = await response.json();
+            const week = result.periods.find(p => p.id === 'synthetic-category-current');
+            await route.fulfill({response, json:{...result, periods:periods(week)}});
+          }, {times:1});
+          await inspect.click();
+          await checks.getByText(expected, {exact:true}).waitFor();
+        };
+        const fiscal = week => ({...week, id:'fiscal', frequency:'Fiscal', code:'FY-SYN'});
+        await preview(week => [fiscal(week)], 'No weekly period');
+        await choose.selectOption('fiscal');
+        await reasonField.fill('Review missing coverage');
+        await controls.getByRole('button', {name:'Reopen for financial valuation'}).click();
+        await periodReview.getByText(/still be blocked.*No weekly period/).waitFor();
+        await admin.keyboard.press('Escape');
+        await preview(week => [week, fiscal(week), {...week, id:'month', frequency:'Monthly',
+          code:'M-SYN', status:'Approval Closed'}], 'Fiscal FY-SYN (Financially Locked)');
+        await choose.selectOption('synthetic-category-current');
+        await reasonField.fill('Review overlapping periods');
+        await controls.getByRole('button', {name:'Reopen for financial valuation'}).click();
+        const impact = periodReview.locator('#period-impact');
+        assert.ok((await impact.innerText()).includes('still be blocked on '+fx.today+'. Fiscal FY-SYN (Financially Locked)'));
+        assert.doesNotMatch(await impact.innerText(), /M-SYN|Weekly|No weekly period/);
+        await admin.keyboard.press('Escape');
+        assert.deepEqual(periodWrites.map(x=>x.action), ['lock']);
+        await inspect.click();
+        await choose.selectOption('synthetic-category-current');
+        assert.doesNotMatch(await checks.innerText(), /FY-SYN/);
         await controls.getByLabel('Financial transition reason').fill('Synthetic correction window');
         await controls.getByRole('button', { name: 'Reopen for financial valuation' }).click();
         await periodReview.getByText('Financially Locked → Approval Closed').waitFor();
+        await impact.getByText(/checks weekly coverage/).waitFor();
         await periodReview.getByRole('button',{name:'Confirm reopening'}).click();
         await controls.getByText(/is now Approval Closed/).waitFor();
+        await checks.getByText('No period blocks valuation on '+fx.today, {exact:true}).waitFor();
 
 
         pw = reply(base + '/policies');

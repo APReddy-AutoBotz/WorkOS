@@ -16,7 +16,13 @@ Workers record reviewable daily or weekly work evidence under buyer-configurable
 
 ## Reading hours
 
+In Day view, align all seven daily totals across the week. When space is tight, place the date below the weekday for every day. Preserve the full hours and the selected day when the editor resizes. In both views, name controls using the visible assignment or activity, category and applicable billing request. When lines still share a label, show their position in the current view and include it in the control name. Keep notes, evidence and internal identifiers out of the accessible name.
+
 Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
+
+## Confirming a draft
+
+After the server confirms a whole-week draft, show a single dismissible status beside Save Draft in compact Day and Week views. Keep the total visible. Do not announce success while a write is pending or after a refusal. Retire the confirmation on the next change, including invalid hour text. Switching to the detailed editor keeps its existing notice location. Saving a draft does not submit it for review.
 
 ## Leaving an unfinished week
 
@@ -25,6 +31,10 @@ Before following a link, going Back or Forward, or opening another saved week, r
 When the server rejects a stale week with `WORK_CAPTURE_WRITE_CONFLICT` (409), the compact editor shows the current worker their local entries across the week as read-only. Distinguish the local total from saved work. Allow review of notes, references and billing choices before discarding. Keep the existing navigation safeguards. Do not retry, merge, persist a new local copy or show this review after an access change, a different error or an uncertain response.
 
 During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
+
+## Opening a week
+
+Daily and weekly entry require both the current worker’s week and the applicable activity choices. If these reads remain incomplete after 12 seconds, cancel the outstanding requests, announce the delay and keep editing disabled. **Reload work** starts a fresh check in the current scope. Ignore late results from earlier loads. The deadline applies only to opening the editor. Never retry a save or submission automatically.
 
 ## Records and states
 
@@ -42,9 +52,15 @@ A timer is optional and may only create Draft reviewable entries.
 
 ## Submission and correction
 
+Show the return reason before submission history. In daily mode, show all seven dates and the number of entries with hour shortcuts for each date. Keep the chosen day in sync with Work date. Selecting another date must never save, submit, discard hidden edits or change the enabled modes. Never infer a target day from the reviewer's free text.
+
 When a week is returned with feedback, show the reason alongside shortcuts to populated hours in the current view. Identify each by day, date, work context and visible entry number. Moving focus must preserve unsubmitted edits, read-only fields, hidden entries and the selected mode. The reviewer returns the week as a whole. A shortcut does not imply a finding against that individual entry.
 
 Submission validates all entries atomically and creates the required approval. Rejection reasons are visible. Correction preserves prior submissions/decisions; locked-period changes require protected reopen policy and audit.
+
+## Reviewing a saved week
+
+For a submitted or approved week, Day and Week show hours as text. The current capture policy still determines which views are available. Without a mode, the employee can review the weekly summary. Week details shows all seven daily totals and dated entries, even from Day. Keep distinct notes, references, evidence links, sources, recorded classifications and billing requests separate. Include preserved entries in totals and identify them separately. Viewing these records does not start an edit or submit work. Retained submission history remains a separate explicit request.
 
 ## Utilization
 

@@ -548,7 +548,32 @@ const retainerBasePath=(s:RetainerBaseStatementSource)=>'/contracts/'+encodeURIC
   +'/'+z.string().uuid().parse(s.statementId)+'/base-currency';
 const retainerRateMatches=(rate:z.infer<typeof datedBaseRate>,s:RetainerBaseStatementSource)=>
   rate.rateOn===s.endsOn && rate.fromCurrency===s.currency && rate.fromCurrency!==rate.toCurrency;
+export type DraftChoiceKind = 'clients' | 'owners';
+const draftChoicePage = z.object({
+  kind: z.enum(['clients', 'owners']),
+  items: z.array(z.object({
+    id: z.string().trim().min(1).max(200),
+    name: z.string().trim().min(1),
+    code: z.string().trim().min(1).nullable(),
+  }).strict()).max(25),
+  next: z.string().min(1).nullable(),
+}).strict();
+export type DraftChoicePage = z.infer<typeof draftChoicePage>;
+
 export const commercialDraftingService = {
+  findChoices(kind: DraftChoiceKind, q: string, after: string | undefined, context: CommercialDraftingContext | null) {
+    const params = new URLSearchParams({kind, q});
+    if (after) params.set('after', after);
+    return request(context, 'GET', '/draft-choices?' + params, undefined, value => {
+      const parsed = draftChoicePage.safeParse(value);
+      if (!parsed.success || parsed.data.kind !== kind) throw invalid();
+      const {items, next} = parsed.data;
+      if (new Set(items.map(item => item.id)).size !== items.length ||
+          items.some(item => item.id === after || (kind === 'clients' && item.code !== null)) ||
+          (next !== null && (items.length !== 25 || next !== items.at(-1)?.id))) throw invalid();
+      return parsed.data;
+    }, true);
+  },
   serviceRegister(eng:string,id:string,reviewId:string,context:CommercialDraftingContext,command?:{reason:string},source:'unit'|'period'='unit') {
     if(source==='period' && !assertCommercialDraftingContext(context).canIssuePeriods) throw invalid();
     const collection=source==='period'?'/service-period-reviews/':'/service-unit-evidence/';
