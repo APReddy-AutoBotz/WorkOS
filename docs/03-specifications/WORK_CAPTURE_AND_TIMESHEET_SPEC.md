@@ -42,6 +42,8 @@ A timer is optional and may only create Draft reviewable entries.
 
 ## Submission and correction
 
+Show the return reason before submission history. In daily mode, show all seven dates and the number of entries with hour shortcuts for each date. Keep the chosen day in sync with Work date. Selecting another date must never save, submit, discard hidden edits or change the enabled modes. Never infer a target day from the reviewer's free text.
+
 When a week is returned with feedback, show the reason alongside shortcuts to populated hours in the current view. Identify each by day, date, work context and visible entry number. Moving focus must preserve unsubmitted edits, read-only fields, hidden entries and the selected mode. The reviewer returns the week as a whole. A shortcut does not imply a finding against that individual entry.
 
 Submission validates all entries atomically and creates the required approval. Rejection reasons are visible. Correction preserves prior submissions/decisions; locked-period changes require protected reopen policy and audit.

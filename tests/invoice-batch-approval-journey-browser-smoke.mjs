@@ -1837,6 +1837,15 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await decisionDialog.getByText(new RegExp(review.id)).waitFor();
               await decisionDialog.getByText(/Inspect batch lines/).click();
               await inspectTimeLine(decisionDialog, inspected.batch.lines[0]);
+              const references = decisionDialog.getByText('Batch references', { exact: true });
+              const lineage = decisionDialog.getByText('Retained lineage ' + review.lineageHash, { exact: true });
+              assert.equal(await lineage.isVisible(), false);
+              await references.press('Enter');
+              await lineage.waitFor();
+              await decisionDialog.getByText('Batch ' + inspected.batch.id, { exact: true }).waitFor();
+              await references.press('Enter');
+              assert.equal(await lineage.isVisible(), false);
+              assert.ok(await references.evaluate(el => document.activeElement === el));
               assert.equal(decisionPosts, 0);
               await decisionDialog.getByRole('button', { name: 'Confirm approval' }).click();
               const decided = await body(w, 201);
