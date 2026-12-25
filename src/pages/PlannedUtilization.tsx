@@ -17,7 +17,7 @@ import { downloadAuditedCsv } from '../lib/reportExport';
 import { downloadCsvText } from '../lib/csv';
 import { captureRateContext, hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
-type PlannedStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
+type PlannedStatus = 'loading' | 'ready' | 'changed' | 'exportDenied' | 'access' | 'unavailable' | 'error';
 type PlannedSnapshot = {
   employees: Employee[];
   directors: CountryDirector[];
@@ -62,6 +62,17 @@ export const PlannedUtilizationStatus = ({ status, retry }: { status: PlannedSta
     <div role="status" className="flex items-center justify-center gap-3 rounded-2xl border border-border-light bg-white p-8">
       <Loader2 aria-hidden="true" className="animate-spin text-primary" size={24} />
       <p className="text-sm font-bold text-heading">Loading planned utilization…</p>
+    </div>
+  );
+  if (status === 'changed' || status === 'exportDenied') return (
+    <div role="alert" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-orange-200 bg-orange-50 p-5 text-heading">
+      <div className="space-y-1">
+        <p className="text-sm font-bold">{status === 'changed' ? 'The workforce plan has changed.' : 'Export access could not be confirmed.'}</p>
+        <p className="text-sm">Reload the report to see the people you can view. Check your filters before exporting again.</p>
+      </div>
+      <button type="button" onClick={retry} className="btn-secondary inline-flex items-center gap-2 text-sm">
+        <RefreshCw aria-hidden="true" size={16} /> Reload report
+      </button>
     </div>
   );
   const message = status === 'access' ? 'Access to planned utilization could not be confirmed.'
@@ -122,16 +133,17 @@ export const PlannedUtilization = () => {
   const [cdFilter, setCdFilter] = useState('All Directors');
   const [bandFilter, setBandFilter] = useState('All Bands');
 
+  const resetFilters = useCallback(() => {
+    setSearchQuery('');
+    setDeptFilter('All Departments');
+    setCdFilter('All Directors');
+    setBandFilter('All Bands');
+    setOffset(0);
+  }, []);
+
   useEffect(() => {
     mounted.current = true;
     loadReport();
-    const resetFilters = () => {
-      setSearchQuery('');
-      setDeptFilter('All Departments');
-      setCdFilter('All Directors');
-      setBandFilter('All Bands');
-      setOffset(0);
-    };
     const changeScope = () => { resetFilters(); loadReport(); };
     const invalidate = () => {
       resetFilters();
@@ -147,7 +159,7 @@ export const PlannedUtilization = () => {
       mounted.current = false;
       requestVersion.current += 1;
     };
-  }, [loadReport]);
+  }, [loadReport, resetFilters]);
 
   const eligible = useMemo(() => getUtilizationEligibleEmployees(employees, [], [], snapshot?.date), [employees, snapshot?.date]);
   const hasData = status === 'ready' && eligible.length > 0;
@@ -245,9 +257,14 @@ export const PlannedUtilization = () => {
       }
     } catch (error) {
       if (context && isRateContextCurrent(context)) {
-        setExportError(error instanceof ApiClientError && error.status === 409
-          ? 'Planned utilization changed. Refresh the report before exporting.'
-          : 'Planned utilization export could not be confirmed. Check export history before retrying.');
+        if (error instanceof ApiClientError && [401, 403, 409].includes(error.status)) {
+          // Even in the same session a transfer can invalidate a visible roster.
+          const generation = ++requestVersion.current;
+          resetFilters();
+          setResult({ status: error.status === 409 ? 'changed' : 'exportDenied', generation, snapshot: null });
+        } else {
+          setExportError('Planned utilization export could not be confirmed. Check export history before retrying.');
+        }
       }
     } finally {
       exportInFlight.current = false;

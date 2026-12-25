@@ -76,6 +76,8 @@ Export CSV returns all current authorized rows of the selected type. A filtered 
 
 ## Read models and reconciliation
 
+Billing portfolio dates include both endpoints and filter by the recorded eligibility date. Work can become eligible after its service week. Show the server eligibility date alongside each visible time and materials or milestone register item. A successful empty search should explain the period and source filters without implying that no work was approved. Keep reporting scope, control totals and export authority unchanged.
+
 Reports Center and Data Exports share one CSV catalog. The displayed choices reflect both export and source permissions for the current role. The API rechecks access and scopes the rows. The panel runs one download at a time and displays verified server receipt details. Starting an organization switch invalidates delivery from the previous selection, including during scope validation. A server request can already have committed at that point. The user can check the original history before retrying.
 
 The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. The client verifies the returned audit CSV against its SHA-256 checksum before download. Organization-wide and deployment-wide audit views have read-only controls.
@@ -88,7 +90,7 @@ Planned Utilization displays the source date and thresholds from the report used
 
 Search, department, regional owner and load filters select detail rows. Paging displays up to 20 at a time. An ordinary refresh retains filters. Changing organization scope clears them. Both export actions include all matching pages.
 
-The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh.
+The detailed Planned Utilization report exports the ordered worker selection from the filtered view. The server compares the displayed report token with a fresh scoped read, verifies every selected worker and commits the export history and checksum receipt before returning the CSV. A changed report or unavailable selection requires a refresh. If the current download receives HTTP 409, 401 or 403, remove the previous roster, measurements and filters. Offer a fresh scoped read. Do not retry the download automatically. A late response must leave a newer report alone.
 
 The monthly view states the configured hours per approved log and the UTC date of the plan. The plan is a dated comparison, including when the selected log month is earlier. Weekly gaps require matching coverage and use percentage points. The submission rate counts submitted and approved logs among selected logs. Approval health counts approved logs among selected non-draft logs, including rejected logs in that denominator. A missing denominator has no rate. The missing-worker list remains independent of the status filter.
 
@@ -116,6 +118,8 @@ Full Traceability Audit in Reports Center and Import / Export uses the same serv
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
 
+If a current reconciliation read or export returns HTTP 401, 403 or 404, clear the portfolio, engagement result, charge balances, engagement selection and both export reasons. Tell the user how to refresh access. Late replies from an earlier scope must leave the new view intact. A transport failure during export still requires checking audit history before another request.
+
 Commercial reconciliation follows only this lineage:
 
 ```text
@@ -138,9 +142,17 @@ WorkOS v1 does not split one approved-unbilled-item version across multiple invo
 
 Materialized views/jobs may improve performance but retain refresh time/version and cannot become an untraceable alternative source of truth.
 
+On narrow screens, show engagement balances by state with the native currency, counts, gross charges, signed credits and net amount together. Show each control with its expected and observed counts, amount and exceptions. Each section offers a keyboard-accessible wide table. Both views use the same scoped results and preserve the server's precision.
+
 The All billing sources portfolio runs T&M, accepted milestone, fixed-fee installment, retainer period, managed-service unit and managed-service period reconciliation in one scoped database snapshot. The viewer needs the existing report access for all six sources. Control totals and register states carry their billing source and currency, and the aging list pages the combined eligible records by date and register ID. The audited CSV uses the inspected report token, including the component report evidence. A control exception or lost permission prevents export.
 
+Each aging warning shows the native amount with its original sign, eligibility date and age in UTC calendar days. Charges are positive. Full reversals and charge adjustments are negative. A valid credit remains visible alongside charges. A shared owner appears once above the warnings. When owners differ, each row names its owner. The viewer can expand a warning to read the reason and next action and check the exact engagement, register item and eligibility event with their retained references. A malformed warning invalidates the report for display and export.
+
 Viewers with Settings management permission can compare the combined control totals and register states in the organization base currency. They select one rate date, decimal precision and rounding method. The report uses the organization profile effective on the selected date and the current directed rate revision for that exact date in the active legal entity. It uses a factor of one when the native and base currencies match. The comparison preserves the native rows and applies decimal rounding to each displayed total. Missing profile or rate coverage withholds all base amounts and blocks export of the comparison. The export audit retains the profile, selected inputs and rate revisions, and any revision change requires a fresh inspection.
+
+Portfolio readers may request `summary=true` on the existing GET. Derive gross charges, signed credits, counts and net from visible register items in the same snapshot, once per item. Keep native currencies separate and use the report's source grouping, including separate rows for each source in All billing sources. The two-source combined selection retains its joint currency totals. A credit can be eligible in a different period from its charge. Never add control boundaries together. The summary changes neither report tokens nor audited CSV content.
+
+Show confirmed item counts from the confirmation control independently of reservation. Suppress the summary and expand evidence when reconciliation has exceptions. Preserve compact and wide controls, register states, rate evidence, scope checks and the independent export permission. Show a single eligibility date once or both endpoints for a range. Label the snapshot time in UTC and retain its original value. Describe the minimum audit reason on both export fields.
 
 ## Scope and exports
 

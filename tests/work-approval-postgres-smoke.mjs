@@ -268,12 +268,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(closed.status, 409, JSON.stringify(closed.body));
         assert.deepEqual(await counts(), beforeLocked);
         assert.equal((await header(lv.timesheetId)).status, 'Submitted');
-        for (const t of newTables.filter(t => t !== 'work_approval_notification_failures')) {
-            const row = (await pool.query(`select * from ${t} limit 1`)).rows[0];
-            if (row) {
-                const idColumn = t === 'work_approval_reads' ? 'recipient_id' : 'id';
-                await assert.rejects(pool.query(`delete from ${t}where ${idColumn}=$1`, [row[idColumn]]));
-            }
+        for (const t of newTables) {
+            const key = t === 'work_approval_reads' ? 'recipient_id' : 'id';
+            const {rows:[row]} = await pool.query(`select * from ${t} order by ${key} limit 1`);
+            assert.ok(row?.[key], `Missing retained evidence in ${t}`);
+            // Only the history guard counts. Syntax, permission and foreign key errors must fail this check.
+            const guard = {code:'55000', where:/reject_commercial_draft_rewrite\(\)/};
+            const predicate = `where ${key}=$1`;
+            await assert.rejects(pool.query(`update ${t} set ${key}=${key} ${predicate}`, [row[key]]), guard, `${t} update`);
+            await assert.rejects(pool.query(`delete from ${t} ${predicate}`, [row[key]]), guard, `${t} delete`);
+            assert.deepEqual((await pool.query(`select * from ${t} ${predicate}`, [row[key]])).rows, [row]);
         }
         console.log(JSON.stringify({ firstInstance: v.id, policyId: policy.id, sourceStatus: (await header(v.timesheetId)).status, coreAndAtomicFailureCasesPassed: true }));
     }).catch(e => { console.error('Staged synthetic API failure diagnostic:', diagnostics.join('').slice(-2500)); throw e; });

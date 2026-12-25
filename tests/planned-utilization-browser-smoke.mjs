@@ -622,15 +622,49 @@ try {
   const successfulExports = 8;
   assert.equal(downloads.length, successfulExports, 'only deliberate current-ready exports downloaded files');
   assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), successfulExports, 'each successful export uses one scoped server command');
-  await page.evaluate(() => window.plannedHarness.refuseExport());
+  let current = await refresh(lastId(narrowEmpty));
+  await settle(current, bundle('transfer'));
+  for (const status of [409, 403, 401]) {
+    await search().fill('medium');
+    await page.evaluate(code => window.plannedHarness.refuseExport(code), status);
+    await (status === 403 ? csvButton() : planButton()).click();
+    const alert = page.getByRole('alert');
+    await alert.getByText(status === 409 ? 'The workforce plan has changed.' : 'Export access could not be confirmed.', {exact:true}).waitFor();
+    await expectNoMeasurements();
+    await expectBlockedExports();
+    await expectNarrowFit(alert);
+    assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+    assert.equal(downloads.length, successfulExports);
+    await alert.getByRole('button', {name:'Reload report'}).press('Enter');
+    await expectLoading();
+    current = await pending(lastId(current));
+    const tag = 'renewed-' + status;
+    await settle(current, bundle(tag));
+    await expectSuccess(tag);
+    assert.equal(await search().inputValue(), '', 'a replacement roster starts without prior worker filters');
+  }
+  assert.equal(await page.evaluate(() => window.plannedHarness.writes.length), successfulExports + 3);
+
+  await page.evaluate(() => window.plannedHarness.holdExport());
   await planButton().click();
-  await page.getByRole('alert').getByText('Planned utilization changed. Refresh the report before exporting.',{exact:true}).waitFor();
-  assert.equal(await page.getByText('Synthetic internal details withheld',{exact:true}).count(),0);
+  await page.waitForFunction(count => window.plannedHarness.writes.length === count, successfulExports + 4);
+  await page.evaluate(() => window.plannedHarness.refuseExport());
+  await refreshButton().click();
+  const replacement = await pending(lastId(current));
+  await settle(replacement, bundle('replacement'));
+  await table().getByText('Synthetic replacement-medium', {exact:true}).waitFor();
+  await page.evaluate(() => window.plannedHarness.finishExport());
+  await page.waitForFunction(() => !document.querySelector('button[aria-busy="true"]'));
+  await expectSuccess('replacement');
+  await page.evaluate(() => window.plannedHarness.refuseExport(503));
+  await planButton().click();
+  await page.getByRole('alert').getByText('Planned utilization export could not be confirmed. Check export history before retrying.', {exact:true}).waitFor();
+  await table().getByText('Synthetic replacement-medium', {exact:true}).waitFor();
   assert.equal(downloads.length, successfulExports);
 
   await page.evaluate(() => window.plannedHarness.holdExport());
   await planButton().click();
-  await page.waitForFunction(count => window.plannedHarness.writes.length === count, successfulExports + 2);
+  await page.waitForFunction(count => window.plannedHarness.writes.length === count, successfulExports + 6);
   await page.evaluate(() => {
     window.dispatchEvent(new Event('workos:organization-scope-switch-requested'));
     window.plannedHarness.finishExport();

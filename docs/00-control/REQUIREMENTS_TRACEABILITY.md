@@ -1,8 +1,48 @@
 # WorkOS Requirements Traceability
 
+## Sign out across open tabs
+
+WOS-IAM-005/008 and WOS-NFR-SEC-003. After a confirmed sign-out the [session service](../../src/services/authService.ts) asks open tabs to check their own access. The [application](../../src/App.tsx) retires expired workspaces before redirecting. [Browser handover](../../tests/session-logout-browser-smoke.mjs) and [late responses](../../tests/terminology-runtime-smoke.mjs) cover unsaved work, replacement sessions and [recovery limits](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
+
+## Clear expired tab profiles
+
+WOS-IAM-005/008 and WOS-NFR-SEC-003. The [API client](../../src/services/apiClient.ts) clears expired profile data with the token and workspace. [Two-tab sign-out](../../tests/session-logout-browser-smoke.mjs), [delayed responses](../../tests/terminology-runtime-smoke.mjs) and [ordinary reads and writes](../../tests/organization-profile-service-smoke.mjs) verify [session recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
+
+## Find clients and engagement owners
+
+WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005. The [draft selectors](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#draft-client-and-owner-search) use [bounded results](../../server/modules/commercial-drafting/choices.mjs) and [explicit selections](../../src/components/CommercialChoiceField.tsx). The [service test](../../tests/commercial-drafting-service-smoke.mjs) verifies request ownership and rejects inconsistent pages. The [browser and database journey](../../tests/support/draft-choice-journey.mjs) exercises late choices, repeated names, authorization and persisted links. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-draft-client-and-owner-search).
+
+## Recheck the reviewer after an unconfirmed transfer
+
+WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](../../tests/work-approval-journey-browser-smoke.mjs) restores the original reviewer’s authority before save, checks that stale controls disappear after a conflict and verifies a fresh inspection by keyboard. See the [pending review rules](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#reassign-a-pending-timesheet-reviewer) and [recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-unconfirmed-reviewer-transfer).
+
+## Review a returned work week by day
+
+WOS-TIM-001, WOS-TIM-008 and WOS-NFR-UX-001/002. The [correction flow](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#submission-and-correction) keeps the reviewer's reason and the week's dates together. The [employee and approver journey](../../tests/work-capture-role-journey-browser-smoke.mjs) covers keyboard navigation, empty days, invalid hidden hours, focus and correction history. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-returned-work-week).
+
+## Identify time entries during invoice review
+
+WOS-INV-002/003/005/006 and WOS-NFR-UX-001/002. [Invoice review lines](../../src/components/InvoiceReviewLines.tsx) show retained work dates, line numbers, amounts and keyboard-accessible references. The [approval journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) checks the draft and confirmation dialog before a decision is sent. See [review actions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).
+
+## Read engagement balances in narrow panels
+
+WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/BillingReconciliation.tsx) and controls keep amounts beside counts in narrow panels. The [commercial browser check](../../tests/support/compact-charge-journey.mjs) verifies keyboard switching and matches the compact rows to the tables. See the [reconciliation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
+
+## Invoice owner selection
+
+WOS-IAM-005, WOS-INV-002 and WOS-NFR-UX-001/002/005. [Scoped account discovery](../../server/modules/invoice-drafts/owner-choices.mjs) feeds the [invoice owner picker](../../src/components/InvoiceOwnerPicker.tsx). The [owner journey](../../tests/support/invoice-owner-journey.mjs) checks permissions, visibility, paging and keyboard selection. See [selecting a batch owner](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#select-a-batch-owner).
+
+## Invoice confirmation on narrow screens
+
+WOS-INV-005, WOS-IAM-005 and WOS-NFR-UX-001/002. The [review dialog](../../src/components/InvoiceReviewActions.tsx) presents amounts before batch identifiers and keeps the acting and delegated roles visible. The [approval journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) checks reference disclosure, keyboard focus and write counts.
+
+## Continue after a confirmed invoice change
+
+WOS-INV-001, WOS-INV-002, WOS-INV-003, WOS-NFR-UX-001 and WOS-NFR-UX-005. The [invoice workspace](../../src/components/InvoiceDraftWorkspace.tsx) follows the [confirmed change rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#continue-a-saved-invoice-draft). The [draft journey](../../tests/invoice-draft-journey-browser-smoke.mjs) verifies read-only recovery, selection outside the first page and line updates. [Commercial](../../tests/commercial-drafting-journey-browser-smoke.mjs) and [milestone](../../tests/milestone-invoice-postgres-smoke.mjs) journeys cover charge availability and denied refresh. See the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
 
 ## Inspect milestone invoice drafts
 
@@ -12,9 +52,17 @@ WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access
 
 WOS-APR-002, WOS-NFR-UX-001 and WOS-NFR-UX-003. The [policy editor](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#select-workers-for-staged-review) preserves draft selections across searches and directory pages. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) verifies scoped adoption, the 200-worker limit, later-page selections, reviewer guidance and scope loss. See [routing checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-draft-work-approval-route).
 
+## Recover a work stage decision
+
+WOS-APR-003, WOS-APR-006, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Decision recovery](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#check-an-unconfirmed-work-decision) uses a fresh authorized read. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) distinguishes a stale request from a committed decision with a lost response, including another failed read and keyboard recovery. See [recovery checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-an-interrupted-work-decision).
+
 ## Inspect retained work on narrow screens
 
 WOS-APR-003, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [approval specification](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#review-retained-work) covers individual and batch inspection. The [review journey](../../tests/work-approval-journey-browser-smoke.mjs) checks four widths, intact dates, table headings and entry contents before the ordered decisions. See [review checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-retained-work-on-small-screens).
+
+## Confirm a saved week
+
+WOS-04 / PR-008, WOS-TIM-001 and WOS-NFR-UX-001/002. The [draft confirmation](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#confirming-a-draft) follows the server response in both compact entry modes. The [employee journey](../../tests/work-entry-browser-smoke.mjs) checks proximity, pending requests, invalid edits, dismissal and refusals. See [operator verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-draft-feedback).
 
 ## Preserve work when an approval route is unavailable
 
@@ -40,7 +88,13 @@ WOS-NFR-UX-001/002/005. The [page loader](../../src/config/lazyPage.ts) distingu
 
 WOS-RPT-005/006, WOS-NFR-PERF-005 and WOS-NFR-UX-001/002/005. [Data Quality](../../src/pages/DataQuality.tsx) presents smaller pages of verified exceptions while retaining the server filter and export scope. [Navigation checks](../../tests/support/data-quality-review.mjs) cover ordered rows, changed workspace, response boundaries and keyboard controls. The [browser and PostgreSQL journey](../../tests/data-quality-export-browser-smoke.mjs) reconciles exports from a partial view and checks denied access. See [exception review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-data-quality-exceptions).
 
+## Portfolio billing balances
+
+WOS-RPT-007, WOS-CORE-008, WOS-INV-007 and WOS-NFR-UX-001/002. [Scoped register summaries](../../server/modules/invoice-drafts/reconciliation.mjs) preserve signed amounts by source and currency. [Boundary tests](../../tests/billing-reconciliation-boundaries-smoke.mjs) cover paging, signed credits and precision. The [T&M browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks one-day and multi-day headings, UTC timestamps, export reason guidance and validation, the disclosure, denied reads and unchanged export token. The [commercial journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks offsetting confirmed lines. See [portfolio verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-controls-on-narrow-screens).
+
 ## Narrow portfolio reconciliation
+
+WOS-RPT-007 and WOS-NFR-UX-001/005. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) explains both portfolio date fields and shows the server eligibility date on engagement items. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) verifies keyboard recovery from an empty period, date evidence and populated controls. See [the runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
 
 WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Portfolio controls](../../src/components/BillingReconciliation.tsx) show counts and native amounts together when the full table does not fit. The [billing journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) compares the compact rows at 320 and 375 px with the desktop table and exercises keyboard access to the scrolling view. The [currency journey](../../tests/support/portfolio-base-currency-verification.mjs) compares sources, counts, exceptions and converted amounts across layouts. See [portfolio review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#portfolio-controls-on-narrow-screens).
 
@@ -76,7 +130,13 @@ WOS-01, WOS-08 and WOS-09 · WOS-IAM-001/008, WOS-NFR-SEC-001 and WOS-NFR-UX-001
 
 WOS-01, WOS-08 and WOS-09. WOS-IAM-001, WOS-NFR-SEC-001/002/008/009 and WOS-NFR-UX-001/002/005. The [persistent login limiter](../../server/modules/identity-access/persistent-login-rate-limit.mjs) returns a [self-contained recovery page](../../server/modules/identity-access/login-recovery.mjs) for denied browser navigations. [PostgreSQL checks](../../tests/persistent-login-rate-limit-postgres-smoke.mjs) exercise shared limits, unavailable storage and JSON compatibility. The [production identity test](../../tests/production-identity-smoke.mjs) verifies [keyboard recovery](../../tests/support/login-recovery.mjs), the exact wait, no callback disclosure and no automatic retry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-callback-recovery).
 
+## Distinguish T&M billing views
+
+WOS-INV-001 and WOS-NFR-UX-001–002. The [billing journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) checks the keyboard order, scope descriptions, target size and separation of the [two billing views](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-two-tm-billing-views) at 320, 375, 768 and 1440 pixels.
+
 ## Billing reconciliation display
+
+WOS-IAM-005, WOS-RPT-007 and WOS-NFR-SEC-004/005. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) clears both views on a current access refusal. The [browser and PostgreSQL journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) withdraws access during each report read and CSV export and verifies recovery. See the [operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
 
 WOS-INV-003/006/007/008, WOS-RPT-007 and WOS-NFR-UX-001/002. Invoice drafts, approval and cancellation reviews, corrections, export evidence and [billing receipts](../../src/components/BillingAttestationReceipt.tsx) use the same native currency precision as reconciliation. The [billing confirmation journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) checks a one-decimal API total against the two-decimal USD display before confirmation, during recovery and on reopening. [Operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display) cover the retained artifact.
 
@@ -90,6 +150,10 @@ WOS-RPT-006/007 and WOS-NFR-UX-001/005. [Billing reconciliation](../../src/compo
 
 WOS-COM-006/014, WOS-APR-003, WOS-NFR-OBS-005 and WOS-NFR-UX-005. The [validator access check](../../server/modules/commercial-drafting/policy-validation.mjs) runs after scope, replay and revision checks, before publishing a candidate approval or valuation policy. The [approval](../../tests/commercial-approval-sql-smoke.mjs) and [valuation](../../tests/governed-tm-sql-smoke.mjs) PostgreSQL suites remove each required execution privilege individually and verify recovery. Browser journeys cover [rate approval](../../tests/commercial-approval-journey-browser-smoke.mjs), [direct valuation](../../tests/governed-tm-journey-browser-smoke.mjs) and [reviewed publication](../../tests/tm-valuation-policy-review-browser-smoke.mjs). See [operator recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-policy-setup-failures).
 
+## Time and materials invoice selection
+
+WOS-INV-001/002/003 and WOS-NFR-UX-001/002/005. The [draft workspace](../../src/components/InvoiceDraftWorkspace.tsx) and [time entry picker](../../src/components/InvoiceTimeItemPicker.tsx) show matching entries with both dates, amount and expandable source references. The [invoice journey](../../tests/invoice-draft-journey-browser-smoke.mjs) checks mismatched clients and dates, a later page, keyboard focus, narrow layouts, resizing, selection reset, reservation and the empty register. See [draft preparation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
+
 ## Invoice draft read recovery
 
 WOS-INV-001/002, WOS-IAM-005, WOS-NFR-REL-005 and WOS-NFR-UX-001/005. [Invoice draft review](../../src/components/InvoiceDraftWorkspace.tsx) distinguishes an empty scope, failed reads, unavailable drafts and uncertain writes. The [browser journey](../../tests/invoice-draft-journey-browser-smoke.mjs) exercises register and receipt outages, lost access, a missing draft, manual reload and exactly one retained creation. See the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#invoice-draft-read-recovery).
@@ -102,6 +166,10 @@ WOS-TIM-001, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-PERF-003/004. [Application 
 
 WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting returned work and keyboard access in `src/pages/MyTimesheet.tsx`. `tests/work-capture-role-journey-browser-smoke.mjs` checks focus, invalid drafts, exact hours, no writes from navigation and retained decisions. `tests/work-approval-journey-browser-smoke.mjs` covers the withdrawal and reload path. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation).
 
+## Submitted and approved work
+
+WOS-TIM-001/003/006/008 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#reviewing-a-saved-week) and [employee verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-submitted-and-approved-hours) cover a read-only summary and a full week of evidence. The [entry journey](../../tests/work-entry-browser-smoke.mjs) projects both locked states over real saved rows with and without enabled capture modes. The [role journey](../../tests/work-capture-role-journey-browser-smoke.mjs) exercises actual submission, exact hours, evidence links, rejection, correction and approval using separate synthetic sessions. The [actual utilization journey](../../tests/actual-work-journey-browser-smoke.mjs) checks the corrected hours in Day and Week when approval promotes the current draft on its closing date.
+
 ## Data Quality read recovery
 
 WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [report](../../src/pages/DataQuality.tsx) bounds the wait for a verified page. The [review scenarios](../../tests/support/data-quality-review.mjs) exercise keyboard cancellation, the deadline, late responses, filter preservation, workspace changes and withholding export.
@@ -112,9 +180,15 @@ WOS-ORG-010, WOS-TIM-001, WOS-IAM-005 and WOS-NFR-UX-001/002. [Administration](.
 
 ## Sign-in recovery
 
+WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/005. A definitive refusal from readiness or Microsoft configuration cancels the other pending request. The [compiled browser test](../../tests/production-frontend-browser.mjs) stalls each endpoint in turn and checks cancellation, no automatic retry, no local sign-in and keyboard recovery with a fresh pair. See [sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery).
+
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [bounded recovery procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery) counts earlier timeouts toward the fourth check. The [production browser journey](../../tests/production-frontend-browser.mjs) covers a refusal followed by two timeouts, the minimum gap after three timeouts, the final automatic attempt, early keyboard activation, focus restoration, exhaustion, departure and a disabled provider. Only a verified pair can reveal the sign-in link.
 
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [production sign-in screen](../../src/pages/ProductionLogin.tsx) rechecks both readiness and the identity configuration after a transient gateway failure. The [compiled browser scenarios](../../tests/production-frontend-browser.mjs) cover retry exhaustion, keyboard recovery, narrow screens, late responses, invalid callbacks and absence of automatic authentication.
+
+## Managed-service margin review
+
+WOS-RPT-003/007, WOS-IAM-005 and WOS-NFR-UX-001/002. The [margin portfolio](../../src/pages/MarginPortfolio.tsx) requests fresh results in both directions. The [browser journey](../../tests/support/margin-portfolio-journey.mjs) checks three pages, full coverage, denied access, keyboard focus on Retry in both directions, keyboard navigation and compact rows. See [margin review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-managed-service-margin-pages).
 
 ## Portfolio review
 
@@ -140,6 +214,8 @@ WOS-01, WOS-08 and WOS-09. WOS-OPS-001/002, WOS-NFR-SEC-001 and WOS-NFR-RELSE-00
 
 ## Production sign-in
 
+WOS-07/08/09 · WOS-IAM-001/003/005/010, WOS-NFR-SEC-003/004 and WOS-NFR-UX-001/002. [Workspace return](../../src/services/teamsReturn.ts) remembers a fixed destination for one Entra sign-in in the requesting tab. [Production browser checks](../../tests/production-frontend-browser.mjs) cover six destinations, scope refusal, expiry, invalid input, explicit retry after a failed or timed-out callback and Teams review precedence. [Operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) include role separation.
+
 WOS-ORG-005 and WOS-NFR-UX-001/002. The [default vector mark](../../public/workos-mark.svg) is independent of the configured product name. [Browser tests](../../tests/production-frontend-browser.mjs) check rendering at 16, 28 and 44 pixels and replacement by configured branding.
 
 WOS-01, WOS-08, WOS-09. WOS-IAM-001/002, WOS-ORG-005, WOS-NFR-SEC-001/002 and WOS-NFR-UX-001/002/005. The [entry page](../../src/pages/Login.tsx) directs production builds to the [organization sign-in screen](../../src/pages/ProductionLogin.tsx). [Browser coverage](../../tests/production-frontend-browser.mjs) and [operator verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) cover discovery, origin, fail-closed retry, configured branding and mobile layout.
@@ -149,6 +225,10 @@ WOS-ORG-005 and WOS-IAM-001/002. The same browser journey checks that an optiona
 ## Pilot deployment verification
 
 WOS-01, WOS-07, WOS-08 and WOS-09. WOS-IAM-008, WOS-INT-004, WOS-OPS-001–004/006/009/010 and WOS-NFR-RELSE-002/005. The [operator command](../../server/pilot-check.mjs) binds the running revision, schema, audited session duration, HTTPS service and approved inventory to a [deployment check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-pilot-deployment). [Contract checks](../../tests/pilot-check-smoke.mjs) and [disposable database cases](../../tests/delivery-health-postgres.mjs) cover mismatched scope, control failures, stale health and ledger drift. Environmental approvals remain separate.
+
+## Worklog loading recovery
+
+WOS-04 / PR-008, WOS-TIM-001 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#opening-a-week) keeps editing unavailable until the scoped week and activity choices load. The [employee browser journey](../../tests/work-entry-browser-smoke.mjs) stalls each read separately and checks the alert, keyboard recovery and absence of writes. See the [operator check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-stalled-worklog).
 
 ## Reporting and integration verification
 
@@ -208,6 +288,10 @@ WOS-07, WOS-INT-004, WOS-OPS-006 and WOS-NFR-OBS-003/006. [Delivery monitoring t
 
 WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.
 
+## Offline delivery comparison
+
+WOS-08, WOS-OPS-005/006, WOS-INT-002 and WOS-NFR-REL-008. The [recovery command](../../server/delivery-recovery.mjs) checks the restored channel ledgers against independent source evidence before API startup. [PostgreSQL checks](../../tests/delivery-recovery-postgres.mjs) cover changed records with matching counts, unsettled work, partial reads and invalid input. The [daily digest journey](../../tests/support/informational-digest-test.mjs) also checks parked approval and invoice rows before assembly and after delivery. [Operator reconciliation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-channel-deliveries) still requires independent provider history.
+
 ## Recovered delivery signals
 
 WOS-08, WOS-INT-004, WOS-OPS-005/006 and WOS-NFR-REL-007/008, WOS-NFR-OBS-003/006. [Restricted-reader tests](../../tests/delivery-health-postgres.mjs) and [restored signals](../../tests/support/recovered-delivery-signals.mjs) exercise both failure visibility and recovery. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring).
@@ -215,6 +299,10 @@ WOS-08, WOS-INT-004, WOS-OPS-005/006 and WOS-NFR-REL-007/008, WOS-NFR-OBS-003/00
 ## Database transport evidence
 
 WOS-08 [#10](https://github.com/APReddy-AutoBotz/WorkOS/issues/10), WOS-NFR-SEC-007, WOS-NFR-DPL-002 and WOS-OPS-005/006. The [handover check](../../server/database-capacity.mjs) verifies client and PostgreSQL transport in a read-only transaction. The [driver test](../../tests/database-tls-smoke.mjs) exercises the TLS handshake with synthetic catalog responses. The [capacity test](../../tests/support/database-capacity.mjs) checks option handling and plaintext refusal. [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-postgresql-transport-for-handover).
+
+## Recovered invoice evidence
+
+WOS-08 · WOS-OPS-005 · WOS-NFR-REL-006/008 · WOS-INV-003/006/007/008. The [operator comparison](../../server/invoice-recovery.mjs) checks the invoice record history before reopening billing. The [confirmation journey](../../tests/invoice-billing-confirmation-postgres-smoke.mjs) exercises stale and malformed references. The [provider journey](../../tests/invoice-export-notification-journey-postgres-smoke.mjs) covers pending, uncertain and terminal outcomes. The [credit restore](../../tests/support/retainer-credit-recovery.mjs) compares an actual archive before the recovered API starts. Follow the [recovery procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-recovered-invoice-records) with independent Finance evidence.
 
 ## Integrated engineering decisions
 
@@ -280,11 +368,15 @@ WOS-INV-004/008, WOS-APR-006 and WOS-NFR-UX-001/002/003 · [Invoice correction r
 
 WOS-INV-004, WOS-INV-008 and WOS-NFR-UX-001/002/003 · [Original charge adjustments](../../src/components/InvoiceLineReversal.tsx) separate preview, request and independent approval. The [commercial journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) checks exact line and amount, edits without writes, a single request and downstream credit controls. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-charge-adjustments).
 
+WOS-INV-006/007/008 and WOS-NFR-REL-005 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · [CSV export](../../server/modules/invoice-export/router.mjs) rechecks approval state after locking. The [PostgreSQL regression](../../tests/invoice-billing-confirmation-postgres-smoke.mjs) queues distinct requests and an exact replay. The [Finance journey](../../tests/commercial-drafting-journey-browser-smoke.mjs) verifies read-only recovery of the retained CSV and attestation after a conflict. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-interrupted-invoice-export-inspection).
+
 WOS-INV-006, WOS-INV-007 and WOS-NFR-UX-001/002/003 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · [Invoice billing confirmation](../../src/components/InvoiceBillingConfirmation.tsx) binds the evidence entry to one inspection. The [browser journey](../../tests/invoice-billing-confirmation-journey-browser-smoke.mjs) checks reselection, changed details, withheld writes and original receipt recovery. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-attestation).
 
 WOS-APR-007, WOS-ORG-009 and WOS-NFR-UX-001/002/003 · [WOS-05 #7](https://github.com/APReddy-AutoBotz/WorkOS/issues/7) · [Period controls](../../src/components/admin/FinancialPeriodControl.tsx) require explicit confirmation. The [valuation journey](../../tests/governed-tm-journey-browser-smoke.mjs) covers cancellation, combined business rule and transition warnings, reload dismissal, confirmed departure and Back, scope reset, lock enforcement, reopening and permanent closure. The [outcome tests](../../tests/support/financial-period-outcomes.mjs) verify one submission after an interrupted response, read-only comparison, a two-tab conflict and late response suppression. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-financial-period-review).
 
 WOS-ORG-010, WOS-NFR-UX-001 and WOS-NFR-UX-002 · [WOS-02 #4](https://github.com/APReddy-AutoBotz/WorkOS/issues/4) · [Administration](../../src/pages/AdminSettings.tsx) presents the server checklist and permission-filtered tools. The [settings browser journey](../../tests/settings-save-outcomes-browser-smoke.mjs) compares the displayed count to the API and exercises keyboard navigation, draft retention, failures and acknowledgements. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-administration-workspace).
+
+WOS-ORG-009, WOS-APR-007 and WOS-NFR-UX-003 · [Period inspection](../../src/components/admin/FinancialPeriodControl.tsx) explains missing weekly coverage and overlapping restrictions before reopening. The [browser journey](../../tests/governed-tm-journey-browser-smoke.mjs) checks cancelled previews and a confirmed transition. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-financial-period-review).
 
 WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002 · [WOS-06 #8](https://github.com/APReddy-AutoBotz/WorkOS/issues/8) · The [billing reconciliation view](../../src/components/BillingReconciliation.tsx) separates portfolio totals from engagement evidence. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks narrow layouts, keyboard scrolling, matching totals and blocked exports. [Verification and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-billing-reconciliation).
 
@@ -302,7 +394,7 @@ WOS-RPT-002/006, WOS-CORE-005, WOS-NFR-UX-001/002/004/005 · [WOS-07 #9](https:/
 
 WOS-RPT-002/006, WOS-CORE-005, WOS-NFR-UX-001/002/005 · [WOS-07 #9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Actual Utilization](../../src/pages/ActualUtilization.tsx) and [comparison](../../src/components/reports/ActualComparison.tsx) show approval coverage, dated plan and weekly gaps. [Reader](../../tests/actual-utilization-read-smoke.mjs) and [browser](../../tests/actual-utilization-browser-smoke.mjs) verify date, scope, zero and missing measurements, ordering and both export selections. The [governed journey](../../tests/actual-work-journey-browser-smoke.mjs) exercises the separate period mode.
 
-WOS-RPT-002/006, WOS-CORE-001/005, WOS-NFR-UX-001/002/004/005 · [WOS-07 #9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Planned Utilization](../../src/pages/PlannedUtilization.tsx) uses [independent group bars](../../src/components/reports/PlanComparison.tsx) and [paged details](../../src/components/reports/ReportPagination.tsx). [Read checks](../../tests/planned-utilization-read-smoke.mjs) reject invalid dates. [Browser checks](../../tests/planned-utilization-browser-smoke.mjs) cover duplicate membership, partial scope, thresholds, pagination, CSV contents and keyboard use. When project visibility is incomplete, both charts identify the visible subset. The journey checks that missing groups have no average, an all-hidden report displays no measurements and the overload review limits its conclusion to visible plans. Under partial coverage the exported worker IDs and CSV rows match the active band, and the command uses the refreshed report token. [Verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dated-planned-utilization). [PostgreSQL contracts](../../tests/native-forecast-postgres-smoke.mjs) cover scoped exports and audit.
+WOS-RPT-002/006, WOS-CORE-001/005, WOS-NFR-UX-001/002/004/005 · [WOS-07 #9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Planned Utilization](../../src/pages/PlannedUtilization.tsx) uses [independent group bars](../../src/components/reports/PlanComparison.tsx) and [paged details](../../src/components/reports/ReportPagination.tsx). [Read checks](../../tests/planned-utilization-read-smoke.mjs) reject invalid dates. [Browser checks](../../tests/planned-utilization-browser-smoke.mjs) cover duplicate membership, partial scope, thresholds, pagination, CSV contents and keyboard use. A changed roster or export access refusal clears the displayed plans and filters, blocks both download controls and requires a fresh scoped read. When project visibility is incomplete, both charts identify the visible subset. The journey checks that missing groups have no average, an all-hidden report displays no measurements and the overload review limits its conclusion to visible plans. Under partial coverage the exported worker IDs and CSV rows match the active band, and the command uses the refreshed report token. [Verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-dated-planned-utilization). [PostgreSQL contracts](../../tests/native-forecast-postgres-smoke.mjs) cover scoped exports and audit.
 
 WOS-NFR-UX-001/002, WOS-RPT-002 · [WOS-03 #5](https://github.com/APReddy-AutoBotz/WorkOS/issues/5) · [Page headings](../../src/components/ui/PageHeader.tsx), [summary layout](../../src/components/ui/KPIStrip.tsx) and [status labels](../../src/components/ui/Badge.tsx) share [workspace styles](../../src/index.css). [Planned report checks](../../tests/planned-utilization-browser-smoke.mjs) cover breadcrumb focus, semantic values and parent widths. [Actual](../../tests/actual-utilization-browser-smoke.mjs) and [Forecast](../../tests/forecast-utilization-browser-smoke.mjs) retain metric and export checks.
 
@@ -619,6 +711,10 @@ WOS-ENG-004, WOS-CORE-004/005, WOS-IAM-005, WOS-RES-009 and WOS-TIM-010/011. A s
 
 Terminal closure remains open. A zero count covers the viewer’s records. Acceptance still requires evidence for outstanding obligations across engagement models and reconciliation of balances beyond released purchase orders. [Workforce acceptance issue](https://github.com/APReddy-AutoBotz/WorkOS/issues/6)
 
+## Staged work approval history protection
+
+WOS-APR-006 and WOS-GOV-001. The PostgreSQL work approval suite requires a populated row in each of the eight migration 063 evidence tables, including optional notification failures and acknowledgements. It checks the immutable history trigger and SQLSTATE for both update and delete attempts and verifies the retained row is unchanged.
+
 ## Platform, reporting and approval evidence
 
 WOS-NFR-REL-009. Managed shutdown drains admitted HTTP requests and active worker runs before releasing both database pools. [Shutdown ordering checks](../../tests/runtime-shutdown.test.mjs) · [Production signal check](../../tests/production-identity-smoke.mjs)
@@ -724,6 +820,8 @@ WOS-COM-009 — Retainer contract periods retain inclusive dates, included hours
 WOS-COM-008 and WOS-INV-001 — The milestone browser and PostgreSQL journey verifies that switching between milestones with different amounts clears the acceptance evidence and ownership inputs and disables submission.
 
 WOS-COM-003 and WOS-INV-001 — T&M billing preparers and reviewers can inspect a retained valuation’s work, rate and commercial references. The PostgreSQL browser journey checks both views against the scoped source response and verifies that switching snapshots clears the review draft.
+
+WOS-INV-001, WOS-NFR-PRV-002 and WOS-NFR-OBS-005 — The [T&M register journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) checks that a failed refresh, interrupted next page or withdrawal of billing access clears the prior amount. [Reloading the register](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-the-tm-approved-unbilled-register) starts at page one using reads only. A refusal in either view invalidates the other result, even when a response is still in flight. Losing only report access permits a fresh authorized register read. An unconfirmed billing request retains its read-only receipt.
 
 WOS-COM-008 and WOS-INV-001 — Milestone review cancellation checks the inspected decision sequence. The real browser and PostgreSQL journey verifies stale-stage refusal, current-stage cancellation, read-only recovery and approved-unbilled register totals.
 
@@ -1019,6 +1117,12 @@ Buyer UAT:
 Owner Gate D approval:
 ```
 
+## WOS-OPS-006 and WOS-NFR-OBS-003/006 notification monitoring
+
+The [digest journey](../../tests/support/informational-digest-test.mjs) checks that daily approval and invoice items never inflate the immediate backlog. Run `node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest` with disposable PostgreSQL to verify assembly, refusal, retry, acceptance and an uncertain delivery.
+
+`server/delivery-health.mjs --channels` samples eleven external queues independently of the existing delivery counters. The release runbook covers column access, alert ownership, reconciliation and rollback. `tests/delivery-health-postgres.mjs` checks the CLI, restricted reads and row filtering on all inputs. `tests/approval-completion-channel-postgres-smoke.mjs` checks pending, delayed, uncertain, failed and drained queues plus the settlement window alongside WOS-INT-003/005 replay and failure isolation. Buyer alert configuration and live provider acceptance remain separate release checks.
+
 ## WOS-OPS-006 and WOS-NFR-OBS-001/003/006 HTTP monitoring
 
 The health suite checks window rollover, interrupted responses, latency boundaries and exclusion of request content. The production identity suite verifies traffic summaries from the running API during provider outage and recovery. The release runbook assigns alert handling and explains multi-replica aggregation.
@@ -1026,6 +1130,10 @@ The health suite checks window rollover, interrupted responses, latency boundari
 ## WOS-NFR-PERF-001/002/003/007/008 Standard-profile API evidence
 
 The `test:standard-profile` CI job step checks populated employee timesheet history, persisted draft saves, submissions and independent direct-manager approvals alongside utilization report results across 75 concurrent sessions. The workflow summary records measurements and thresholds. Staged approval timing, buyer-scale UAT and browser measurements remain open.
+
+## WOS-APR-006, WOS-INT-003/005 and WOS-NFR-PERF-002/007/008 work completion
+
+The work approval service supplies the retained instance and recipient IDs to the optional completion queue. The scoped projection requires both during a live work decision. The approval completion PostgreSQL suite covers each missing or mismatched key, replay, isolated enqueue failure and operation-wide recovery. The Standard profile verifies 90 final approvals alongside concurrent report and employee reads and reconciles all three sets of recipient records.
 
 ## WOS-IAM-008 account-wide revocation
 
@@ -1035,9 +1143,15 @@ Migration 082b and the session revocation PostgreSQL and production identity sui
 
 Migration 082a and the session-policy and production-identity suites cover deployment-wide lifetime audit, denied changes, failed audit rollback and refusal to issue a new session from a stale replica.
 
+## Access records at the recovery cutoff
+
+WOS-08 / PR-015, WOS-OPS-005 and WOS-NFR-REL-006/008. The [read-only comparison](../../server/access-recovery.mjs) checks the application access inventory before reopening a restored deployment. The [archive rehearsal](../../tests/access-recovery-postgres.mjs) compares earlier and current copies, including a Teams link disabled after backup, employment dates, reviewer link history, equal-count changes, filtered sources and invalid references. Follow the [cutoff procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-access-records) alongside independent access, privilege and session checks.
+
 ## WOS-00F corrective traceability
 
 WOS-OPS-005 and WOS-NFR-REL-006/008 have a CI rehearsal in `tests/postgres-restore-rehearsal.mjs`. It compares every public table across a real archive restore, replays the migration runner and verifies commercial reads, scoped denials and an audited write. Buyer backup custody and measured recovery objectives require deployment evidence.
+
+WOS-OPS-005/010, WOS-NFR-REL-008 and WOS-NFR-SEC-003/004 — The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) distinguishes matching contract evidence from current access. The older archive retains a withdrawn grant and predates a logout. The later restore must reject the exact logged-out session with HTTP 401 and SESSION_REVOKED, and deny a fresh session for the same reader with HTTP 403. [Reconcile recovered access](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-recovered-access) covers the separate buyer checks before cutover.
 
 ## WOS-02 organization and setup foundation traceability
 
@@ -1049,6 +1163,10 @@ WOS-OPS-005 and WOS-NFR-REL-006/008 have a CI rehearsal in `tests/postgres-resto
 | WOS-WKF-001, WOS-WKF-002, WOS-WKF-006 | Worker ownership/type/profile/history, atomic initial worker state for canonical save/import, version-owned legal history access, scoped allocation and timesheet imports, organization-scoped timesheet identity, dependency-aware disable/exit/reactivation transitions, and replay-safe demo worker lifecycle initialization | Lifecycle initialization/reactivation, idempotency, identity synchronization, bounds, row-scope and no-write conflict contracts in `tests/organization-setup-smoke.mjs`; demo lifecycle contracts in `tests/backend-contract-smoke.mjs` |
 
 The WOS approval, invoice and integration requirement families are clarified by WOS-00F. PR-009 owns generic approval finality, stable conflicts and authorization evidence; PR-012 owns invoice-batch cancellation/replacement, reversal/supersession, occupancy and export evidence; PR-013 owns bounded server-side recipient resolution, atomic all-or-nothing protected event/in-app recipient and reason-mapping persistence, zero-partial-state negatives, corrected exactly-once retry, downstream external-channel isolation, delivery idempotency and event exclusivity. Historical PR #1 evidence remains distinct from active PR #14 evidence. PR #12 remains blocked while the merged baseline is under corrective hold and until the complete five-part WOS-01A dependency law is satisfied.
+
+## Report committed migrations
+
+WOS-OPS-003, WOS-NFR-DPL-004/007 and WOS-NFR-OBS-005. The [migration runner](../../server/migration-runner.mjs) reports newly applied IDs after PostgreSQL confirms the batch commit. The [PostgreSQL test](../../tests/migration-runner-smoke.mjs) checks concurrent runners, statement failure and a deferred constraint failure at commit. See [migration recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-a-migration-after-an-interruption).
 
 ## WOS-03A — PR-005 CI, migrations and production profiles (merged)
 
@@ -1646,6 +1764,8 @@ WOS-RPT-006 and WOS-RPT-007. Contract-charge portfolio export tokens bind the sc
 
 WOS-RPT-004, WOS-RPT-006 and WOS-RPT-007. Portfolio reconciliation identifies scoped registered items that exceed the buyer's UTC aging policy without valid current invoice occupancy. The audited export uses the same evidence and records its threshold and observation date. [Boundary verification](../../tests/billing-reconciliation-boundaries-smoke.mjs) and [contract-charge journey](../../tests/commercial-drafting-journey-browser-smoke.mjs).
 
+WOS-RPT-004, WOS-RPT-006, WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. The [billing browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks signed aging warnings, owner visibility, UTC dates, keyboard access to versioned evidence at 320 pixels, page navigation and rejection of inconsistent amounts, dates and cursors before export.
+
 ### Retainer and managed-service billing reconciliation
 
 WOS-RPT-007 and WOS-INV-008. The commercial drafting journey follows registered retainer periods, managed-service periods and managed-service units alongside their full-line credits. The engagement report compares pinned source amounts, current and released lines, exports and confirmations using the source's existing billing permission.
@@ -1748,6 +1868,10 @@ WOS-WKF-007, WOS-TIM-010, WOS-RPT-002 and WOS-IAM-005. The latest-approved-week 
 
 WOS-CTR-003, WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005. Migration 153 links an exact staged proposal to the published contract version and guards the legacy append path for contracts with an effective policy. The PostgreSQL acceptance checks populated upgrade, scoped permissions, mandatory correction notices, exact publication and the unchanged lifecycle pin. The Chromium journey covers the commercial workspace and the owner inbox. [PostgreSQL acceptance](../../tests/contract-term-review-postgres-smoke.mjs) · [Chromium journey](../../tests/contract-term-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#contract-term-publication-reviews)
 
+### T&M billing review recovery after access changes
+
+WOS-APR-006, WOS-INV-001 and WOS-NFR-UX-001/002/005. The [billing review workspace](../../src/components/TmBillingEligibilityWorkspace.tsx) explains a pending review that the server marks as no longer current. The [browser journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) removes and restores owner scope, checks manager and reviewer guidance, cancels with a reason and starts a separate review at zero decisions. The original cannot create an unbilled item.
+
 ### T&M valuation policy publication reviews
 
 WOS-COM-014, WOS-INT-002, WOS-APR-001/002/003/006, WOS-IAM-005 and WOS-CORE-005. Migration 154 guards the existing valuation policy writer when an effective review policy applies. It links the exact reviewed definition to the published policy and requires the review owner account to match the scoped engagement owner. The workflow retains effective-date selection and the policy references on historical valuations. [PostgreSQL acceptance](../../tests/tm-valuation-policy-review-postgres-smoke.mjs) · [Chromium journey](../../tests/tm-valuation-policy-review-browser-smoke.mjs) · [Operations and rollback](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#tm-valuation-policy-publication-reviews)
@@ -1835,6 +1959,8 @@ WOS-IAM-003/004/005/006/007 and WOS-NFR-UX-001/002/003/005. [Permission Settings
 
 ### Deployment business rules
 
+WOS-CORE-003, WOS-NFR-OBS-005 and WOS-NFR-UX-005. The [Administration retry](../../src/pages/AdminSettings.tsx) starts a fresh availability check. The [settings journey](../../tests/settings-save-outcomes-browser-smoke.mjs) verifies a failed health check, a separate failed settings read and recovery by keyboard and pointer with zero saves. [Recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-deployment-business-rules)
+
 WOS-CORE-003, WOS-NFR-DAT-005 and WOS-NFR-UX-001/002/003/005. The [business rule controls](../../src/components/admin/BusinessRuleFields.tsx) distinguish blank input from zero and explain the forecast dependency. The [settings journey](../../tests/settings-save-outcomes-browser-smoke.mjs) checks all four ranges, both save controls, keyboard and touch targets at six widths, explicit zero persistence and recovery of a newer blank after a lost acknowledgement.
 
 WOS-CORE-003/005, WOS-IAM-003/005, WOS-NFR-DAT-005, WOS-NFR-OBS-005 and WOS-NFR-UX-001/002/003/005. The [settings handler](../../server/modules/deployment-settings.mjs) serializes saves, checks current access and compares all six [form values](../../shared/deployment-business-rules.mjs). The [PostgreSQL journey](../../tests/settings-audit-postgres-smoke.mjs) covers concurrent legacy and reviewed requests, queued permission loss, malformed and stale input, single-winner audit and rollback. The [browser journey](../../tests/settings-save-outcomes-browser-smoke.mjs) exercises [draft comparison](../../src/components/admin/BusinessRuleComparison.tsx), keyboard resolution at 375px, repeated conflicts, retained newer edits, incomplete acknowledgements, session and scope changes and read-only recovery. The same journey verifies that [Administration](../../src/pages/AdminSettings.tsx) requests a browser exit warning for pending or changed rules, retains the draft after reload cancellation and releases it on verification, unmount or invalidation. The [departure review](../../src/components/admin/RuleDepartureReview.tsx) covers route changes while business rules need review. The [application journey](../../tests/permission-preview-journey-browser-smoke.mjs) exercises tools, mobile and desktop navigation, search, keyboard focus, Back and Forward, confirmed discard and no save on departure. The [sign-out journey](../../tests/session-logout-browser-smoke.mjs) verifies that the warning cannot prevent local sign-out during a server interruption. [Operations](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-deployment-business-rules)
@@ -1884,6 +2010,8 @@ WOS-COM-001/002, WOS-IAM-003/005 and WOS-NFR-UX-001/002. The [owner editor](../.
 WOS-06 / PR-010, WOS-COM-001/002, WOS-IAM-003/005/010 and WOS-NFR-SEC-004/005, WOS-NFR-PRV-002, WOS-NFR-UX-001/002. The [owner editor](../../src/components/CandidateOwner.tsx) uses the [scoped choices route](../../server/modules/commercial-rates/router.mjs). [API tests](../../tests/commercial-owner-postgres-smoke.mjs) check authorization and eligibility. [Client tests](../../tests/rate-candidate-service-smoke.mjs) reject stale or malformed pages. [Owner](../../tests/commercial-owner-journey-browser-smoke.mjs), [approval](../../tests/commercial-approval-journey-browser-smoke.mjs) and [adoption](../../tests/rate-adoption-journey-browser-smoke.mjs) journeys cover keyboard selection, linked employees, billing and cost ownership and manual entry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-proposal-ownership).
 
 ## Client-configured Day and Week entries
+
+WOS-TIM-001 and WOS-NFR-UX-001/002. The [daily selector](../../src/components/WorklogEntries.tsx) stacks narrow dates consistently. The [employee browser journey](../../tests/work-entry-browser-smoke.mjs) checks alignment, full decimal hours and overflow at six widths. It also distinguishes billing requests and repeated visits in accessible control names and checks removal of just one visit.
 
 WOS-TIM-001, WOS-TIM-006 and WOS-NFR-UX-001/002. [Concurrent worklog saves](../../tests/work-entry-browser-smoke.mjs) verify that a confirmed version conflict in the [compact editor](../../src/components/WorklogEntries.tsx) preserves a read-only local week until explicit discard. The newer server draft survives, and denied access cannot open the review.
 
