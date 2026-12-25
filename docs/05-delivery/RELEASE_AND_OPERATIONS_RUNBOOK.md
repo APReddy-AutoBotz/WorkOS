@@ -835,6 +835,15 @@ For rollback, suspend provider actions and restore the preceding frontend. Indep
 
 Provider receipt bodies must fit within 64 KiB. During an upgrade, verify that existing batches remain readable before installing the provider delivery schema. [Original delivery evidence](https://github.com/APReddy-AutoBotz/WorkOS/pull/384)
 
+## Check a notification against an invoice receipt
+
+1. As the original exporter, accept a test CSV or retrieve its verified file. Choose **Check invoice notification status**. As the original confirmer, open the matching attestation and choose **Check billing confirmation notification status**. Use the original role and organization for each check.
+2. Verify the request and batch before interpreting the status. A recorded event does not prove delivery to an external channel. The history warning means an earlier queue attempt failed. It can remain after successful recovery. An unavailable status is not a failed export.
+3. If the current status requires recovery, have an authorized operator inspect **Invoice notification recovery** for the same batch and original policy. Check each channel separately. Never repeat the export or attestation to repair a notice.
+4. Change the batch or active scope. Confirm that prior notification evidence disappears. In the isolated test, verify a refusal or mismatched batch clears the previous message and leaves the financial record unchanged.
+
+The two actor-bound status reads accept an optional `history=1` query. The response includes `channelFailureRecorded` only when requested. A null value means the source is unavailable or does not apply. Older clients retain their original response. Deploy the API before the browser bundle. Roll back the browser first. An older API may reject the optional query, in which case the browser shows an unverified notification status. No migration, grant or data rollback is required.
+
 ## Verify invoice notification settings
 
 Run `node --import tsx tests/invoice-notice-config-service-smoke.mjs` and `node tests/invoice-export-notification-ui-browser-smoke.mjs` against isolated fixtures. Verify that a substituted HTTPS route response cannot supply the policy route ID until the original receipt is checked. Refresh the same engagement during an edit and interrupt the read. Confirm a successful read restores the draft and switching engagements clears it. Check mobile and keyboard access, then compare recorded versions and the original route type. Use synthetic recipients and a test receiver.

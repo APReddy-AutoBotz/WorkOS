@@ -1154,6 +1154,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Check invoice notification status' }).click();
           assert.equal((await body(ew)).status.state, 'EventUnavailable');
           await exportUi.getByText('Notification event needs recovery.').waitFor();
+          const exportCheck = exportUi.getByRole('region',{name:'Export notification'});
+          await exportCheck.getByText('CSV export verified',{exact:true}).waitFor();
+          await exportCheck.getByText(/Do not repeat the export/).waitFor();
           const fallback = (
             await pool.query('select * from invoice_export_notice_producer_failures where artifact_id=$1', [
               artifact.id,
@@ -1215,6 +1218,33 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await exportUi.getByRole('button', { name: 'Check invoice notification status' }).click();
           assert.equal((await body(ew)).status.state, 'Recorded');
           await exportUi.getByText('Notification event recorded.').waitFor();
+          const checkExport=exportCheck.getByRole('button',{name:'Check invoice notification status'});
+          const notificationURL='/api/v1/invoice-csv/notification-status/'+artifact.requestId+'?history=1';
+          const overrideOnce=async patch=>requester.p.route('**'+notificationURL,async route=>{
+            const response=await route.fetch();
+            const json=await response.json();
+            assert.equal(json.status.channelFailureRecorded,false);
+            Object.assign(json.status,patch);
+            await route.fulfill({response,json});
+          },{times:1});
+          await overrideOnce({channelFailureRecorded:true});
+          await checkExport.press('Enter');
+          await exportCheck.getByText(/earlier attempt to queue/).waitFor();
+          await exportCheck.getByText(/does not confirm email/).waitFor();
+          const desktopSize=requester.p.viewportSize();
+          for(const width of [320,1280]){
+            await requester.p.setViewportSize({width,height:900});
+            assert.ok(await exportCheck.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+            assert.ok(await checkExport.evaluate(el=>el.getBoundingClientRect().height>=44));
+          }
+          await requester.p.setViewportSize(desktopSize);
+          await overrideOnce({batchId:artifact.id});
+          await checkExport.click();
+          await exportCheck.getByText(/without starting another export/).waitFor();
+          assert.equal(await exportCheck.getByText(/earlier attempt to queue|event recorded/i).count(),0);
+          await exportCheck.getByText('CSV export verified',{exact:true}).waitFor();
+          await checkExport.click();
+          await exportCheck.getByText('Notification event recorded.').waitFor();
           const downloading = requester.p.waitForEvent('download');
           await exportUi.getByRole('button', { name: 'Download verified invoice CSV' }).click();
           const downloaded = await downloading;
@@ -1325,7 +1355,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const original = confirmation.confirmation;
           assert.equal(original.total, '125.1');
           const receiptPath = '/api/v1/invoice-csv/confirmation-receipts/' + original.requestId;
-          const statusPath = '/api/v1/invoice-csv/confirmation-notification-status/' + original.requestId;
+          const statusPath = '/api/v1/invoice-csv/confirmation-notification-status/' + original.requestId + '?history=1';
           const recovery = confirmUi.getByRole('region',{name:'Attestation recovery'});
           const fits = el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth;
           await requester.p.setViewportSize({width:375,height:840});
@@ -1370,6 +1400,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             .click();
           assert.equal((await body(confirmWait)).status.state, 'Recorded');
           await confirmUi.getByText('Confirmation notification event recorded.').waitFor();
+          const billingCheck=confirmUi.getByRole('region',{name:'Billing notification'});
+          await billingCheck.getByText('Billing attestation recorded').waitFor();
+          await billingCheck.getByText(/does not confirm email/).waitFor();
           // A mismatched response must clear the previous status, even after a good read.
           await requester.p.route('**'+statusPath,async intercepted=>{
             const response=await intercepted.fetch();
