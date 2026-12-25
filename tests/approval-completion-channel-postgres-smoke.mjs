@@ -4,6 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
 import {readChannelHealth} from '../server/delivery-health.mjs';
 import {processApprovalCompletionQueueRecovery} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
+import {enqueueApprovalNoticeChannels} from '../server/modules/notifications/protected-approval-channel-queue.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
 import {
   commercialFixture as scope, migrateCommercialDatabase, withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough,
@@ -128,6 +129,28 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.deepEqual((await deliveries(opted)).map(row => row.id),retained.map(row => row.id));
     const [receipt] = await evidence(opted);
     assert.deepEqual([receipt.in_app,receipt.channel_decision],[false,'SuppressedPreference']);
+    // Cross an otherwise valid operation with the wrong instance or recipient.
+    // Inspect the isolated failure record before rolling back each probe.
+    const {rows:[recipient]} = await pool.query(
+      'select id from work_approval_recipients where event_id=$1 and user_id=$2',[receipt.id,receipt.user_id]);
+    for (const [workInstanceId,recipientId,expected] of [
+      [opted,recipient.id,0], [historical,recipient.id,1], [opted,randomUUID(),1],
+      [undefined,recipient.id,1], [opted,undefined,1],
+    ]) {
+      const probe = await pool.connect();
+      try {
+        await probe.query('begin');
+        await enqueueApprovalNoticeChannels(probe,{organizationScope:scope},{
+          eventKey:key,sourceKind:'Work',workInstanceId,recipientId,operationId:receipt.operation_id,
+        });
+        const failures = await probe.query(`select code from approval_completion_channel_enqueue_failures
+          where operation_id=$1 and source_kind='Work'`,[receipt.operation_id]);
+        assert.deepEqual(failures.rows,expected ? [{code:'COMPLETION_CHANNEL_ENQUEUE_UNAVAILABLE'}] : []);
+      } finally {
+        await probe.query('rollback');
+        probe.release();
+      }
+    }
     assert(!ok(await request(WORK_APPROVAL_BASE + '/inbox',{identity:ids.first})).notifications
       .some(row => row.eventId === receipt.id));
 

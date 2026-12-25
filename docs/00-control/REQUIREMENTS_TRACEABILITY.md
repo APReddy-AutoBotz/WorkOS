@@ -1095,6 +1095,10 @@ The health suite checks window rollover, interrupted responses, latency boundari
 
 The `test:standard-profile` CI job step checks populated employee timesheet history, persisted draft saves, submissions and independent direct-manager approvals alongside utilization report results across 75 concurrent sessions. The workflow summary records measurements and thresholds. Staged approval timing, buyer-scale UAT and browser measurements remain open.
 
+## WOS-APR-006, WOS-INT-003/005 and WOS-NFR-PERF-002/007/008 work completion
+
+The work approval service supplies the retained instance and recipient IDs to the optional completion queue. The scoped projection requires both during a live work decision. The approval completion PostgreSQL suite covers each missing or mismatched key, replay, isolated enqueue failure and operation-wide recovery. The Standard profile verifies 90 final approvals alongside concurrent report and employee reads and reconciles all three sets of recipient records.
+
 ## WOS-IAM-008 account-wide revocation
 
 Migration 082b and the session revocation PostgreSQL and production identity suites cover account-specific generation changes, operator authority, transactional evidence, rejection of earlier credentials and issuance after revocation.
