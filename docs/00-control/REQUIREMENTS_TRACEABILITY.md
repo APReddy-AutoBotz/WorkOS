@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Return from a denied workspace
+
+WOS-IAM-005/008 and WOS-NFR-UX-001/002/005. The [denied page](../../src/App.tsx) offers a way home when the current session can open its landing page. It directs users to the existing account menu to check their role or refresh permissions. The [current access journey](../../tests/support/current-access-journey.mjs) checks keyboard navigation at 320 and 1280 pixels, a withheld home link after loss of access, and recovery through a fresh permission read. See the [operator check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-denied-workspace).
+
 ## Sign out across open tabs
 
 WOS-IAM-005/008 and WOS-NFR-SEC-003. After a confirmed sign-out the [session service](../../src/services/authService.ts) asks open tabs to check their own access. The [application](../../src/App.tsx) retires expired workspaces before redirecting. [Browser handover](../../tests/session-logout-browser-smoke.mjs) and [late responses](../../tests/terminology-runtime-smoke.mjs) cover unsaved work, replacement sessions and [recovery limits](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
