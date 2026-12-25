@@ -297,7 +297,7 @@
     @apply bg-primary-strong;
   }
 
-  .billing-review :is(input, select, button, [tabindex="0"]):focus-visible {
+  .billing-review :is(input, select, button, summary, [tabindex="0"]):focus-visible {
     @apply outline-2 outline-offset-2 outline-heading;
   }
 
@@ -366,6 +366,57 @@
     .work-source .work-note-label {
       @apply mb-1 block text-xs font-semibold text-heading;
     }
+  }
+
+  .portfolio-balances {
+    @apply space-y-3 tabular-nums;
+    container-type: inline-size;
+  }
+
+  .portfolio-balances > li {
+    @apply overflow-hidden rounded-xl border border-border-light;
+  }
+
+  .portfolio-balances header {
+    @apply border-b border-border-light bg-bg-secondary px-4 py-3;
+  }
+
+  .portfolio-balances dl {
+    @apply grid;
+  }
+
+  .portfolio-balances dl > div {
+    @apply flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3;
+  }
+
+  .portfolio-balances dd {
+    @apply text-base font-semibold text-heading;
+  }
+
+  .portfolio-balances dl > div:last-child {
+    @apply border-t border-border-light bg-primary/5 font-semibold text-primary-strong;
+  }
+
+  .portfolio-balances dl > div:last-child dd {
+    @apply text-xl text-primary-strong;
+  }
+
+  @container (min-width: 36rem) {
+    .portfolio-balances dl {
+      grid-template-columns: 1fr 1fr 1.25fr;
+    }
+
+    .portfolio-balances dl > div {
+      @apply min-w-0 flex-col justify-start border-t-0 border-l border-border-light first:border-l-0;
+    }
+
+    .portfolio-balances dl > div:last-child {
+      @apply border-t-0;
+    }
+  }
+
+  .portfolio-evidence summary {
+    @apply flex-none cursor-pointer py-3 font-semibold text-heading hover:text-primary-strong;
   }
 
   .portfolio-controls {
