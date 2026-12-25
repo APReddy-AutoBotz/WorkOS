@@ -1,4 +1,4 @@
-import {rememberReview} from '../services/teamsReturn';
+import {hasSignInWorkspace, rememberSignInDestination} from '../services/teamsReturn';
 import {useEffect, useRef, useState} from 'react';
 import {useLocation} from 'react-router-dom';
 import {ArrowRight, LockKeyhole, RefreshCw, ShieldCheck} from 'lucide-react';
@@ -64,7 +64,8 @@ function ScheduleArtwork() {
 }
 
 export function ProductionLogin({onReady}:{onReady:()=>void}) {
-  const query = new URLSearchParams(useLocation().search);
+  const {search, state: workspace} = useLocation();
+  const query = new URLSearchParams(search);
   const [attempt,retry] = useState(0);
   const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
   const checkNow = useRef<(() => void) | null>(null);
@@ -137,7 +138,9 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
           </div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Sign in</p>
           <h1 id="access-title" className="mt-3 text-[2rem] leading-tight sm:text-4xl">Welcome back</h1>
-          <p className="mb-8 mt-3 text-base leading-7">Use your work account to access {productConfig.productName}.</p>
+          <p className="mb-8 mt-3 text-base leading-7">{hasSignInWorkspace(workspace)
+            ? 'Sign in with your work account to continue to the requested workspace.'
+            : `Use your work account to access ${productConfig.productName}.`}</p>
           {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}
           {query.has('error') && <p className="mb-4 text-sm text-danger" role="alert">
             {query.get('error') === 'entra_session_timeout'
@@ -164,7 +167,7 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
               <RefreshCw size={17} aria-hidden="true"/>Check now
             </button>}
           </div>}
-          {state==='ready' && <a ref={continueLink} onClick={rememberReview} href={start+'?returnTo=%2F'} className={action}>
+          {state==='ready' && <a ref={continueLink} onClick={()=>rememberSignInDestination(workspace)} href={start+'?returnTo=%2F'} className={action}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
           {state==='unavailable' && <>

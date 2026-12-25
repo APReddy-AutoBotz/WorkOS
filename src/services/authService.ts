@@ -10,6 +10,67 @@ import { getDefaultPermissionsForRole, getEffectivePermissions } from './permiss
 
 const SESSION_KEY = 'workos_session';
 let authGeneration = 0;
+const LOGOUT_NOTICE = 'workos:check-session';
+
+// No account data, session identifiers or credentials travel between tabs.
+// This is only a hint. The server checks each tab's own bearer independently.
+function announceLogout() {
+  try {
+    localStorage.setItem(LOGOUT_NOTICE, 'signed-out');
+    localStorage.removeItem(LOGOUT_NOTICE);
+  } catch { /* Storage may be disabled. The server result still stands. */ }
+}
+
+export function watchSessionEnd(onExpired: () => void) {
+  let pending: AbortController | undefined;
+  const check = async () => {
+    pending?.abort();
+    const token = getToken();
+    if (!token) return;
+    const generation = authGeneration;
+    const user = sessionStorage.getItem(SESSION_KEY);
+    const scope = getOrganizationScope();
+    const controller = new AbortController();
+    pending = controller;
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    let response: Response;
+    try {
+      response = await fetch('/api/auth/organization-scopes', {
+        credentials: 'omit', cache: 'no-store', redirect: 'error',
+        headers: { Authorization: 'Bearer ' + token }, signal: controller.signal,
+      });
+    } catch {
+      // An unavailable check cannot establish that this session ended.
+      return;
+    } finally {
+      clearTimeout(timer);
+      if (pending === controller) pending = undefined;
+    }
+    // A notice never grants access or replaces the workspace selection.
+    if (response.status !== 401 || controller.signal.aborted || generation !== authGeneration
+        || token !== getToken() || user !== sessionStorage.getItem(SESSION_KEY)) return;
+    const selected = getOrganizationScope();
+    if (selected?.organizationId !== scope?.organizationId ||
+        selected?.legalEntityId !== scope?.legalEntityId) return;
+    authGeneration++;
+    clearToken();
+    resetBackendCheck();
+    onExpired();
+  };
+  const notice = (event: StorageEvent) => {
+    if (event.key === LOGOUT_NOTICE && event.newValue === 'signed-out') void check();
+  };
+  const restored = (event: PageTransitionEvent) => {
+    if (event.persisted) void check();
+  };
+  window.addEventListener('storage', notice);
+  window.addEventListener('pageshow', restored);
+  return () => {
+    pending?.abort();
+    window.removeEventListener('storage', notice);
+    window.removeEventListener('pageshow', restored);
+  };
+}
 
 // ─── SHA-256 helper (demo mode only) ─────────────────────────────────────────
 const sha256 = async (value: string) => {
@@ -269,7 +330,9 @@ export const authService = {
       const response = await fetch('/api/auth/logout', {method: 'POST', credentials: 'include', keepalive: true,
         headers: token ? {Authorization: `Bearer ${token}`} : {}, signal: AbortSignal.timeout(5000)});
       const result = await response.json();
-      return {serverRevoked: response.ok && result.status === 'ok'};
+      const serverRevoked = response.ok && result.status === 'ok';
+        if (serverRevoked) announceLogout();
+        return {serverRevoked};
     } catch {
       return {serverRevoked: !token && isDemoFallbackAllowed()};
     }
