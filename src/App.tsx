@@ -1,12 +1,13 @@
 import {reviewId, workspaceForSignIn} from './services/teamsReturn';
 import React, { Suspense } from 'react';
+import {ArrowRight, LockKeyhole} from 'lucide-react';
 import {lazyPage, PageLoadError} from './config/lazyPage';
 import {CommercialWorkspace} from './pages/CommercialWorkspace';
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate, useRouteError } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
 import { flushSync } from 'react-dom';
 import { authService, watchSessionEnd } from './services/authService';
-import { getOrganizationScope } from './services/apiClient';
+import { getOrganizationScope, getToken } from './services/apiClient';
 import { canOpenAuditWithoutOrganizationScope, hasRouteRole, ROUTE_ROLES } from './services/accessControl';
 import { UserRole } from './types';
 import { EnterpriseFeatureFlag, isEnterpriseFeatureEnabled, moduleReleasePending } from './config/featureFlags';
@@ -98,10 +99,10 @@ const FeatureRoute = ({
   return <RoleRoute roles={roles}>{children}</RoleRoute>;
 };
 
-const getRoleHomePath = (role: UserRole) => {
-  if (role === 'Employee') return '/ess';
-  if (role === 'ProjectManager') return '/pm-workspace';
-  if (role === 'TeamLead') return '/timesheets/approval';
+const getRoleHome = (role: UserRole) => {
+  if (role === 'Employee') return {path: '/ess', roles: ROUTE_ROLES.ess};
+  if (role === 'ProjectManager') return {path: '/pm-workspace', roles: ROUTE_ROLES.projectManagerWorkspace};
+  if (role === 'TeamLead') return {path: '/timesheets/approval', roles: ROUTE_ROLES.timesheetApproval};
   return null;
 };
 
@@ -112,7 +113,7 @@ const DashboardRoute = () => {
     return <Navigate to="/audit-trail" replace />;
   }
   if (!hasRouteRole(user, ROUTE_ROLES.dashboard)) {
-    return <Navigate to={getRoleHomePath(user.role) || '/no-access'} replace />;
+    return <Navigate to={getRoleHome(user.role)?.path || '/no-access'} replace />;
   }
   return <Dashboard />;
 };
@@ -137,12 +138,34 @@ const NotFound = () => (
   </div>
 );
 
-const NoAccess = () => (
-  <div className="h-[60vh] flex flex-col items-center justify-center text-center px-6">
-    <h1 className="text-3xl font-black text-heading">Access denied</h1>
-    <p className="text-sm text-body/60 mt-2 max-w-md">Your active role does not grant access to this page.</p>
-  </div>
-);
+const NoAccess = () => {
+  const user = authService.getCurrentUser();
+  const home = user && getRoleHome(user.role);
+  // A role's usual landing page may itself be the page that was denied.
+  const canReturn = hasRouteRole(user, ROUTE_ROLES.dashboard) || (home && hasRouteRole(user, home.roles));
+  return (
+    <div className="flex min-h-[60vh] items-center justify-center py-6">
+      <section aria-labelledby="denied-title" className="w-full max-w-md rounded-2xl border border-border-light bg-white p-6 shadow-sm sm:p-8">
+        <div className="mb-5 flex size-11 items-center justify-center rounded-xl bg-primary-soft text-primary-strong">
+          <LockKeyhole aria-hidden="true" size={22} />
+        </div>
+        <h1 id="denied-title" className="text-2xl font-bold tracking-tight text-heading">Access denied</h1>
+        <p className="mt-2 text-base leading-6 text-body">Your active role doesn’t have access to this page.</p>
+        <p className="mt-4 text-sm leading-6 text-body">
+          Check your role in the account menu.{' '}
+          {user && getToken() && !user.mustChangePassword
+            ? <>If your permissions changed, choose <strong className="text-heading">Refresh my access</strong> there.</>
+            : 'Contact your administrator if you need access.'}
+        </p>
+        {canReturn && (
+          <Link to="/" replace className="btn-primary mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-heading sm:w-auto">
+            Return home <ArrowRight aria-hidden="true" size={16} />
+          </Link>
+        )}
+      </section>
+    </div>
+  );
+};
 
 const RouteFallback = () => (
   <div className="h-[50vh] flex items-center justify-center">
