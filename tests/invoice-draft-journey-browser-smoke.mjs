@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
+import { chooseInvoiceOwner, exerciseOwnerDirectory } from './support/invoice-owner-journey.mjs';
 import { chromium } from 'playwright';
 import { workPermissions } from './support/work-assignment-test.mjs';
 import assert from 'node:assert/strict';
@@ -751,6 +752,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         available = ok(await request(b + '/register')).items;
       assert.equal(available.length, 1);
       const item = available[0];
+      const selectedOwner = await exerciseOwnerDirectory(pool, request, ids, roots.engagement.id);
       const fixture = await startFixtureServer({
         root: fileURLToPath(new URL('../', import.meta.url)),
         fixtures: ['invoice-draft'],
@@ -840,8 +842,11 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await ui.getByLabel('Invoice period start').fill(fx.today);
         await ui.getByLabel('Invoice period end').fill(fx.today);
         await ui.getByLabel('Invoice period basis').selectOption('WORK_DATE');
-        await ui.getByLabel('Invoice owner user ID').fill(ids.manager.id);
-        await ui.getByLabel('Invoice owner role').fill('Admin');
+        await failOnce(route + '/owner-choices?*', 503);
+        await ui.getByRole('button',{name:'Find owners'}).click();
+        await ui.getByText('Owner search is unavailable. Check the engagement and try again.').waitFor();
+        assert.equal(await ui.getByRole('listitem').count(),0);
+        await chooseInvoiceOwner(ui, selectedOwner);
         const prepare = ui.getByRole('group', { name: 'Create an invoice draft' });
         const originalViewport = p.viewportSize();
         await p.setViewportSize({ width: 360, height: 740 });
@@ -870,6 +875,8 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         );
         await ui.getByRole('button', { name: 'Create invoice Draft' }).click();
         await confirmed;
+        assert.equal(created.batch.ownerUserId, selectedOwner.id);
+        assert.equal(created.batch.ownerRole, 'Admin');
         await ui.getByText(/may still be in flight/).waitFor();
         await failOnce(route + '/receipts/batch/' + created.batch.requestId, 503);
         await receiptButton.click();
@@ -882,9 +889,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.ok(await loadButton.isDisabled());
         assert.ok((await ui.innerText()).includes(created.batch.requestId));
         const receipt = wait(route + '/receipts/batch/' + created.batch.requestId);
+        p.on('request', countWrites);
+        await failOnce(b + '/register', 503);
         await ui.getByRole('button', { name: 'Read original invoice draft receipt' }).click();
         assert.equal((await body(receipt)).batch.id, created.batch.id);
-        await ui.getByText('The original request was confirmed by a read-only receipt. Reload.').waitFor();
+        await ui.getByText(/Original receipt confirmed. The latest details are unavailable/).waitFor();
+        assert.equal(await receiptButton.count(), 0);
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).count(), 0);
+        const retryRefresh = ui.getByRole('button', {name:'Retry draft refresh'});
+        // The saved draft can fall outside the first page of visible drafts.
+        await p.route('**' + route + '/batches', intercepted => intercepted.fulfill({json:list[0]}), {times:1});
+        await retryRefresh.press('Enter');
+        await ui.getByText('Original receipt confirmed. Available items refreshed.').waitFor();
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), created.batch.id);
+        await ui.getByText(/Retained lines 0/).waitFor();
+        assert.equal(await retryRefresh.count(), 0);
+        p.off('request', countWrites);
+        assert.deepEqual(readOnlyWrites, []);
         assert.equal((await pool.query('select count(*)::int n from invoice_draft_batches')).rows[0].n, 1);
         let post;
         // Put the actual eligible item on a second page behind unrelated register entries.
@@ -911,8 +932,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await createDraft.waitFor();
         assert.equal(await draftConfirmation.isChecked(), false, 'recovered batch must not pre-confirm a new draft');
         assert.equal(await createDraft.isDisabled(), true);
+        assert.equal(await ui.getByRole('group', {name: 'Batch owner', exact: true}).count(), 0);
+        assert.ok(!(await ui.innerText()).includes(selectedOwner.name));
         for (const label of ['Invoice engagement', 'Invoice period start', 'Invoice period end',
-          'Invoice period basis', 'Invoice owner user ID', 'Invoice owner role', 'Invoice draft reason']) {
+          'Invoice period basis', 'Invoice draft reason']) {
           assert.equal(await ui.getByLabel(label, { exact: true }).inputValue(), '', label);
         }
         await ui.getByLabel('Invoice draft', { exact: true }).selectOption(created.batch.id);
@@ -1010,23 +1033,34 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await itemReason.fill('Synthetic reserve');
         await ui.getByLabel('Invoice engagement').selectOption(roots.engagement.id);
         await ui.getByLabel('Invoice draft reason').fill('Another draft in progress');
+        const refreshedRegister = wait(b + '/register');
+        read = wait(route + '/batches/' + created.batch.id);
         post = wait(route + '/batches/' + created.batch.id + '/lines', 'POST');
         await ui.getByRole('button', { name: 'Reserve selected whole item' }).click();
         const line = await body(post, 201);
         assert.equal(line.total.amount, '125.15');
-        await ui
-          .getByText('Operation recorded. Reload the current draft and register before another action.')
-          .waitFor();
-        list = await load();
-        assert.equal(list[1].items.length, 0);
-        await ui.getByLabel('Invoice draft', { exact: true }).selectOption(created.batch.id);
-        read = wait(route + '/batches/' + created.batch.id);
-        await ui.getByRole('button', { name: 'Inspect invoice draft' }).click();
+        await ui.getByText('Item reserved. Available items refreshed.').waitFor();
+        assert.equal((await body(refreshedRegister)).items.length, 0);
+        assert.equal(await ui.getByLabel('Invoice draft', {exact:true}).inputValue(), created.batch.id);
+        assert.equal(await ui.getByLabel('Available invoice item').inputValue(), '');
+        assert.ok(await reserve.isDisabled());
         let detail = await body(read);
         assert.equal(detail.lines[0].id, line.line.id);
         await ui.getByText(/Retained lines 1/).waitFor();
         await ui.getByText('No available time entries match this draft and its period.').waitFor();
+        const inspectedDraft = ui.getByRole('region', {name:'Inspected invoice draft'});
+        const summaryText = await inspectedDraft.innerText();
+        assert.match(summaryText, /1\. Work on /);
+        assert.ok(!summaryText.includes('Cancelled draft totals'));
+        for (const id of [created.batch.id, created.batch.ownerUserId, line.line.itemId, line.line.eventId, line.line.snapshotId])
+          assert.ok(!summaryText.includes(id));
+        const referencesButton = inspectedDraft.getByText('Owner and draft references', {exact:true});
+        await referencesButton.press('Enter');
+        assert.ok((await inspectedDraft.innerText()).includes(created.batch.ownerUserId));
+        await referencesButton.press('Enter');
         await ui.getByText('Supporting evidence', { exact: true }).click();
+        await inspectedDraft.getByText('Snapshot ' + line.line.snapshotId, {exact:true}).waitFor();
+        assert.ok((await inspectedDraft.innerText()).includes(line.line.eventId));
         assert.equal(await ui.getByLabel('Invoice draft reason').inputValue(), 'Another draft in progress');
         assert.equal(await itemReason.inputValue(), '');
         const source = detail.lines[0].evidence;
@@ -1099,6 +1133,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         detail = await body(read);
         assert.equal(detail.batch.state, 'Cancelled');
         await ui.getByText(/Retained lines 1/).waitFor();
+        await ui.getByText('Cancelled draft totals are historical.').waitFor();
         assert.equal(await review.count(), 0);
         assert.equal(detail.lines[0].id, line.line.id);
         assert.equal(detail.total.amount, '125.15');

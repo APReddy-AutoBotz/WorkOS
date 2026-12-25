@@ -76,6 +76,8 @@ Export CSV returns all current authorized rows of the selected type. A filtered 
 
 ## Read models and reconciliation
 
+Billing portfolio dates include both endpoints and filter by the recorded eligibility date. Work can become eligible after its service week. Show the server eligibility date alongside each visible time and materials or milestone register item. A successful empty search should explain the period and source filters without implying that no work was approved. Keep reporting scope, control totals and export authority unchanged.
+
 Reports Center and Data Exports share one CSV catalog. The displayed choices reflect both export and source permissions for the current role. The API rechecks access and scopes the rows. The panel runs one download at a time and displays verified server receipt details. Starting an organization switch invalidates delivery from the previous selection, including during scope validation. A server request can already have committed at that point. The user can check the original history before retrying.
 
 The selected-scope Audit Trail exports the entries currently selected in its loaded history. The server requires both audit viewing and report export permissions. It resolves the selected audit row IDs in the active legal entity's latest 500 records, uses the audit reader's redaction rules, and records the exact selection, UTC generation time and file digest before returning the CSV. If any requested entry is unavailable, the command rejects the full selection. The client verifies the returned audit CSV against its SHA-256 checksum before download. Organization-wide and deployment-wide audit views have read-only controls.
@@ -116,6 +118,8 @@ Full Traceability Audit in Reports Center and Import / Export uses the same serv
 
 Reports query authoritative records and versioned commercial evidence. Operational earned-management metrics identify the active policy/version and never claim statutory recognition or billing authority.
 
+If a current reconciliation read or export returns HTTP 401, 403 or 404, clear the portfolio, engagement result, charge balances, engagement selection and both export reasons. Tell the user how to refresh access. Late replies from an earlier scope must leave the new view intact. A transport failure during export still requires checking audit history before another request.
+
 Commercial reconciliation follows only this lineage:
 
 ```text
@@ -137,6 +141,8 @@ The current-occupancy report is derived from the database-enforced occupancy con
 WorkOS v1 does not split one approved-unbilled-item version across multiple invoice-ready lines. Reports reject or flag any partial/presentation split that reuses the item version. Separately billable portions must be represented by distinct authorized/versioned eligibility events and approved-unbilled items and must reconcile to the original source/control totals.
 
 Materialized views/jobs may improve performance but retain refresh time/version and cannot become an untraceable alternative source of truth.
+
+On narrow screens, show engagement balances by state with the native currency, counts, gross charges, signed credits and net amount together. Show each control with its expected and observed counts, amount and exceptions. Each section offers a keyboard-accessible wide table. Both views use the same scoped results and preserve the server's precision.
 
 The All billing sources portfolio runs T&M, accepted milestone, fixed-fee installment, retainer period, managed-service unit and managed-service period reconciliation in one scoped database snapshot. The viewer needs the existing report access for all six sources. Control totals and register states carry their billing source and currency, and the aging list pages the combined eligible records by date and register ID. The audited CSV uses the inspected report token, including the component report evidence. A control exception or lost permission prevents export.
 
