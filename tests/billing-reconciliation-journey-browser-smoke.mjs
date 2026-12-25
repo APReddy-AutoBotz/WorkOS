@@ -1757,6 +1757,95 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               .status,
             403,
           );
+          // Exercise the browser contract without changing the database clock or exporting simulated evidence.
+          {
+            const agingUi = reconUi.getByRole('region', {name:'Unbatched billing aging'});
+            const asOf = new Date(Date.parse(eligible) + 3 * 86400000).toISOString().slice(0,10);
+            const warning = {
+              itemId:randomUUID(), itemVersion:2, eventId:randomUUID(), eventVersion:1,
+              engagementId:roots.engagement.id, eligibleOn:eligible, ageDays:3,
+              sourceType:'FULL_LINE_REVERSAL', currency:'USD', amount:'-80.0000',
+              severity:'warning', owner:'Finance', reason:'Awaiting a batch.', action:'Review the register.',
+            };
+            const page = {asOf, maxAgeDays:2, after:null, next:null, signals:[warning]};
+            const simulate = async (aging, button = loadPortfolio) => {
+              await requester.p.route(url => url.pathname === route + '/reconciliation/portfolio',
+                intercept => intercept.fulfill({json:{...portfolio, aging}}), {times:1});
+              const response = wait(requester.p, route + '/reconciliation/portfolio');
+              await button.click();
+              const received = await response;
+              assert.equal(new URL(received.url()).searchParams.get('agingAfter'), aging.after);
+            };
+            const signals = Array.from({length:100}, () => ({
+              ...warning, itemId:'0' + randomUUID().slice(1), eventId:randomUUID(), sourceType:'TM_SNAPSHOT', amount:'5.25',
+            })).sort((a,b) => a.itemId.localeCompare(b.itemId));
+            const separateOwners = [signals[0], {
+              ...signals[1], owner:'Delivery billing lead', reason:'Check the client reference.', action:'Review the evidence.',
+            }];
+            await requester.p.setViewportSize({width:320,height:800});
+            await simulate({...page, signals:separateOwners});
+            await agingUi.getByText('2 warnings on this page').waitFor();
+            for (const [index,item] of separateOwners.entries()) {
+              const group = agingUi.locator('details').nth(index);
+              const row = group.locator('summary');
+              await row.getByText(item.owner, {exact:true}).waitFor();
+              const action = group.getByText(item.action, {exact:true});
+              assert.equal(await action.isVisible(), false);
+              await row.press('Space');
+              await action.waitFor();
+              await group.getByText(item.reason, {exact:true}).waitFor();
+              assert.equal(await group.getByText(separateOwners[1-index].action, {exact:true}).count(), 0);
+              assert.ok(await group.evaluate(d => d.scrollWidth <= d.clientWidth + 1));
+              await row.press('Enter');
+              assert.equal(await action.isVisible(), false);
+            }
+            await requester.p.setViewportSize(desktop);
+            const next = eligible + '/' + signals.at(-1).itemId;
+            await simulate({...page, signals, next});
+            await agingUi.getByText('100 warnings on this page').waitFor();
+            assert.equal(await agingUi.getByText('Finance', {exact:true}).count(), 1);
+            const adjustment = {...warning, sourceType:'CHARGE_ADJUSTMENT', amount:'-0.0001',
+              itemId:'ffffffff-ffff-4fff-bfff-ffffffffffff', engagementId:'unlisted-engagement'};
+            await simulate({...page, after:next, signals:[adjustment]}, agingUi.getByRole('button',{name:'Next aging page'}));
+            await agingUi.getByText('USD -0.0001').waitFor();
+            await agingUi.getByText('unlisted-engagement',{exact:true}).waitFor();
+            await simulate(page, agingUi.getByRole('button',{name:'First aging page'}));
+            await agingUi.getByText('USD -80.00').waitFor();
+            await agingUi.getByText('Finance', {exact:true}).waitFor();
+            const dates = await agingUi.locator('time').evaluateAll(nodes => nodes.map(t => [t.dateTime, t.textContent]));
+            const day = value => new Intl.DateTimeFormat('en-GB', {
+              day:'numeric', month:'short', year:'numeric', timeZone:'UTC',
+            }).format(new Date(value));
+            assert.deepEqual(dates, [[asOf, day(asOf)], [eligible, day(eligible)]]);
+            assert.equal(await agingUi.getByText(warning.action, {exact:true}).isVisible(), false);
+            await requester.p.setViewportSize({width:320,height:800});
+            const detail = agingUi.getByText('Eligibility ' + warning.eventId + ' v1');
+            assert.equal(await detail.isVisible(), false);
+            await agingUi.locator('summary').press('Enter');
+            await agingUi.getByText(warning.reason, {exact:true}).waitFor();
+            await agingUi.getByText(warning.action, {exact:true}).waitFor();
+            await detail.waitFor();
+            await agingUi.getByText('Item ' + warning.itemId + ' v2').waitFor();
+            assert.ok(await agingUi.evaluate(el => [el, ...el.querySelectorAll('*')].every(
+              node => node.clientWidth === 0 || node.scrollWidth <= node.clientWidth + 1)));
+            await requester.p.setViewportSize(desktop);
+            for (const invalid of [
+              {amount:'80'}, {amount:'-0.0000'}, {amount:'-1.00001'}, {sourceType:'TM_SNAPSHOT'},
+              {sourceType:'UNKNOWN'}, {ageDays:4}, {currency:'usd'},
+            ]) {
+              await simulate({...page, signals:[{...warning, ...invalid}]});
+              await reconUi.getByText(/Portfolio reconciliation could not be confirmed/).waitFor();
+              assert.equal(await agingUi.count(), 0);
+              assert.equal(await reconUi.getByRole('button',{name:'Download audited portfolio CSV'}).count(), 0);
+            }
+            for (const invalid of [{maxAgeDays:3}, {signals:[warning, warning]}, {next}]) {
+              await simulate({...page, ...invalid});
+              await reconUi.getByText(/Portfolio reconciliation could not be confirmed/).waitFor();
+              assert.equal(await agingUi.count(), 0);
+            }
+            await loadPortfolio.click();
+            await agingUi.getByText('No aging threshold is set for this workspace.').waitFor();
+          }
           const portfolioExports = route + '/reconciliation/portfolio/exports';
           const command = {
             expectedOwnerKey: portfolio.ownerKey,
