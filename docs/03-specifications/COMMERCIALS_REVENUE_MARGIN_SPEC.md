@@ -530,6 +530,8 @@ The engagement's returned policies must form a sequence from version one, with d
 
 ### Verify invoice notice recovery
 
+A verified export or generation failure and a billing attestation retain their own receipts. An authorized original actor in the same role and scope may ask for channel failure history on that receipt. The status read must match the request, batch and event type. A retained failure records an earlier attempt to queue a notification. Current recovery eligibility, external delivery and the financial result are separate facts. A missing or mismatched response clears prior notification evidence. It must never initiate another export, confirmation or delivery.
+
 WOS-INT-002, WOS-IAM-005 and WOS-NFR-REL-004/005. Invoice and credit recovery must identify the selected batch and the requested starting point in every response. Show at most 20 targets per page in ascending ID order. A continuation requires a full page and the final target ID. Retire the entire selection and reason if the next page cannot be verified. The operator reviews the original policy, target and reason. The browser supplies that policy ID as a condition on recovery. The server resolves the original policy from retained evidence and rejects a mismatch before recording an attempt. A receipt confirms an attempt only.
 
 ### Verify risk notice policy changes

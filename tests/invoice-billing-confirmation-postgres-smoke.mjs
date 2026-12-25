@@ -1281,6 +1281,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         const confirmationStatus = csv + '/confirmation-notification-status/' + confirmationCmd.requestId;
         const incomplete = ok(await request(confirmationStatus)).status;
         assert.equal(incomplete.state,'DeliveryIncomplete');
+        assert.equal('channelFailureRecorded' in incomplete, false);
+        const historyPath = confirmationStatus + '?history=1';
+        assert.deepEqual(ok(await request(historyPath)).status, {...incomplete,channelFailureRecorded:true});
+        const exportPath = csv + '/notification-status/' + result.artifact.requestId;
+        const originalStatus = ok(await request(exportPath)).status;
+        assert.equal('channelFailureRecorded' in originalStatus,false);
+        assert.deepEqual(ok(await request(exportPath+'?history=1')).status,{...originalStatus,channelFailureRecorded:false});
+        for (const path of [confirmationStatus,exportPath]) {
+          assert.equal((await request(path+'?history=true')).status,400);
+          for (const options of [{identity:ids.reader},{scope:{organizationId:f.organizationId,legalEntityId:'synthetic-other-entity'}}]) {
+            const denied=await request(path+'?history=1',options);
+            assert.ok([403,404].includes(denied.status));
+            assert.doesNotMatch(JSON.stringify(denied.body),/channelFailureRecorded|InvoiceExportSuccess/);
+          }
+        }
         assert.equal(ok(await request(invoiceSuccessSettings)).enqueueFailures,1);
         const recoveryPath = csv + '/notice-recovery-sources/' + draft.batch.id;
         const {targets} = ok(await request(recoveryPath));
@@ -1309,6 +1324,9 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         assert.equal(ok(await request(confirmationStatus)).status.state,'Recorded');
         assert(!ok(await request(recoveryPath)).targets.some(target=>target.id===incomplete.eventId));
         assert.deepEqual((await pool.query('select * from invoice_export_notice_recipients where event_id=$1',[incomplete.eventId])).rows,beforeRecipients);
+        // Recovery resolves the current task without erasing the original enqueue failure.
+        assert.deepEqual(ok(await request(historyPath)).status,
+          {...incomplete,state:'Recorded',channelFailureRecorded:true});
         await assertInvoiceSuccessProjection(pool,confirmed.id,'BillingConfirmation',ids.manager.id);
         await assertInvoiceSuccessProjection(pool,result.artifact.id,'CsvArtifact',ids.manager.id);
         await assert.rejects(

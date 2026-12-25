@@ -1,3 +1,4 @@
+import {InvoiceNotificationCheck, type NoticeCheck} from './InvoiceNotificationCheck';
 import { formatNativeAmount } from '../lib/format';
 import {canAssignPurchaseOrder,type PoCommitment} from '../services/invoiceCsv';
 import { CancelCorrectionBatch, ReserveCredits, type BatchCommand } from './CorrectionBatchActions';
@@ -18,6 +19,7 @@ import {
   type InvoiceCsvSource,
   type InvoiceCsvArtifact,
   type InvoiceCsvOperation,
+  type InvoiceExportNoticeSource,
 } from '../services/invoiceCsv';
 import { canViewInvoiceWorkspace, invoiceDrafts, type InvoiceDraft } from '../services/invoiceDrafts';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
@@ -91,8 +93,8 @@ const InvoiceCsvEngagement = ({
     [verified, setVerified] = useState<Verified | null>(null),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
-    [lastRequestId, setLastRequestId] = useState(''),
-    [notificationStatus, setNotificationStatus] = useState('');
+    [noticeSource, setNoticeSource] = useState<InvoiceExportNoticeSource | null>(null),
+    [notificationStatus, setNotificationStatus] = useState<NoticeCheck>(null);
   const [credits,setCredits] = useState<IssuedCredit[]|null>(null);
   const [creditCursor,setCreditCursor] = useState<string|null>(null);
   const [evidence,setEvidence]=useState<CorrectionEvidence|null>(null);
@@ -120,8 +122,8 @@ const InvoiceCsvEngagement = ({
     setConfirmed(false);
     setReason('');
     setVerified(null);
-    setLastRequestId('');
-    setNotificationStatus('');
+    setNoticeSource(null);
+    setNotificationStatus(null);
   };
   const clear = (message: string) => {
     ++generation.current;
@@ -268,14 +270,19 @@ const InvoiceCsvEngagement = ({
     if (pending) return;
     void run(async (c) => {
       setPending(op);
-      setLastRequestId(op.requestId);
-      setNotificationStatus('');
+      setNoticeSource(null);
+      setNotificationStatus(null);
       try {
         const x = await invoiceCsv.run(op, c);
         if (!isRateContextCurrent(c)) return;
         setPending(null);
         setLoaded(false);
         setSource(null);
+        const receipt = x.artifact ?? x.failure;
+        if (receipt) setNoticeSource({
+          batchId: receipt.batchId, requestId: receipt.requestId, actorId: receipt.actorId,
+          activeRole: receipt.activeRole, failed: !x.artifact,
+        });
         if (x.artifact && x.bytes) {
           setVerified({ artifact: x.artifact, bytes: x.bytes });
           setNotice('The approved CSV artifact was accepted and verified.');
@@ -307,6 +314,11 @@ const InvoiceCsvEngagement = ({
         setPending(null);
         setLoaded(false);
         setSource(null);
+        const receipt = x.artifact ?? x.failure;
+        if (receipt) setNoticeSource({
+          batchId: receipt.batchId, requestId: receipt.requestId, actorId: receipt.actorId,
+          activeRole: receipt.activeRole, failed: !x.artifact,
+        });
         if (x.artifact && x.bytes) {
           setVerified({ artifact: x.artifact, bytes: x.bytes });
           setNotice('The original artifact receipt and bytes were confirmed.');
@@ -320,10 +332,15 @@ const InvoiceCsvEngagement = ({
     if (source?.artifactId)
       void run(async (c) => {
         setVerified(null);
+        setNoticeSource(null);
+        setNotificationStatus(null);
         try {
           const x = await invoiceCsv.retainedArtifact(source,c);
           if (!isRateContextCurrent(c)) return;
           setVerified(x);
+          const {actorId, activeRole, requestId, batchId} = x.artifact;
+          if (actorId === c.ownerIdentity[1] && activeRole === c.activeRole)
+            setNoticeSource({actorId, activeRole, requestId, batchId, failed:false});
           setNotice('The retained artifact bytes and checksum were verified.');
         } catch {
           if (isRateContextCurrent(c))
@@ -424,22 +441,11 @@ const InvoiceCsvEngagement = ({
     setTimeout(() => URL.revokeObjectURL(url), 0);
   };
   const checkNotification = () => {
-    if (lastRequestId)
+    if (noticeSource)
       void run(async (c) => {
-        setNotificationStatus('');
-        const x = await invoiceCsv.notificationStatus(lastRequestId, c);
-        const notification = {
-          Recorded: 'Notification event recorded.',
-          DeliveryIncomplete: 'Notification delivery needs recovery.',
-          EventUnavailable: 'Notification event needs recovery.',
-        }[x.state];
-        const alert = x.alertOutbox ? {
-          Pending: 'Operational alert is queued.',
-          Accepted: 'The operational receiver accepted the alert.',
-          Unconfirmed: 'The operational alert is awaiting receiver confirmation.',
-          RouteUnavailable: 'The configured alert route is unavailable.',
-        }[x.alertOutbox] : '';
-        setNotificationStatus(alert ? `${notification} ${alert}` : notification);
+        setNotificationStatus(null);
+        const result = await invoiceCsv.notificationStatus(noticeSource.requestId, c, noticeSource).catch(() => null);
+        if (isRateContextCurrent(c)) setNotificationStatus(result ?? 'unavailable');
       });
   };
   const canCreate = hasRatePermission('commercial.invoice_export.create');
@@ -499,12 +505,10 @@ const InvoiceCsvEngagement = ({
       </section>}
 
       {notice && !pendingCsv && <p role="status" className="rounded-lg border border-border-light bg-slate-50 p-3 text-heading">{notice}</p>}
-      {lastRequestId && !pending && (
-        <button type="button" disabled={busy} onClick={checkNotification}>
-          Check invoice notification status
-        </button>
+      {noticeSource && !pending && (
+        <InvoiceNotificationCheck receipt={noticeSource.failed ? 'failure' : 'export'} result={notificationStatus}
+          busy={busy} check={checkNotification} />
       )}
-      {notificationStatus && <p role="status" className="rounded-lg bg-slate-50 p-3">{notificationStatus}</p>}
       {reservationCheck && (
         <section aria-label="Verify provider reservation" className="rounded-xl border border-border-light p-4 space-y-3 [overflow-wrap:anywhere]">
           <h3 className="font-semibold">Verify provider reservation</h3>
