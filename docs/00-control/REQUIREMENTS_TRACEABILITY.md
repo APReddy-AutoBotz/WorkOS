@@ -160,7 +160,7 @@ WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting ret
 
 ## Submitted and approved work
 
-WOS-TIM-001/003/006/008 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#reviewing-a-saved-week) and [employee verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-submitted-and-approved-hours) cover a read-only summary and a full week of evidence. The [entry journey](../../tests/work-entry-browser-smoke.mjs) projects both locked states over real saved rows with and without enabled capture modes. The [role journey](../../tests/work-capture-role-journey-browser-smoke.mjs) exercises actual submission, exact hours, evidence links, rejection, correction and approval using separate synthetic sessions.
+WOS-TIM-001/003/006/008 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#reviewing-a-saved-week) and [employee verification](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-submitted-and-approved-hours) cover a read-only summary and a full week of evidence. The [entry journey](../../tests/work-entry-browser-smoke.mjs) projects both locked states over real saved rows with and without enabled capture modes. The [role journey](../../tests/work-capture-role-journey-browser-smoke.mjs) exercises actual submission, exact hours, evidence links, rejection, correction and approval using separate synthetic sessions. The [actual utilization journey](../../tests/actual-work-journey-browser-smoke.mjs) checks the corrected hours in Day and Week when approval promotes the current draft on its closing date.
 
 ## Data Quality read recovery
 
