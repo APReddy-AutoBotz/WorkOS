@@ -1507,6 +1507,49 @@ Under **External delivery event**, select **Invoice draft needs remediation**. A
 
 Inspect sanitized attempts in the event selector. Confirmed provider refusal follows bounded retry rules. Reconcile unconfirmed acceptance against the retained attempt before sending again. Disable the affected policies to stop external delivery. Keep the migration, assessments, required in-app receipts and attempt records. If an application rollback is needed, compare the image's migration manifest with the applied ledger and use a compatible image or a forward correction.
 
+### Monitor external notification queues
+
+Run `node server/delivery-health.mjs --channels` separately for each buyer database. The default command's `notificationFailures15m` covers only `notification_delivery_attempts`. A zero there can coincide with refused approval emails or an uncertain Teams send. The channel sample covers queued external deliveries across legal entities, including assembled digests. It excludes in-app receipts, policies, items awaiting digest assembly and failures before enqueue. Check the scoped **Approval completed** recovery counts separately.
+
+Use a dedicated monitoring identity with database CONNECT and schema USAGE. Have the buyer's database administrator approve and apply these column reads for the new command only, substituting the monitoring role. Keep the existing monitor unchanged until the new sample succeeds.
+
+```sql
+GRANT SELECT (status, next_attempt_at, attempt_count) ON
+  public.protected_approval_channel_deliveries,
+  public.work_period_channel_deliveries,
+  public.approval_stage_channel_deliveries,
+  public.assignment_notice_channel_deliveries,
+  public.commercial_prompt_channel_deliveries,
+  public.commercial_risk_channel_deliveries,
+  public.invoice_action_channel_deliveries,
+  public.approval_completion_channel_deliveries,
+  public.invoice_success_channel_deliveries,
+  public.legacy_notification_channel_deliveries,
+  public.informational_digest_deliveries
+TO delivery_monitor;
+GRANT SELECT (outcome, settled_at) ON
+  public.protected_approval_channel_attempts,
+  public.work_period_channel_attempts,
+  public.approval_stage_channel_attempts,
+  public.assignment_notice_channel_attempts,
+  public.commercial_prompt_channel_attempts,
+  public.commercial_risk_channel_attempts,
+  public.invoice_action_channel_attempts,
+  public.approval_completion_channel_attempts,
+  public.invoice_success_channel_attempts,
+  public.legacy_notification_channel_attempts,
+  public.informational_digest_attempts
+TO delivery_monitor;
+```
+
+Operations owns sampling and alerting. Record the database's `sampledAt` and compare each queue across consecutive samples, including after an isolated restore with workers stopped.
+
+- `pending` includes scheduled work. In approval completions and invoice successes, the scheduler reserves `next_attempt_at = 'infinity'` for daily digest items. Those source rows stay in place after delivery and are excluded from the backlog. Count the assembled delivery once under `digests`. Do not resend the source items.
+- `retrying` counts pending notices with previous attempts. `due` counts pending notices ready to send. These sets can overlap. If `oldestDueSeconds` rises or `sending` persists, check worker availability. Age is null when nothing is due.
+- `attempts15m.refused` and `attempts15m.unconfirmed` count attempts settled in the last 15 minutes, including refusals followed by successful retries. Windows overlap. A refusal can be a mock result. Check provider configuration and scoped history before escalating.
+- `failed` and `unconfirmed` count retained deliveries in those states. Alert on increases and reconcile the initial baseline with the notification operator. Check provider receipts before any resend. Acknowledging an incident does not clear history.
+- Treat exit 1 with `DELIVERY_HEALTH_UNAVAILABLE` as a missing sample. Check connectivity, statement timeouts, schema, column access and row filtering. Preserve row security. To roll back, stop this schedule and revoke only its added column reads. Keep approval records and attempts intact.
+
 ### External approval completion notices
 
 Apply migration 169 before starting the application. Under **External delivery event**, select **Approval completed**. A settings operator can publish localized plain-text Email and Teams policies for the current legal entity. Select Optional to send only to recipients who selected the channel. Each recipient can turn In-app, Email and Teams on or off independently. To turn off an external channel for new completion notices and suppress its outstanding attempts, publish a Disabled version. Policies apply prospectively.
