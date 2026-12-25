@@ -127,6 +127,7 @@ try {
   assert.deepEqual(errors, []);
   await verifyStartupRecovery(browser,origin,valid);
   await verifySessionRecovery(browser,origin,valid);
+  await verifyWorkspaceReturn(browser,origin,valid);
   await verifyUnavailablePage(browser,origin);
   await new Promise(resolve => server.close(resolve));
   // Use a fresh client connection to check the proxy after the upstream has closed.
@@ -182,6 +183,112 @@ async function verifyUnavailablePage(browser, origin) {
   assert.deepEqual(documents,[destination,destination,destination]);
   assert.deepEqual(unsafe,[]);
   await page.close();
+}
+
+async function verifyWorkspaceReturn(browser,origin,provider) {
+  const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
+  const unexpected = [];
+  const preview = crypto.randomUUID();
+  const key = 'sign-in-workspace';
+  for (const [entry,expected,alter] of [
+    ['/commercial-drafting?client=private#invoice','/commercial-drafting'],
+    ['/commercial-drafting?client=private#invoice','/commercial-drafting','retry'],
+    ['/approvals','/approvals','timeout'],
+    ['/timesheets','/','late-retry'],
+    ['/timesheets?teamsPreview='+preview,'/','retry-teams'],
+    ['/timesheets','/timesheets'], ['/timesheets/approval','/timesheets/approval'],
+    ['/reports/center','/reports/center'], ['/reports/data-quality','/reports/data-quality'],
+    ['/approvals','/approvals'],
+    ['/timesheets?teamsPreview='+preview,'/timesheets?teamsPreview='+preview],
+    ['/employees/private','/'], ['/login?returnTo=/commercial-drafting&workspace=reports','/'],
+    ['/approvals','/','expired'], ['/commercial-drafting','/','invalid'],
+  ]) {
+    const page = await browser.newPage({viewport:{width:375,height:820}});
+    let starts = 0;
+    const retry = ['retry', 'timeout', 'late-retry', 'retry-teams'].includes(alter);
+    const release = Promise.withResolvers();
+    if (alter === 'timeout') await page.clock.install();
+    page.on('pageerror',error=>unexpected.push(error.name));
+    await page.route('**/api/**',async route=>{
+      const url = new URL(route.request().url());
+      if (url.pathname === '/api/organization-setup/login-brand') return route.fulfill({json:{}});
+      if (url.pathname === '/api/health' || url.pathname === '/api/health/ready') return route.fulfill({json:ready});
+      if (url.pathname === '/api/auth/entra/config') return route.fulfill({json:provider});
+      if (url.pathname === '/api/auth/entra/start') {
+        starts++;
+        assert.equal(url.href,origin+'/api/auth/entra/start?returnTo=%2F');
+        return route.fulfill({status:302,headers:{Location:'/auth/entra/complete'}});
+      }
+      if (retry && starts === 1 && url.pathname === '/api/auth/me') {
+        if (alter === 'timeout') {
+          await release.promise;
+        }
+        return route.fulfill({status:503,json:{}});
+      }
+      if (starts && url.pathname === '/api/auth/me') return route.fulfill({json:{
+        id:'synthetic',username:'synthetic',roles:['Employee'],activeRole:'Employee',permissions:[],token:crypto.randomUUID(),
+      }});
+      if (starts && url.pathname === '/api/auth/organization-scopes') return route.fulfill({json:[]});
+      unexpected.push(url.pathname);
+      return route.abort();
+    });
+    await page.goto(origin+entry);
+    const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+    await enter.waitFor();
+    assert.equal(starts,0);
+    assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),key),null);
+    if (entry.startsWith('/commercial-drafting')) {
+      assert.equal(page.url(),origin+'/login');
+      await page.getByText(/continue to the requested workspace/).waitFor();
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    // Inspect the real click handler before the simulated identity round trip.
+    await enter.evaluate(link=>link.addEventListener('click',e=>e.preventDefault(),{once:true}));
+    await enter.press('Enter');
+    const hint = await page.evaluate(k=>sessionStorage.getItem(k),key);
+    if (entry.startsWith('/commercial-drafting')) {
+      assert.equal(JSON.parse(hint).workspace,'commercial');
+      assert.doesNotMatch(hint,/private|invoice|client|commercial-drafting/);
+    }
+    if (alter && !retry) await page.evaluate(({key,alter})=>sessionStorage.setItem(key,JSON.stringify({
+      expires: Date.now()+(alter==='expired'?-1:60000),workspace:alter==='expired'?'inbox':'//example.invalid',
+    })),{key,alter});
+    const target = origin+await enter.getAttribute('href');
+    if (alter === 'timeout') {
+      try {
+        await Promise.all([page.waitForRequest(origin+'/api/auth/me'), page.goto(target)]);
+        await page.clock.fastForward(13000);
+      } finally {
+        release.resolve();
+      }
+    } else {
+      await page.goto(target);
+    }
+    if (retry) {
+      await page.waitForURL(origin+'/login?error='+(alter === 'timeout' ? 'entra_session_timeout' : 'entra_session_failed'));
+      await enter.waitFor();
+      assert.equal(starts,1);
+      assert.ok(await page.evaluate(k=>!sessionStorage.getItem(k) && !sessionStorage.getItem('personal-teams-review'),key));
+      if (alter === 'late-retry') await page.clock.setFixedTime(new Date(JSON.parse(hint).expires + 1));
+      // Only an explicit second action starts sign-in. A retry cannot extend the deadline.
+      if (alter === 'retry') {
+        await enter.press('Enter');
+      } else {
+        await enter.evaluate(link=>link.addEventListener('click',event=>event.preventDefault(),{once:true}));
+        await enter.press('Enter');
+        const saved = await page.evaluate(k=>sessionStorage.getItem(k),key);
+        assert.equal(saved,alter === 'timeout' ? hint : null);
+        await page.goto(origin+await enter.getAttribute('href'));
+      }
+    }
+    await page.getByTestId('organization-scope-empty').waitFor();
+    assert.equal(starts,retry ? 2 : 1);
+    assert.equal(page.url(),origin+expected);
+    assert.ok(await page.evaluate(k=>!sessionStorage.getItem(k) && !localStorage.getItem(k) &&
+      !sessionStorage.getItem('personal-teams-review'),key));
+    await page.close();
+  }
+  assert.deepEqual(unexpected,[]);
 }
 
 async function verifySessionRecovery(browser,origin,provider) {

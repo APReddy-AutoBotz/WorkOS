@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {runMigrations} from '../server/migrate.mjs';
+import {readChannelHealth} from '../server/delivery-health.mjs';
 import {processApprovalCompletionQueueRecovery} from '../server/modules/notifications/protected-approval-channel-worker.mjs';
 import {enqueueApprovalNoticeChannels} from '../server/modules/notifications/protected-approval-channel-queue.mjs';
 import {expectedMigrationsFrom} from './support/expected-migrations.mjs';
@@ -241,6 +242,37 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     console.log('Final-only completion, prospective configuration, required-mode denial, scoped source, independent preferences, exact replay and isolated enqueue refusal passed.');
   });
 
+  // Sample a mix of delivery states, then restore the original queue for the worker.
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    const read = async () => (await readChannelHealth(client)).queues.approvalCompletions;
+    const {rows:queued} = await client.query(`update approval_completion_channel_deliveries
+      set status='Sending',next_attempt_at=null,attempt_count=1 where status='Pending' returning id`);
+    assert.equal(queued.length,4);
+    assert.equal((await read()).sending,4);
+    const [retry,uncertain,failedSend,future] = queued.map(row => row.id);
+    await client.query(`insert into approval_completion_channel_attempts
+      (delivery_id,attempt,provider,started_at,outcome,code,settled_at)
+      select id,attempt,'mock',stamp-interval '1 second',outcome,code,stamp from (values
+        ($1::uuid,1,'NotDelivered','PROVIDER_REJECTED',now()-interval '1 minute'),
+        ($2::uuid,1,'Unconfirmed','PROVIDER_UNCONFIRMED',now()),
+        ($3::uuid,1,'NotDelivered','PROVIDER_REJECTED',now()-interval '16 minutes'),
+        ($4::uuid,1,'NotDelivered','PROVIDER_REJECTED',now()+interval '1 hour')
+      ) sample(id,attempt,outcome,code,stamp)`,[retry,uncertain,failedSend,future]);
+    await client.query(`update approval_completion_channel_deliveries
+      set status=case id when $1 then 'Unconfirmed' else 'Failed' end where id in ($1,$2)`,[uncertain,failedSend]);
+    await client.query(`update approval_completion_channel_deliveries
+      set status='Pending', next_attempt_at=now()+interval '1 hour' where id in ($1,$2)`,[retry,future]);
+    assert.deepEqual(await read(),{pending:2,retrying:2,due:0,oldestDueSeconds:null,sending:0,
+      failed:1,unconfirmed:1,attempts15m:{refused:1,unconfirmed:1}});
+  } finally {
+    await client.query('rollback');
+    client.release();
+  }
+  const initial = (await readChannelHealth(pool)).queues.approvalCompletions;
+  assert.equal(initial.due,4);
+  assert.ok(initial.oldestDueSeconds >= 0 && initial.oldestDueSeconds !== null);
   await withCommercialApi({databaseUrl, identities:ids, runBackgroundWorkers:true}, async ({request}) => {
     const deadline = Date.now() + 65_000;
     let rows;
@@ -284,6 +316,10 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     assert.equal((await recoveryState(failureId)).attempts,2);
     const {attempts} = ok(await request(settings + '/attempts'));
     assert.equal(attempts.filter(item => item.outcome === 'Accepted').length,3);
+    assert.deepEqual((await readChannelHealth(pool)).queues.approvalCompletions,{
+      pending:0,retrying:0,due:0,oldestDueSeconds:null,sending:0,failed:0,unconfirmed:0,
+      attempts15m:{refused:0,unconfirmed:0},
+    });
     assert(!JSON.stringify(attempts).includes(privateReason));
     console.log('Email and Teams accepted exactly once with In-app disabled. Preference withdrawal and scope revocation suppressed dispatch.');
     console.log('Approval enqueue recovery passed populated upgrade, concurrent claim, backoff, scope isolation, exhaustion and exact delivery.');

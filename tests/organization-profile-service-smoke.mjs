@@ -426,6 +426,7 @@ for (const method of ['GET', 'PUT']) {
   await assert.rejects(method === 'GET' ? api.get(profilePath) : api.put(profilePath, expectedPutBody), error => error instanceof ApiClientError && error.status === 401);
   assert.equal(getToken(), null);
   assert.equal(getOrganizationScope(), null);
+  assert.equal(values.has(sessionKey), false, 'expired requests remove the old tab profile');
   assert.equal(window.location.href, '/login', `legacy ${method} retains global unauthorized navigation`);
 }
 

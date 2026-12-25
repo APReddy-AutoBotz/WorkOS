@@ -1080,6 +1080,28 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           const previousViewport = p.viewportSize();
           await p.setViewportSize({ width: 360, height: 740 });
           await sourceRegion.getByText(draft.batch.id, { exact: true }).waitFor();
+          const inspectTimeLine = async (container, line) => {
+            const list = container.getByRole('list', { name: 'Retained invoice lines' });
+            const row = list.getByRole('listitem');
+            assert.equal(await row.count(), 1);
+            assert.equal(await row.locator('time').innerText(), line.evidence.workDate);
+            assert.equal(await row.locator('time').getAttribute('datetime'), line.evidence.workDate);
+            // The single retained line can have more trailing zeroes than the control total.
+            assert.equal(line.amount.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''), source.batch.total);
+            await row.getByText(line.currency + ' ' + source.batch.total, { exact: true }).waitFor();
+            const references = row.getByText('Line ' + line.sequence + ' references', { exact: true });
+            const event = row.getByText(new RegExp(line.eventId));
+            assert.equal(await event.isVisible(), false);
+            await references.press('Enter');
+            await event.waitFor();
+            const visible = await row.innerText();
+            for (const id of [line.itemId, line.snapshotId, line.evidence.entryId]) assert.ok(visible.includes(id));
+            assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth));
+            await references.press('Enter');
+            assert.equal(await event.isVisible(), false);
+          };
+          await inspectTimeLine(sourceRegion, source.batch.lines[0]);
+          assert.ok(await ui.evaluate(el => el.scrollWidth <= el.clientWidth), 'review controls fit the panel');
           assert.ok(await draftForm.evaluate(node => node.scrollWidth <= node.clientWidth &&
             node.getBoundingClientRect().right <= window.innerWidth), 'draft controls and evidence fit a narrow screen');
           await p.setViewportSize(previousViewport);
@@ -1787,6 +1809,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await page.setViewportSize({ width: 375, height: 720 });
               await openReview.click();
               await decisionDialog.getByRole('button', { name: 'Confirm rejection' }).waitFor();
+              await decisionDialog.getByText(/· Reject batch$/).waitFor();
               await decisionDialog.getByText('Synthetic disputed amount').waitFor();
               assert(await decisionDialog.evaluate(el => {
                 const bounds = el.getBoundingClientRect();
@@ -1806,12 +1829,23 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await a.getByLabel('Invoice approval decision reason').fill('Synthetic stage');
               w = wait(page, approvalRoute + '/instances/' + review.id + '/decisions', 'POST');
               await a.getByRole('button', { name: 'Review invoice decision' }).click();
-              await decisionDialog.getByText(inspected.approval.currency + ' ' + inspected.approval.total, { exact: true }).waitFor();
+              await decisionDialog.getByText(/· Approve stage$/).waitFor();
+              const totalText = inspected.approval.currency + ' ' + inspected.approval.total;
+              await decisionDialog.getByText(totalText, { exact: true }).and(decisionDialog.locator('p')).waitFor();
               await decisionDialog.getByText('Synthetic stage', { exact: true }).waitFor();
               await decisionDialog.getByText(new RegExp(delegated.id)).waitFor();
               await decisionDialog.getByText(new RegExp(review.id)).waitFor();
               await decisionDialog.getByText(/Inspect batch lines/).click();
-              await decisionDialog.getByText(new RegExp(inspected.batch.lines[0].eventId)).waitFor();
+              await inspectTimeLine(decisionDialog, inspected.batch.lines[0]);
+              const references = decisionDialog.getByText('Batch references', { exact: true });
+              const lineage = decisionDialog.getByText('Retained lineage ' + review.lineageHash, { exact: true });
+              assert.equal(await lineage.isVisible(), false);
+              await references.press('Enter');
+              await lineage.waitFor();
+              await decisionDialog.getByText('Batch ' + inspected.batch.id, { exact: true }).waitFor();
+              await references.press('Enter');
+              assert.equal(await lineage.isVisible(), false);
+              assert.ok(await references.evaluate(el => document.activeElement === el));
               assert.equal(decisionPosts, 0);
               await decisionDialog.getByRole('button', { name: 'Confirm approval' }).click();
               const decided = await body(w, 201);

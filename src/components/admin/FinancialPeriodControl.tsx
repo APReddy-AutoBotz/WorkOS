@@ -41,12 +41,12 @@ const transitions = {
   lock: {
     label: 'Financially lock period',
     target: 'Financially Locked',
-    impact: 'New valuations are blocked. An authorized reviewer can reopen the period for valuation.',
+    impact: 'Locking stops work entry, approval decisions and new valuations for this period. Reopening requires separate permission.',
   },
   reopen: {
     label: 'Reopen for financial valuation',
     target: 'Approval Closed',
-    impact: 'Reopening permits valuation of approved work. Submissions and approval decisions stay closed.',
+    impact: 'This removes only the selected financial lock. Work entry and approval decisions stay closed.',
   },
   close: {
     label: 'Permanently close period',
@@ -55,6 +55,15 @@ const transitions = {
   },
 } as const;
 type Transition = keyof typeof transitions;
+
+// Only describe the inspected date. The server checks current coverage for each operation.
+function valuationBlockers(periods: z.infer<typeof period>[], reopeningId?: string) {
+  const reasons = periods
+    .filter(p => p.id !== reopeningId && ['Planned', 'Financially Locked', 'Closed'].includes(p.status))
+    .map(p => `${p.frequency} ${p.code} (${p.status})`);
+  if (!periods.some(p => p.frequency === 'Weekly')) reasons.unshift('No weekly period');
+  return reasons;
+}
 
 export type PeriodDeparture = 'reason' | 'review' | 'pending' | 'verification' | null;
 
@@ -114,6 +123,8 @@ export function FinancialPeriodControl({ onDepartureChange }: {
   }, [departure, onDepartureChange]);
 
   const reopen = current?.status === 'Financially Locked';
+  const blockers = data ? valuationBlockers(data.periods) : [];
+  const remaining = data && reopen ? valuationBlockers(data.periods, selected) : [];
   const canAct =
     current &&
     (reopen
@@ -192,6 +203,7 @@ export function FinancialPeriodControl({ onDepartureChange }: {
           result.organizationId !== c.scope.organizationId ||
           result.legalEntityId !== c.scope.legalEntityId ||
           new Set(result.periods.map((p) => p.id)).size !== result.periods.length ||
+          new Set(result.periods.map((p) => p.frequency)).size !== result.periods.length ||
           result.periods.some((p) => p.startsOn > date || p.endsOn < date)
         )
           throw new Error();
@@ -295,6 +307,22 @@ export function FinancialPeriodControl({ onDepartureChange }: {
               </select>
             </label>
           ))}
+        {data && (
+          <div role="note" aria-label="Valuation checks" aria-live="polite"
+            className="w-full space-y-1 rounded-lg bg-bg-secondary p-3 text-sm [overflow-wrap:anywhere]">
+            {blockers.length > 0 ? (
+              <>
+                <p className="font-semibold text-primary-strong">Valuation blocked on {date}</p>
+                <ul className="list-disc pl-5">
+                  {blockers.map(reason => <li key={reason}>{reason}</li>)}
+                </ul>
+              </>
+            ) : (
+              <p className="font-semibold text-heading">No period blocks valuation on {date}</p>
+            )}
+            <p>Based on this inspection. The server rechecks all periods for each work date.</p>
+          </div>
+        )}
         {current && (
           <p className="w-full rounded-lg bg-bg-secondary p-3 text-sm font-semibold text-heading">
             {current.name} · {current.startsOn} through {current.endsOn} · {current.status} · revision{' '}
@@ -303,9 +331,6 @@ export function FinancialPeriodControl({ onDepartureChange }: {
         )}
         {(canAct || canClose) && (
           <>
-            {reopen && canAct && (
-              <p className="w-full text-sm">{transitions.reopen.impact}</p>
-            )}
             <label className="w-full">
               Financial transition reason{' '}
               <input value={reason} maxLength={1000} onChange={(e) => {
@@ -338,6 +363,15 @@ export function FinancialPeriodControl({ onDepartureChange }: {
           <h3 id="period-review-title" className="text-lg">{transitions[review].label}</h3>
           <p id="period-impact" className={review === 'close' ? 'font-semibold text-red-800' : ''}>
             {transitions[review].impact}
+            {review === 'reopen' && (
+              <span className="mt-2 block [overflow-wrap:anywhere]">
+                {remaining.length > 0 ? (
+                  <strong className="text-primary-strong">
+                    Based on this inspection, valuation would still be blocked on {date}. {remaining.join(' · ')}
+                  </strong>
+                ) : 'The server checks weekly coverage and all other periods again at valuation.'}
+              </span>
+            )}
           </p>
           <dl className="space-y-3 rounded-xl bg-bg-secondary p-4">
             <div><dt>Organization / legal entity</dt><dd>{data.organizationId} / {data.legalEntityId}</dd></div>
