@@ -16,6 +16,10 @@ WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](
 
 WOS-TIM-001, WOS-TIM-008 and WOS-NFR-UX-001/002. The [correction flow](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#submission-and-correction) keeps the reviewer's reason and the week's dates together. The [employee and approver journey](../../tests/work-capture-role-journey-browser-smoke.mjs) covers keyboard navigation, empty days, invalid hidden hours, focus and correction history. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-returned-work-week).
 
+## Identify time entries during invoice review
+
+WOS-INV-002/003/005/006 and WOS-NFR-UX-001/002. [Invoice review lines](../../src/components/InvoiceReviewLines.tsx) show retained work dates, line numbers, amounts and keyboard-accessible references. The [approval journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) checks the draft and confirmation dialog before a decision is sent. See [review actions](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-invoice-review-actions).
+
 ## Recheck milestone eligibility on every statement
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).
@@ -27,6 +31,10 @@ WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/B
 ## Invoice owner selection
 
 WOS-IAM-005, WOS-INV-002 and WOS-NFR-UX-001/002/005. [Scoped account discovery](../../server/modules/invoice-drafts/owner-choices.mjs) feeds the [invoice owner picker](../../src/components/InvoiceOwnerPicker.tsx). The [owner journey](../../tests/support/invoice-owner-journey.mjs) checks permissions, visibility, paging and keyboard selection. See [selecting a batch owner](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#select-a-batch-owner).
+
+## Invoice confirmation on narrow screens
+
+WOS-INV-005, WOS-IAM-005 and WOS-NFR-UX-001/002. The [review dialog](../../src/components/InvoiceReviewActions.tsx) presents amounts before batch identifiers and keeps the acting and delegated roles visible. The [approval journey](../../tests/invoice-batch-approval-journey-browser-smoke.mjs) checks reference disclosure, keyboard focus and write counts.
 
 ## Continue after a confirmed invoice change
 
