@@ -2357,6 +2357,12 @@ Open the candidate version, select **Inspect approved reviews**, then expand **A
 
 For an adopted rate conflict, inspect the two candidate version IDs shown at the shared priority. These are examples if more than two versions tie. Review the effective dates and approval evidence before adopting a corrected higher-priority version through the normal approval process.
 
+### Recover the T&M approved-unbilled register
+
+Select **Load approved-unbilled register** again after a failed read, including a failure on a later page. This starts at the first page. Discard any earlier amounts or partial lists. Only a successful response can establish that there are no visible items. If billing access changed, verify the active account, role, organization and legal entity before reloading. Recheck current access with an administrator if the denial persists.
+
+An access denial on the register also clears the engagement and portfolio reconciliation results. If a report is denied first, the register clears as a precaution. Reload the register separately. You may still have register access if only your reporting permissions changed. After access is restored, select the engagement again and reload the reports. Register reads issue no billing decisions. If a separate write is still awaiting confirmation, use **Read original billing receipt** before taking further action. Never resubmit a billing decision to refresh the register.
+
 ### T&M billing review cancellation
 
 After a billing stage changes, reload the engagement, inspect the current review and enter a new reason if cancellation is still intended. API clients send the inspected expectedSequence. Older callers omitting it can cancel at sequence zero or replay their original accepted command. Deploy the API before the web client and roll both back together if needed.

@@ -132,13 +132,16 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
   }, []);
+  const clearReports = useCallback(() => {
+    clear();
+    setEngagement('');
+    setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+  }, [clear]);
   const reportFailure = (run: number, error: unknown, fallback: string) => {
     if (generation.current !== run) return;
     if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) {
-      // The two reports share authority. A refusal on either makes both results unsafe to retain.
-      clear();
-      setEngagement('');
-      setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+      clearReports();
+      if (error.status !== 404) window.dispatchEvent(new Event('workos:billing-report-access-denied'));
       return;
     }
     setMessage(fallback);
@@ -156,6 +159,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     const check = () => {
       if (current.current && !isRateContextCurrent(current.current)) clear();
     };
+    window.addEventListener('workos:billing-register-access-denied', clearReports);
     window.addEventListener('workos:organization-scope-switch-requested', clear);
     window.addEventListener('workos:organization-scope-changed', clear);
     window.addEventListener('focus', check);
@@ -163,12 +167,13 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     return () => {
       generation.current++;
       current.current = null;
+      window.removeEventListener('workos:billing-register-access-denied', clearReports);
       window.removeEventListener('workos:organization-scope-switch-requested', clear);
       window.removeEventListener('workos:organization-scope-changed', clear);
       window.removeEventListener('focus', check);
       window.removeEventListener('storage', check);
     };
-  }, [clear]);
+  }, [clear, clearReports]);
   const allowed = canViewInvoiceWorkspace('export');
   const loadPortfolio = async (agingAfter?: string) => {
     const context = reportContext();

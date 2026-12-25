@@ -119,13 +119,12 @@ const TmBillingEngagement = ({
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState('');
   const [register, setRegister] = useState<
-      Array<Awaited<ReturnType<typeof tmBillingEligibility.register>>['items'][number]>
-    >([]),
-    [registerNext, setRegisterNext] = useState<string | null>(null),
-    [registerLoaded, setRegisterLoaded] = useState(false);
+    Pick<Awaited<ReturnType<typeof tmBillingEligibility.register>>, 'items' | 'nextAfter'> | null
+  >(null);
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
+    registerRead = useRef<RateContext | null>(null),
     context = useRef<RateContext | null>(null);
   useEffect(() => {
     onLockChange(busy || !!pending);
@@ -164,9 +163,8 @@ const TmBillingEngagement = ({
     setPolicyReason('');
     setPending(null);
     setBusy(false);
-    setRegister([]);
-    setRegisterNext(null);
-    setRegisterLoaded(false);
+    registerRead.current = null;
+    setRegister(null);
     setNotice(message);
   };
   useEffect(() => {
@@ -175,6 +173,15 @@ const TmBillingEngagement = ({
     const check = () => {
       if (context.current && !isRateContextCurrent(context.current)) block();
     };
+    const reportDenied = () => {
+      // Reports require additional permissions. Discard the shared read, never a pending write receipt.
+      if (!registerRead.current) return;
+      if (registerRead.current === context.current)
+        setNotice('Register cleared. Check your access and reload the register.');
+      registerRead.current = null;
+      setRegister(null);
+    };
+    window.addEventListener('workos:billing-report-access-denied', reportDenied);
     window.addEventListener('workos:organization-scope-switch-requested', block);
     window.addEventListener('workos:organization-scope-changed', block);
     window.addEventListener('focus', check);
@@ -182,13 +189,14 @@ const TmBillingEngagement = ({
     return () => {
       mounted.current = false;
       ++generation.current;
+      window.removeEventListener('workos:billing-report-access-denied', reportDenied);
       window.removeEventListener('workos:organization-scope-switch-requested', block);
       window.removeEventListener('workos:organization-scope-changed', block);
       window.removeEventListener('focus', check);
       window.removeEventListener('storage', check);
     };
   }, [engagementId]);
-  const run = async (fn: (c: RateContext) => Promise<void>) => {
+  const run = async (fn: (c: RateContext) => Promise<void>, onFailure?: (error: unknown) => void) => {
     if (inFlight.current) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
@@ -206,11 +214,14 @@ const TmBillingEngagement = ({
     setNotice('');
     try {
       await fn(c);
-    } catch {
-      if (mounted.current && generation.current === n)
-        setNotice(
-          'The operation could not be confirmed. Read its original receipt if offered; otherwise reload.',
-        );
+    } catch (error) {
+      if (mounted.current && generation.current === n) {
+        if (onFailure) onFailure(error);
+        else
+          setNotice(
+            'The operation could not be confirmed. Read its original receipt if offered; otherwise reload.',
+          );
+      }
     } finally {
       if (mounted.current && generation.current === n) {
         inFlight.current = false;
@@ -270,16 +281,37 @@ const TmBillingEngagement = ({
       setInspected({ approval: x.approval, source: x.source });
     });
   };
-  const loadRegister = (after?: string) =>
-    void run(async (c) => {
-      const x = await tmBillingEligibility.register(c, after);
-      setRegister((old) => (after ? [...old, ...x.items] : x.items));
-      setRegisterNext(x.nextAfter);
-      setRegisterLoaded(true);
-    });
+  const loadRegister = (append = false) =>
+    void run(
+      async (c) => {
+        const previous = append ? register : null;
+        registerRead.current = c;
+        setRegister(null);
+        setNotice('Loading the approved-unbilled register…');
+        const page = await tmBillingEligibility.register(c, previous?.nextAfter ?? undefined);
+        if (registerRead.current !== c) return;
+        const items = previous ? [...previous.items, ...page.items] : page.items;
+        setRegister({ items, nextAfter: page.nextAfter });
+        setNotice('');
+      },
+      (error) => {
+        if (!registerRead.current) return;
+        registerRead.current = null;
+        if (error instanceof ApiClientError && [401, 403].includes(error.status)) {
+          clear('Billing access changed. Check your role and organization before reloading the register.');
+          window.dispatchEvent(new Event('workos:billing-register-access-denied'));
+          return;
+        }
+        setNotice(
+          'Could not load the approved-unbilled register. Reload the register to start from the first page.',
+        );
+      },
+    );
   const perform = (op: TmBillingOperation) => {
     if (pending) return;
     void run(async (c) => {
+      registerRead.current = null;
+      setRegister(null);
       setPending(op);
       try {
         await tmBillingEligibility.run(op, engagementId, c);
@@ -422,14 +454,14 @@ const TmBillingEngagement = ({
           </button>
         </div>
       )}
-      {registerLoaded && (
+      {register && (
         <section aria-label="Approved-unbilled register">
           <h3>Approved-unbilled register</h3>
-          {register.length === 0 ? (
+          {register.items.length === 0 ? (
             <p>No visible available items.</p>
           ) : (
             <ul>
-              {register.map((x) => (
+              {register.items.map((x) => (
                 <li key={x.id}>
                   {x.currency} {x.amount} · eligible {x.eligibleOn} · event {x.eventId} · snapshot{' '}
                   {x.snapshotId} · client {x.clientId} · contract {x.contractId} · engagement {x.engagementId}
@@ -437,8 +469,8 @@ const TmBillingEngagement = ({
               ))}
             </ul>
           )}
-          {registerNext && (
-            <button type="button" disabled={busy || !!pending} onClick={() => loadRegister(registerNext)}>
+          {register.nextAfter && (
+            <button type="button" disabled={busy || !!pending} onClick={() => loadRegister(true)}>
               More approved-unbilled items
             </button>
           )}
