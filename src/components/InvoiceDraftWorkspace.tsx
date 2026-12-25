@@ -1,8 +1,10 @@
 import { formatNativeAmount } from '../lib/format';
+import { termTitle } from '../config/terminology';
 import { milestoneInvoiceItemMatches } from '../../shared/milestone-invoice-source.mjs';
 import { milestoneBilling } from '../services/milestoneBilling';
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceDraft, invoiceItemMatches } from '../../shared/invoice-batch-draft.mjs';
+import { InvoiceTimeItemPicker } from './InvoiceTimeItemPicker';
 import { InvoiceCancellationReview } from './InvoiceCancellationReview';
 import { InvoiceOwnerPicker, type InvoiceOwner } from './InvoiceOwnerPicker';
 import { ApiClientError } from '../services/apiClient';
@@ -45,6 +47,19 @@ function lineLabel(line: InvoiceDraftLine) {
       return 'Accepted milestone';
   }
 }
+function batchDefinition(d: InvoiceDraft) {
+  const {clientId, contractId, engagementId, currency, periodStart, periodEnd, periodBasis, ownerUserId, ownerRole} = d;
+  return {clientId, contractId, engagementId, currency, periodStart, periodEnd, periodBasis, ownerUserId, ownerRole};
+}
+
+function matchesDraft(draft: InvoiceDraft, item: RegisterItem) {
+  return invoiceItemMatches(batchDefinition(draft), {
+    itemId: item.id, itemVersion: item.version, clientId: item.clientId, contractId: item.contractId,
+    engagementId: item.engagementId, currency: item.currency, workDate: item.evidence.workDate,
+    eligibleOn: item.eligibleOn, amount: item.amount, current: true,
+  });
+}
+
 const choiceKey=(choice:Choice)=>choice.sourceType==='MANAGED_SERVICE_PERIOD'?'period:'+choice.id:choice.id;
 const isContractCharge=(source?:string)=>source==='MANAGED_SERVICE_PERIOD' || source==='MANAGED_SERVICE_UNIT' || source==='RETAINER_PERIOD' || source==='FIXED_FEE_INSTALLMENT';
 async function availableCharges(batch:InvoiceDraft,context:RateContext|null,after?:string) {
@@ -371,7 +386,9 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     canPrepare = hasRatePermission('commercial.invoice_drafts.prepare'),
     canCancel = hasRatePermission('commercial.invoice_drafts.cancel'),
     choice = choices.find((x) => choiceKey(x) === engagementId),
-    chosen = register.find((x) => x.id === itemId),
+    timeBatch = detail && !detail.batch.sourceType ? detail.batch : null,
+    matchingItems = timeBatch ? register.filter(item => matchesDraft(timeBatch, item)) : [],
+    chosen = matchingItems.find((x) => x.id === itemId),
     chosenMilestone = itemId.startsWith('milestone:')
       ? milestones.find((x) => x.id === itemId.slice(10))
       : undefined;
@@ -414,18 +431,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
       !detail.batch.ownerCurrent
     )
       return;
-    const d = detail.batch,
-      definition = {
-        clientId: d.clientId,
-        contractId: d.contractId,
-        engagementId: d.engagementId,
-        currency: d.currency,
-        periodStart: d.periodStart,
-        periodEnd: d.periodEnd,
-        periodBasis: d.periodBasis,
-        ownerUserId: d.ownerUserId,
-        ownerRole: d.ownerRole,
-      };
+    const d = detail.batch;
     if (isContractCharge(d.sourceType)) {
       const selected=chargeItems.find(item=>item.value===itemId);
       if (!selected) return;
@@ -437,7 +443,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
       if (
         !chosenMilestone ||
         !milestoneEnabled ||
-        !milestoneInvoiceItemMatches(definition, {
+        !milestoneInvoiceItemMatches(batchDefinition(d), {
           sourceType: 'MILESTONE_ACCEPTANCE',
           itemId: chosenMilestone.id,
           itemVersion: chosenMilestone.version,
@@ -466,20 +472,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
       });
       return;
     }
-    if (!chosen) return;
-    const item = {
-      itemId: chosen.id,
-      itemVersion: chosen.version,
-      clientId: chosen.clientId,
-      contractId: chosen.contractId,
-      engagementId: chosen.engagementId,
-      currency: chosen.currency,
-      workDate: chosen.evidence.workDate,
-      eligibleOn: chosen.eligibleOn,
-      amount: chosen.amount,
-      current: true,
-    };
-    if (!invoiceItemMatches(definition, item)) return;
+    if (!chosen || !matchesDraft(d, chosen)) return;
     perform({
       type: 'line',
       batchId: d.id,
@@ -724,9 +717,11 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                     ))}
                   </ul>
                   {canPrepare && detail.batch.state === 'Draft' && detail.batch.ownerCurrent && (
-                    <fieldset disabled={busy || !!pending} className="billing-review space-y-3 rounded-xl border border-border-light bg-white p-4">
+                    <fieldset disabled={busy || !!pending} className="@container billing-review space-y-3 rounded-xl border border-border-light bg-white p-4">
                       <legend className="px-1">Reserve a whole approved-unbilled item</legend>
-                      <label className="block">
+                      {timeBatch ? (
+                        <InvoiceTimeItemPicker items={matchingItems} value={itemId} change={resetItem}/>
+                      ) : <label className="block">
                         Available item
                         <select
                           aria-label="Available invoice item"
@@ -736,19 +731,18 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                           <option value="">Choose an item</option>
                           {isContractCharge(detail.batch.sourceType)
                             ? chargeItems.map(x=><option key={x.id} value={x.value}>{x.label}</option>)
-                            : detail.batch.sourceType === 'MILESTONE_ACCEPTANCE'
-                            ? milestones.map((x) => (
+                            : milestones.map((x) => (
                                 <option key={x.id} value={'milestone:' + x.id}>
                                   {x.currency} {formatNativeAmount(x.currency, x.amount)} · {x.evidence.milestoneId} · {x.engagementId}
                                 </option>
-                              ))
-                            : register.map((x) => (
-                                <option key={x.id} value={x.id}>
-                                  {x.currency} {formatNativeAmount(x.currency, x.amount)} · {x.id} · {x.engagementId}
-                                </option>
                               ))}
                         </select>
-                      </label>
+                      </label>}
+                      {timeBatch && !matchingItems.length && (
+                        <p role="status">{registerNext
+                          ? 'No matching items loaded yet. Choose More available items to check the next page.'
+                          : 'No available time entries match this draft and its period.'}</p>
+                      )}
                       {isContractCharge(detail.batch.sourceType)
                         ? chargeNext && <button type="button" onClick={()=>void run('more', async c=>{
                           const page=await availableCharges(detail.batch,c,chargeNext);
@@ -766,11 +760,19 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                             </button>
                           )}
                       {chosen && (
-                        <p>
-                          Item {chosen.id} version {chosen.version} · event {chosen.eventId} · work{' '}
-                          {chosen.evidence.submissionId} · snapshot {chosen.snapshotId} · {chosen.currency}{' '}
-                          {formatNativeAmount(chosen.currency, chosen.amount)}.
-                        </p>
+                        <div key={chosen.id} className="rounded-lg bg-bg-secondary px-3">
+                          <div role="status" className="hidden @min-[40rem]:flex flex-wrap items-center justify-between gap-2 pt-3">
+                            <strong className="text-heading">Work date {chosen.evidence.workDate}</strong>
+                            <span>Eligible {chosen.eligibleOn}</span>
+                            <strong className="text-primary tabular-nums">{chosen.currency} {formatNativeAmount(chosen.currency, chosen.amount)}</strong>
+                          </div>
+                          <details className="text-sm">
+                            <summary className="cursor-pointer py-2 font-semibold">Item references</summary>
+                            <p>Item {chosen.id} version {chosen.version} · Event {chosen.eventId}</p>
+                            <p>{termTitle('project')} {chosen.evidence.projectId} · Work entry {chosen.evidence.entryId}</p>
+                            <p>Submission {chosen.evidence.submissionId} · Snapshot {chosen.snapshotId}</p>
+                          </details>
+                        </div>
                       )}
                       {chosenMilestone && (
                         <p>
