@@ -136,6 +136,10 @@ WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [bound
 
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [production sign-in screen](../../src/pages/ProductionLogin.tsx) rechecks both readiness and the identity configuration after a transient gateway failure. The [compiled browser scenarios](../../tests/production-frontend-browser.mjs) cover retry exhaustion, keyboard recovery, narrow screens, late responses, invalid callbacks and absence of automatic authentication.
 
+## Managed-service margin review
+
+WOS-RPT-003/007, WOS-IAM-005 and WOS-NFR-UX-001/002. The [margin portfolio](../../src/pages/MarginPortfolio.tsx) requests fresh results in both directions. The [browser journey](../../tests/support/margin-portfolio-journey.mjs) checks three pages, full coverage, denied access, keyboard focus on Retry in both directions, keyboard navigation and compact rows. See [margin review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-managed-service-margin-pages).
+
 ## Portfolio review
 
 WOS-RPT-001 and WOS-NFR-UX-001/002. The [dashboard journey](../../tests/buyer-data-reconciliation-journey-browser-smoke.mjs) checks the scoped zero count, dated staffing context, data quality link and regional plan. [Staffing checks](../../tests/support/dashboard-staffing.mjs) cover exceptions and unavailable data. [Navigation checks](../../tests/support/workspace-shell.mjs) verify desktop account visibility, drawer identity and sign-out access.

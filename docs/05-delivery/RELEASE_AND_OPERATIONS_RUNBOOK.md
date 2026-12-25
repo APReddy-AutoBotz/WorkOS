@@ -3132,7 +3132,11 @@ Select precision and rounding, enter a reason and retain the base-currency margi
 
 To suspend new conversion writes while preserving reading access, withdraw the managed-service margin recording grant from the affected role. Retain migration 241, the native month versions, the dated rate settings, and the conversion and audit ledgers for historical inspection.
 
+### Review managed-service margin pages
+
 In the managed-service margin portfolio, select the month and choose Show organization-base currency. Inspect the retained conversion and rate revision beside each engagement. The coverage figures span every visible engagement, including rows on later pages. Resolve missing native months, missing conversions or incomplete source evidence to see totals. Each retained base currency has its own total, and thresholds continue to use native margins.
+
+Use a protected copy with over 100 visible engagements. Verify the same coverage on all three pages with the data held constant. Revoke margin access before returning from the third page. Verify the figures disappear and focus moves to Retry previous engagements. Restore access, press Enter without moving focus and compare the second page with the original records. Repeat the refusal in the forward direction and check Retry next engagements. If you move focus outside the report during a request, it should stay there on refusal. A change to any filter must clear the retry and page history. On narrow screens use Space to switch between compact rows and tables. Roll back by restoring the earlier frontend and restarting the inspection from page one.
 
 ## Refreshing lifecycle records after drafting
 
