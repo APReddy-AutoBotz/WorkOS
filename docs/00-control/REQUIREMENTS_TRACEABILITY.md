@@ -276,6 +276,10 @@ WOS-07, WOS-INT-004, WOS-OPS-006 and WOS-NFR-OBS-003/006. [Delivery monitoring t
 
 WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-AutoBotz/WorkOS/issues/9) · [Stored source coverage](../../server/modules/commercial-drafting/risk-routing-check.mjs) · [Operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-the-full-stored-inventory). The [monitoring regression](../../tests/delivery-health-postgres.mjs) checks restricted roles, filtered data, invalid input and empty scope. The [managed-service case](../../tests/service-effort-reconciliation-postgres-smoke.mjs) contrasts a successful selected check with an omitted source that lacks a policy. The [shared delivery assertions](../../tests/support/check-risk-routing.mjs) exercise lost and restored access for all four source types.
 
+## Offline delivery comparison
+
+WOS-08, WOS-OPS-005/006, WOS-INT-002 and WOS-NFR-REL-008. The [recovery command](../../server/delivery-recovery.mjs) checks the restored channel ledgers against independent source evidence before API startup. [PostgreSQL checks](../../tests/delivery-recovery-postgres.mjs) cover changed records with matching counts, unsettled work, partial reads and invalid input. The [daily digest journey](../../tests/support/informational-digest-test.mjs) also checks parked approval and invoice rows before assembly and after delivery. [Operator reconciliation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-channel-deliveries) still requires independent provider history.
+
 ## Recovered delivery signals
 
 WOS-08, WOS-INT-004, WOS-OPS-005/006 and WOS-NFR-REL-007/008, WOS-NFR-OBS-003/006. [Restricted-reader tests](../../tests/delivery-health-postgres.mjs) and [restored signals](../../tests/support/recovered-delivery-signals.mjs) exercise both failure visibility and recovery. [Procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-restored-delivery-monitoring).

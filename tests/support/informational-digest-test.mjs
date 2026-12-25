@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readChannelHealth} from '../../server/delivery-health.mjs';
+import {captureDeliveryRecovery} from '../../server/delivery-recovery.mjs';
 import {assembleInformationalDigest} from '../../server/modules/notifications/informational-digest-queue.mjs';
 import {commercialFixture as f, withCommercialApi} from './commercial-drafting-test.mjs';
 import {configureInvoiceSuccessChannels,invoiceSuccessEventKey,invoiceSuccessSettings} from './invoice-success-channel-test.mjs';
@@ -119,7 +120,17 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
   assert(retained.filter(r=>r.account_id===ids.manager.id).every(r=>r.channel_decision==='SuppressedPreference'));
   assert.equal(await transact(pool,assembleInformationalDigest),false);
 
+  const outstanding = async () => {
+    const client = await pool.connect();
+    try {
+      return (await captureDeliveryRecovery(client)).unsettledDeliveries;
+    } finally {
+      client.release();
+    }
+  };
   await assertBacklog(1, 0, 0);
+  const unbundled = await outstanding();
+  assert(unbundled >= 5, 'One immediate delivery and four parked items still need reconciliation');
   await moveItemsIntoDueWindow(pool,ids);
   const tryMember = (wrongScope, position) => transact(pool,async client=>{
     const {rows:[item]} = await client.query("select * from informational_digest_items where ledger='ApprovalCompletion' limit 1");
@@ -144,6 +155,7 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
     group by b.id,b.channel order by b.channel`);
   assert.deepEqual(bundles.map(b=>[b.channel,b.members]),[['Email',2],['Teams',2]]);
   await assertBacklog(1, 2, 0);
+  assert.equal(await outstanding(),unbundled + 2,'Both new bundles are also pending');
 
   // Remove one channel preference after scheduling without changing Email.
   await withCommercialApi({databaseUrl,identities:ids},async({request})=>{
@@ -191,6 +203,9 @@ export async function assertInformationalDigestDispatch(pool,databaseUrl,ids,res
 
   assert.equal(await transact(pool,assembleInformationalDigest),false,'Restart cannot re-bundle assigned items');
   await assertBacklog(0, 0, 1);
+  // The immediate delivery, Email bundle and its two parked items settled.
+  // The unconfirmed Teams bundle and both of its source rows remain on hold.
+  assert.equal(await outstanding(),unbundled + 2 - 4);
   assert.equal((await pool.query('select 1 from informational_digest_members')).rowCount,4);
   assert.equal((await pool.query('select 1 from informational_digest_attempt_items')).rowCount,6);
   const {rows:workerEvidence}=await pool.query(`
