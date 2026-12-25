@@ -451,6 +451,12 @@ The verifier checks the pinned commit, raw parent list, common source tree, ZIP 
 
 The commercial build adds migrations 142–242. Rehearse a restore and upgrade with the target lock settings. A local PostgreSQL 16 replay with 20 connections and 400 KB shared buffers ran out of lock memory (53200). The replay used 100 connections and 128 MB with 64 locks per transaction after that failure. Check capacity on the target. Stop writes after failures, inspect the ledger and reconcile receipts before retrying. Restore a matching backup and compatible image for an incompatible schema. Never run an older migrator on an upgraded database. See [connection sizing and rehearsal settings](#verify-postgresql-connection-capacity).
 
+### Reconcile a migration after an interruption
+
+The runner reports each new `Applied migration` only after PostgreSQL confirms the whole transaction. An `already applied` line describes an existing ledger entry. A stopped process or lost connection can leave the outcome unknown even if no success lines appeared.
+
+Keep writes paused and compare the installed migration IDs and checksums with the intended build using its verification mode. If the ledger still matches the previous release, investigate the failure before retrying the approved migration command. If it matches the new build, verify readiness, permissions and business totals before reopening access. For any other result, keep the service offline and investigate the discrepancy. Do not edit the ledger or start an older server against the upgraded schema.
+
 ### Reconcile invoice reservations
 
 Run [the aggregate check](../../scripts/reconcile-invoice-occupancy.sql) against an isolated, fully migrated restore under a read-only operations account with visibility over every invoice record. Use a trusted search path. The check is for the deployment operator and has no application endpoint.

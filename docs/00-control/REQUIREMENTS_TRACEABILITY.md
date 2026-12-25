@@ -1128,6 +1128,10 @@ WOS-OPS-005 and WOS-NFR-REL-006/008 have a CI rehearsal in `tests/postgres-resto
 
 The WOS approval, invoice and integration requirement families are clarified by WOS-00F. PR-009 owns generic approval finality, stable conflicts and authorization evidence; PR-012 owns invoice-batch cancellation/replacement, reversal/supersession, occupancy and export evidence; PR-013 owns bounded server-side recipient resolution, atomic all-or-nothing protected event/in-app recipient and reason-mapping persistence, zero-partial-state negatives, corrected exactly-once retry, downstream external-channel isolation, delivery idempotency and event exclusivity. Historical PR #1 evidence remains distinct from active PR #14 evidence. PR #12 remains blocked while the merged baseline is under corrective hold and until the complete five-part WOS-01A dependency law is satisfied.
 
+## Report committed migrations
+
+WOS-OPS-003, WOS-NFR-DPL-004/007 and WOS-NFR-OBS-005. The [migration runner](../../server/migration-runner.mjs) reports newly applied IDs after PostgreSQL confirms the batch commit. The [PostgreSQL test](../../tests/migration-runner-smoke.mjs) checks concurrent runners, statement failure and a deferred constraint failure at commit. See [migration recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-a-migration-after-an-interruption).
+
 ## WOS-03A — PR-005 CI, migrations and production profiles (merged)
 
 WOS-NFR-RELSE-001/002 require both database and browser jobs on a full verification run. The release package is built after the jobs succeed. The final gate checks the separate results for scope selection, database, browser and deployment. [Release runbook](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#ci-for-progress-updates)
