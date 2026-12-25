@@ -1137,7 +1137,7 @@ Migration 082a and the session-policy and production-identity suites cover deplo
 
 ## Access records at the recovery cutoff
 
-WOS-08 / PR-015, WOS-OPS-005 and WOS-NFR-REL-006/008. The [read-only comparison](../../server/access-recovery.mjs) checks the application access inventory before reopening a restored deployment. The [archive rehearsal](../../tests/access-recovery-postgres.mjs) compares earlier and current copies, including equal-count changes, filtered sources and invalid references. Follow the [cutoff procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-access-records) alongside independent access, privilege and session checks.
+WOS-08 / PR-015, WOS-OPS-005 and WOS-NFR-REL-006/008. The [read-only comparison](../../server/access-recovery.mjs) checks the application access inventory before reopening a restored deployment. The [archive rehearsal](../../tests/access-recovery-postgres.mjs) compares earlier and current copies, including a Teams link disabled after backup, employment dates, reviewer link history, equal-count changes, filtered sources and invalid references. Follow the [cutoff procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-access-records) alongside independent access, privilege and session checks.
 
 ## WOS-00F corrective traceability
 

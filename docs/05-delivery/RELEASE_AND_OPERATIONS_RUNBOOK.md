@@ -1392,7 +1392,7 @@ Use the matching release and dedicated recovery operator on both sides. Keep the
 
 | Area | Records compared |
 |---|---|
-| Accounts | Account and worker identifiers, status, worker binding, password-change flag, reporting manager, director qualification fields (designation and department), primary director, entity and identity links. Passwords and employee notes are excluded. |
+| Accounts | Account and worker identifiers, status, worker binding, password-change flag, reporting manager, director qualification fields (designation and department), primary director, employment dates, entity, identity provider links, Teams bindings (employee, tenant, user, status and provenance) and reviewer link generations. Passwords, Teams sign-in names and employee notes are excluded. |
 | Roles | Roles, account assignments and Entra group mappings |
 | Scopes | Organizations, legal entities, user scopes, directors, worker mappings and audit grants |
 | Permissions | Definitions, role permissions, personal grants, change history and module release decisions |

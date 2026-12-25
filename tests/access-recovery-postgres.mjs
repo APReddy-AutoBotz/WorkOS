@@ -37,6 +37,8 @@ await withCommercialDatabase(async source => {
     select lpad(i::text,64,'0'),$1,'Employee',now()+interval '1 hour' from generate_series(1,513) i`, [reader.id]);
   await pool.query(`insert into identity_provider_links(employee_id,provider_subject)
     values ($1,'synthetic-linked-subject')`, [f.ownerId]);
+  await pool.query(`insert into teams_user_links(employee_id,teams_user_id,teams_tenant_id)
+    values ($1,'synthetic-linked-subject','synthetic-tenant')`, [f.ownerId]);
   await pool.query(`insert into entra_group_role_mappings(group_id,group_name,role_name)
     values ('synthetic-group','Recovery team','Employee')`);
   await pool.query(`insert into user_permission_grants(user_id,permission_key)
@@ -62,19 +64,31 @@ await withCommercialDatabase(async source => {
   let latest;
   await verifyRestoredArchive(source, 'Access before withdrawal', async older => {
     compare(older, before);
+    // A withdrawal in the application alone must hold an older restore.
+    await pool.query("update teams_user_links set status='Disabled' where employee_id=$1", [f.ownerId]);
+    const afterTeamsWithdrawal = run(source, ['--capture']);
+    compare(older, afterTeamsWithdrawal, ['accounts']);
+    compare(source, afterTeamsWithdrawal);
     // No count changes in any of these five areas.
     await pool.query("update identity_provider_links set status='Disabled' where employee_id=$1", [f.ownerId]);
     await pool.query("update entra_group_role_mappings set active=false where group_id='synthetic-group'");
     await pool.query('update user_organization_scopes set active=false where user_id=$1', [denied.id]);
     await pool.query('update user_permission_grants set user_id=$1 where user_id=$2', [manager.id, denied.id]);
     await pool.query("update approval_delegations set status='Inactive' where delegator_id=$1", [f.ownerId]);
-    compare(source, before, groups.slice(0,5));
+    compare(source, afterTeamsWithdrawal, groups.slice(0,5));
     await pool.query("select public.revoke_account_sessions($1,0,'Synthetic recovery withdrawal')", [reader.id]);
     latest = run(source, ['--capture']);
     compare(older, latest, groups);
   });
   await verifyRestoredArchive(source, 'Access after withdrawal', async current => {
     compare(current, latest);
+    // Eligibility dates alone can change access even with active accounts.
+    for (const [field, day] of [['joining_date','current_date + 1'], ['exit_date','current_date - 1']]) {
+      await current.pool.query(`update employees set ${field}=${day} where id=$1`, [f.ownerId]);
+      compare(current, latest, ['accounts']);
+      await current.pool.query(`update employees set ${field}=null where id=$1`, [f.ownerId]);
+      compare(current, latest);
+    }
     const director = async () => (await current.pool.query(
       `select ${qualifiedDirectorSql('e')} is not null as qualifies from employees e where e.id=$1`, [f.ownerId])).rows[0].qualifies;
     assert.equal(await director(), false);
@@ -89,6 +103,10 @@ await withCommercialDatabase(async source => {
     compare(current, latest);
     await current.pool.query("update users set status='Inactive' where id=$1", [reader.id]);
     compare(current, latest, ['accounts']);
+    const inactive = run(current, ['--capture']);
+    await current.pool.query(`insert into invoice_reviewer_link_changes(account_id,generation)
+      select $1, coalesce(max(generation),0)+1 from invoice_reviewer_link_changes where account_id=$1`, [reader.id]);
+    compare(current, inactive, ['accounts']);
   });
 
   const client = await pool.connect();
@@ -112,12 +130,20 @@ await withCommercialDatabase(async source => {
       await client.query(`grant select (id,employee_id,employee_record_id,entra_object_id,status,must_change_password)
         on public.users to ${readerRole}`);
       await client.query(`grant select (id,employee_id,organization_id,legal_entity_id,entra_object_id,status,
-        designation,department,reporting_manager_id,primary_country_director_id) on public.employees to ${readerRole}`);
+        joining_date,exit_date,designation,department,reporting_manager_id,primary_country_director_id) on public.employees to ${readerRole}`);
+      await client.query(`grant select (id,employee_id,teams_user_id,teams_tenant_id,status,provenance_reference)
+        on public.teams_user_links to ${readerRole}`);
+      await client.query('grant select on public.invoice_reviewer_link_changes to ' + readerRole);
       await client.query('set role ' + readerRole);
       await assert.rejects(client.query('select password_hash from public.users limit 0'), {code:'42501'});
       await assert.rejects(client.query('select notes from public.employees limit 0'), {code:'42501'});
       assert.ok(JSON.stringify(await captureAccessRecovery(client)) === latest);
       await client.query('reset role');
+      await client.query('revoke select (status) on public.teams_user_links from ' + readerRole);
+      await client.query('set role ' + readerRole);
+      await assert.rejects(captureAccessRecovery(client), {code:'42501'});
+      await client.query('reset role');
+      await client.query('grant select (status) on public.teams_user_links to ' + readerRole);
       await client.query('alter table user_permission_grants enable row level security');
       await client.query('set role ' + readerRole);
       await assert.rejects(captureAccessRecovery(client), /Incomplete access evidence/);

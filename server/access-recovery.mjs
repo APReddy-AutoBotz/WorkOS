@@ -10,7 +10,7 @@ import {verifyLedger} from './migration-runner.mjs';
 // Version the inventory and encoding together. Only fixed identifiers are used.
 // Exclude password material, employee notes, login transactions and provider tokens.
 const inventory = {
-  accounts: ['users', 'employees', 'identity_provider_links'],
+  accounts: ['users', 'employees', 'identity_provider_links', 'teams_user_links', 'invoice_reviewer_link_changes'],
   roles: ['roles', 'user_roles', 'entra_group_role_mappings'],
   scopes: ['organizations', 'legal_entities', 'user_organization_scopes',
     'country_directors', 'employee_country_director_map', 'organization_audit_grants'],
@@ -24,7 +24,8 @@ const inventory = {
 };
 const projections = {
   users: 'id, employee_id, employee_record_id, entra_object_id, status, must_change_password',
-  employees: 'id, employee_id, organization_id, legal_entity_id, entra_object_id, status, designation, department, reporting_manager_id, primary_country_director_id',
+  teams_user_links: 'id, employee_id, teams_user_id, teams_tenant_id, status, provenance_reference',
+  employees: 'id, employee_id, organization_id, legal_entity_id, entra_object_id, status, joining_date, exit_date, designation, department, reporting_manager_id, primary_country_director_id',
 };
 const groups = Object.keys(inventory);
 const format = 'access-recovery/1';
