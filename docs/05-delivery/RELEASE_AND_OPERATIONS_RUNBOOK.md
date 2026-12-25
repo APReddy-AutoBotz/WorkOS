@@ -1544,7 +1544,8 @@ TO delivery_monitor;
 
 Operations owns sampling and alerting. Record the database's `sampledAt` and compare each queue across consecutive samples, including after an isolated restore with workers stopped.
 
-- `pending` includes scheduled work. `retrying` counts pending notices with previous attempts. `due` counts pending notices ready to send. These sets can overlap. If `oldestDueSeconds` rises or `sending` persists, check worker availability. Age is null when nothing is due.
+- `pending` includes scheduled work. In approval completions and invoice successes, the scheduler reserves `next_attempt_at = 'infinity'` for daily digest items. Those source rows stay in place after delivery and are excluded from the backlog. Count the assembled delivery once under `digests`. Do not resend the source items.
+- `retrying` counts pending notices with previous attempts. `due` counts pending notices ready to send. These sets can overlap. If `oldestDueSeconds` rises or `sending` persists, check worker availability. Age is null when nothing is due.
 - `attempts15m.refused` and `attempts15m.unconfirmed` count attempts settled in the last 15 minutes, including refusals followed by successful retries. Windows overlap. A refusal can be a mock result. Check provider configuration and scoped history before escalating.
 - `failed` and `unconfirmed` count retained deliveries in those states. Alert on increases and reconcile the initial baseline with the notification operator. Check provider receipts before any resend. Acknowledging an incident does not clear history.
 - Treat exit 1 with `DELIVERY_HEALTH_UNAVAILABLE` as a missing sample. Check connectivity, statement timeouts, schema, column access and row filtering. Preserve row security. To roll back, stop this schedule and revoke only its added column reads. Keep approval records and attempts intact.

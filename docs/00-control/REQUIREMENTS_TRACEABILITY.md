@@ -1083,6 +1083,8 @@ Owner Gate D approval:
 
 ## WOS-OPS-006 and WOS-NFR-OBS-003/006 notification monitoring
 
+The [digest journey](../../tests/support/informational-digest-test.mjs) checks that daily approval and invoice items never inflate the immediate backlog. Run `node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest` with disposable PostgreSQL to verify assembly, refusal, retry, acceptance and an uncertain delivery.
+
 `server/delivery-health.mjs --channels` samples eleven external queues independently of the existing delivery counters. The release runbook covers column access, alert ownership, reconciliation and rollback. `tests/delivery-health-postgres.mjs` checks the CLI, restricted reads and row filtering on all inputs. `tests/approval-completion-channel-postgres-smoke.mjs` checks pending, delayed, uncertain, failed and drained queues plus the settlement window alongside WOS-INT-003/005 replay and failure isolation. Buyer alert configuration and live provider acceptance remain separate release checks.
 
 ## WOS-OPS-006 and WOS-NFR-OBS-001/003/006 HTTP monitoring

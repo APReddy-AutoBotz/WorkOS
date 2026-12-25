@@ -63,6 +63,9 @@ const channelQueues = [
 ];
 
 export async function readChannelHealth(db) {
+  // Migration 171 parks daily items in these two source queues indefinitely.
+  // Only their assembled bundle can be sent. Keep finite scheduled retries.
+  const digestSources = new Set(['approvalCompletions', 'invoiceSuccesses']);
   const counts = channelQueues.map(([name, prefix]) => `
     select '${name}' as source, json_build_object(
       'pending', count(*) filter (where status = 'Pending'),
@@ -83,6 +86,7 @@ export async function readChannelHealth(db) {
       or pg_catalog.row_security_active('public.${prefix}_attempts')) as filtered
     from public.${prefix}_deliveries
     where status in ('Pending', 'Sending', 'Failed', 'Unconfirmed')
+      ${digestSources.has(name) ? "and not (status = 'Pending' and next_attempt_at = 'infinity'::timestamptz)" : ''}
   `).join(' union all ');
   const {rows} = await db.query(`
     select json_build_object('sampledAt', statement_timestamp(),
