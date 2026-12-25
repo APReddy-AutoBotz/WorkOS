@@ -106,14 +106,15 @@ export function WorklogEntries(p:Props) {
     const saved = row.sourceIdentityRecorded?.[day];
     const more = row.remarks[day] || row.workReferences?.[day] || row.evidenceUrls?.[day];
     const valid = row.workType !== 'Project Work' || onDate(p.projects,row.projectId,p.catalogs[day].date).length;
-    return <div className="flex min-w-0 flex-wrap items-center gap-1 py-1">
+    const action = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border-light px-1 hover:bg-bg-secondary';
+    return <div className={'flex min-w-0 flex-wrap items-center py-1 '+(daily?'gap-2':'gap-1')}>
       <input className="entry-control w-[5rem] flex-1 px-1 text-center font-semibold tabular-nums read-only:bg-bg-secondary"
         aria-label={name+' hours for '+labels[day]} inputMode="decimal" value={p.drafts[id] ?? hours} onFocus={event=>event.currentTarget.select()}
         readOnly={!p.editable || !!saved} onChange={event=>p.change(row.id,day,event.target.value)}/>
       {p.editable && <button aria-label={'Details for '+name+' on '+labels[day]} title={more || 'Edit details'}
-        className={'min-h-10 px-1 '+(more?'text-primary-strong':'text-body')}
+        className={action+(daily?'':' @min-[64rem]:min-w-8')+(more?' bg-primary-soft text-primary-strong':' text-body')}
         onClick={event=>p.details(event.currentTarget,row.id,day)}><MessageSquare size={16}/></button>}
-      {daily && p.editable && !saved && <button className="min-h-10 px-1" aria-label={(removing===id?'Confirm removal of ':'Remove ')+name}
+      {daily && p.editable && !saved && <button className={action} aria-label={(removing===id?'Confirm removal of ':'Remove ')+name}
         onClick={()=>{if (removing===id) {p.remove(row.id,day);setRemoving(undefined);} else setRemoving(id);}}>
         {removing===id?'Confirm removal':<Trash2 size={15}/>}</button>}
       {!valid && <small className="w-full">Check assignment in detailed editor.</small>}
@@ -172,7 +173,7 @@ export function WorklogEntries(p:Props) {
         <div className="min-w-0 flex-[1_1_12rem]">{title(c)}</div>
         <div className="min-w-0 flex-[1_1_14rem] whitespace-pre-wrap">{c.row.remarks[c.day]}
           <span className="block text-xs">{c.row.workReferences?.[c.day]}</span></div>
-        <div className="w-44 max-w-full">{cell(c)}</div>
+        <div className="w-48 max-w-full">{cell(c)}</div>
       </div>) :
       <div>
         <table aria-label="Weekly entries" className="worklog-week w-full table-fixed text-left tabular-nums [overflow-wrap:anywhere]">

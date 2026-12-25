@@ -2011,6 +2011,8 @@ WOS-06 / PR-010, WOS-COM-001/002, WOS-IAM-003/005/010 and WOS-NFR-SEC-004/005, W
 
 ## Client-configured Day and Week entries
 
+WOS-TIM-001 and WOS-NFR-UX-001/002. The [work entry journey](../../tests/work-entry-browser-smoke.mjs) checks the size, separation and clickable area of the details and removal controls at four widths. [Verify weekly work entry](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-work-entry) covers confirmation and the compact weekly layout.
+
 WOS-TIM-001 and WOS-NFR-UX-001/002. The [daily selector](../../src/components/WorklogEntries.tsx) stacks narrow dates consistently. The [employee browser journey](../../tests/work-entry-browser-smoke.mjs) checks alignment, full decimal hours and overflow at six widths. It also distinguishes billing requests and repeated visits in accessible control names and checks removal of just one visit.
 
 WOS-TIM-001, WOS-TIM-006 and WOS-NFR-UX-001/002. [Concurrent worklog saves](../../tests/work-entry-browser-smoke.mjs) verify that a confirmed version conflict in the [compact editor](../../src/components/WorklogEntries.tsx) preserves a read-only local week until explicit discard. The newer server draft survives, and denied access cannot open the review.
