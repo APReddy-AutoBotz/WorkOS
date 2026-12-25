@@ -1123,7 +1123,7 @@ Migration 082a and the session-policy and production-identity suites cover deplo
 
 WOS-OPS-005 and WOS-NFR-REL-006/008 have a CI rehearsal in `tests/postgres-restore-rehearsal.mjs`. It compares every public table across a real archive restore, replays the migration runner and verifies commercial reads, scoped denials and an audited write. Buyer backup custody and measured recovery objectives require deployment evidence.
 
-WOS-OPS-005/010, WOS-NFR-REL-008 and WOS-NFR-SEC-003/004 — The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) distinguishes matching contract evidence from current access. The older archive retains a withdrawn grant and predates a logout. The later restore preserves both changes and denies the former reader. [Reconcile recovered access](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-recovered-access) covers the separate buyer checks before cutover.
+WOS-OPS-005/010, WOS-NFR-REL-008 and WOS-NFR-SEC-003/004 — The [restore rehearsal](../../tests/postgres-restore-rehearsal.mjs) distinguishes matching contract evidence from current access. The older archive retains a withdrawn grant and predates a logout. The later restore must reject the exact logged-out session with HTTP 401 and SESSION_REVOKED, and deny a fresh session for the same reader with HTTP 403. [Reconcile recovered access](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-recovered-access) covers the separate buyer checks before cutover.
 
 ## WOS-02 organization and setup foundation traceability
 
