@@ -1133,6 +1133,47 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await ui.getByRole('alert').filter({ hasText: '1,000 characters' }).waitFor();
           await approvalReason.fill('Synthetic review');
           assert.equal(await submitDraft.isEnabled(), true);
+          // A refusal ends this attempt. Only a new inspection can authorize the next one.
+          const reloadReviews = ui.getByRole('button', { name: 'Load invoice batches and reviews' });
+          const receiptButton = ui.getByRole('button', { name: 'Read original invoice approval receipt' });
+          await p.setViewportSize({ width: 360, height: 740 });
+          for (const [status, code, message] of [
+            [403, 'INVOICE_APPROVAL_AUTHORITY', 'check the review route and reporting lines'],
+            [409, 'INVOICE_APPROVAL_CONTEXT', 'Check your account, role and organization'],
+            [409, 'INVOICE_APPROVAL_SOURCE', 'inspect the lines and total again'],
+            [409, 'INVOICE_APPROVAL_POLICY', 'check the effective policy'],
+            [409, 'INVOICE_APPROVAL_STALE', 'The review stage changed'],
+            [409, 'INVOICE_APPROVAL_KEY', 'verify what was recorded'],
+            [409, 'INVOICE_APPROVAL_CONFLICT', 'conflicted with the current records'],
+            [400, 'INVOICE_APPROVAL_INVALID', 'check your selections and reason'],
+            [422, 'INVALID', 'Some details were invalid'],
+          ]) {
+            await p.route('**' + approvalRoute + '/requests', intercepted =>
+              intercepted.fulfill({ status, json: { error: { code, message: 'Private fixture detail' } } }),
+            { times: 1 });
+            await submitDraft.press('Enter');
+            const guidance = ui.getByRole('alert').filter({ hasText: message });
+            await guidance.waitFor();
+            await p.waitForFunction(el => el === document.activeElement, await guidance.elementHandle());
+            assert.ok(await guidance.evaluate(el => el.scrollWidth <= el.clientWidth));
+            assert.ok(!(await ui.innerText()).includes('Private fixture detail'));
+            assert.equal(await receiptButton.count(), 0);
+            assert.equal(await submitDraft.count(), 0);
+            assert.equal(await sourceRegion.count(), 0);
+            await p.keyboard.press('Tab');
+            assert.ok(await reloadReviews.evaluate(el => el === document.activeElement));
+            await reloadReviews.press('Enter');
+            await ui.getByLabel('Invoice approval Draft').selectOption(draft.batch.id);
+            assert.equal(await guidance.count(), 0);
+            await inspectDraft.click();
+            await sourceRegion.waitFor();
+            assert.equal(await lineageCheck.isChecked(), false);
+            assert.equal(await submitDraft.isDisabled(), true);
+            await lineageCheck.check();
+            await reviewPolicy.selectOption(policy.id);
+            await approvalReason.fill('Synthetic review');
+          }
+          await p.setViewportSize(previousViewport);
           let accepted, notify;
           const done = new Promise((resolve) => {
             notify = resolve;
@@ -1152,6 +1193,16 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await done;
           let review = accepted.approval;
           await ui.getByText(/may still be in flight/).waitFor();
+          // A failed receipt read cannot turn an unconfirmed write into a fresh submission.
+          await p.route('**' + approvalRoute + '/receipts/request/' + review.requestId,
+            intercepted => intercepted.fulfill({ status: 403, json: { code: 'INVOICE_APPROVAL_AUTHORITY' } }),
+            { times: 1 });
+          const deniedRead = wait(p, approvalRoute + '/receipts/request/' + review.requestId);
+          await receiptButton.click();
+          assert.equal((await deniedRead).status(), 403);
+          await ui.getByText(/may still be in flight/).waitFor();
+          assert.equal(await reloadReviews.isDisabled(), true);
+          assert.equal(await ui.getByText('Invoice review action refused').count(), 0);
           w = wait(p, approvalRoute + '/receipts/request/' + review.requestId);
           await ui.getByRole('button', { name: 'Read original invoice approval receipt' }).click();
           assert.equal((await body(w)).approval.id, review.id);
