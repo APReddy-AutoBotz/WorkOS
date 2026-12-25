@@ -154,6 +154,8 @@ Portfolio readers may request `summary=true` on the existing GET. Derive gross c
 
 Show confirmed item counts from the confirmation control independently of reservation. Suppress the summary and expand evidence when reconciliation has exceptions. Preserve compact and wide controls, register states, rate evidence, scope checks and the independent export permission. Show a single eligibility date once or both endpoints for a range. Label the snapshot time in UTC and retain its original value. Describe the minimum audit reason on both export fields.
 
+For each source and native currency, label the net as covering all register items. Before all items are confirmed, show the amount of any manual confirmation and any available register amounts alongside the summary without requiring disclosure. Read each from its own scoped server row. Keep available charges and credits separate when supplied separately. An occupied item may already be confirmed. Never subtract occupied amounts to infer confirmation, availability or payment.
+
 ## Scope and exports
 
 Server-side permission and organization/entity scope apply before aggregation and drilldown. Report export uses the same scoped query, records filters/as-of/version, output hash/reference and audit event. Cost/margin columns require separate permissions.

@@ -74,6 +74,10 @@ With more than 25 matches, use **Rows per page** and the page buttons. Check the
 
 For an authorized export, reconcile the CSV against all current matches for the selected issue type across pages. Account for changes since the displayed snapshot. Reverting the frontend restores the prior page size without changing report data, scope or export records.
 
+## Check partial billing visibility
+
+Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with isolated PostgreSQL and Chromium against the built frontend. Use a period with some confirmed entries and some available entries. Before opening the details, compare the native amounts with the matching confirmation control and available register rows. Net covers all register items. No payment status is implied. On a control exception the summary must disappear and the details must open. Restore the preceding frontend bundle for rollback. No API, permission or database changes are needed.
+
 ## Portfolio controls on narrow screens
 
 Deploy the API before the frontend. Older readers omit the optional summary parameter. Roll back the frontend first if necessary. No migration or grant is required.
