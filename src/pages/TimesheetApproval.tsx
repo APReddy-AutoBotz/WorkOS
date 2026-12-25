@@ -691,7 +691,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
                           </div>
                           <span className="max-w-[45%] shrink-0 text-sm font-semibold tabular-nums text-heading">{formatHours(entry.hours)}</span>
                         </div>
-                        <WorkCategory value={entry.categoryReference} code={entry.categoryCode}/><WorkSourceIdentity value={entry.sourceIdentity}/>
+                        <WorkCategory value={entry.categoryReference} code={entry.categoryCode} readOnly/><WorkSourceIdentity value={entry.sourceIdentity}/>
                         {entry.remark && (
                           <div className="mt-2 bg-slate-50 p-3 rounded-lg border border-slate-100 italic">
                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-body">"{entry.remark}"</p>

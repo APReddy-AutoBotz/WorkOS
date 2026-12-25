@@ -134,6 +134,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await worker.getByText('Week details',{exact:true}).click();
    const item=worker.locator('details article').filter({hasText:original});
    await item.getByText('Reference: TASK-ROLE-1',{exact:true}).waitFor();
+   await item.getByText('No category recorded',{exact:true}).waitFor();
    const evidence=item.getByRole('link',{name:'Open evidence'});
    assert.equal(await evidence.getAttribute('href'),'https://example.test/evidence/original?version=1#note');
    assert.equal(await evidence.getAttribute('rel'),'noopener noreferrer');
@@ -148,7 +149,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const submittedState=await workSnapshot(pool);assert.equal((await request(`/api/timesheets/${headerId}/status`,{method:'PATCH',identity:identities.reader,body:{status:'Approved'}})).status,403);assert.deepEqual(await workSnapshot(pool),submittedState);
    const immutable=async()=>{const current=await raw(headerId),attempt={...workerWrites.at(-1),expected_write_token:current.write_token,status:'Draft'};const prior=await workSnapshot(pool),result=await request('/api/timesheets',{method:'POST',identity:identities.reader,body:attempt});assert.equal(result.status,409);assert.equal(result.body.code,'WORK_HISTORY_IMMUTABLE');assert.deepEqual(await workSnapshot(pool),prior);};await immutable();
    const selectReview=async()=>{await approver.goto(`${baseUrl}/tests/fixtures/work-submission-history.html`);await approver.getByRole('button',{name:'Review work',exact:true}).click();const line=approver.locator('tbody tr').filter({hasText:friday});await line.waitFor();await line.click();};
-   await selectReview();await approver.getByRole('button',{name:'Request changes',exact:true}).click();await approver.getByRole('button',{name:'Send Back',exact:true}).click();await approver.getByText('A rejection reason is required before sending this timesheet back.',{exact:true}).waitFor();assert.deepEqual(await workSnapshot(pool),submittedState);await approver.getByLabel('Rejection reason',{exact:true}).fill(reason);await mutate(approver,'Send Back',`/api/timesheets/${headerId}/status`,'PATCH');
+   await selectReview();
+   await approver.getByText('No category recorded',{exact:true}).first().waitFor();
+   await approver.getByRole('button',{name:'Request changes',exact:true}).click();await approver.getByRole('button',{name:'Send Back',exact:true}).click();await approver.getByText('A rejection reason is required before sending this timesheet back.',{exact:true}).waitFor();assert.deepEqual(await workSnapshot(pool),submittedState);await approver.getByLabel('Rejection reason',{exact:true}).fill(reason);await mutate(approver,'Send Back',`/api/timesheets/${headerId}/status`,'PATCH');
    await worker.getByRole('button',{name:'Reload work',exact:true}).click();await ready(worker);await worker.getByText(`"${reason}"`,{exact:true}).waitFor();
    const correction = worker.getByRole('region',{name:'Returned for correction'});
    const monday = correction.getByRole('button',{name:/Monday .*Entry 1/});
@@ -226,6 +229,11 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await selectReview();await mutate(approver,'Approve',`/api/timesheets/${headerId}/status`,'PATCH');assert.deepEqual(await snapshots(),two);await immutable();
    const decisions=(await pool.query('select w.sequence,d.status,d.reason,d.actor_id from work_submission_decisions d join work_submission_evidence w on w.id=d.submission_id where w.timesheet_id=$1 order by w.sequence',[headerId])).rows;assert.deepEqual(decisions.map(d=>[d.sequence,d.status,d.actor_id]),[[1,'Rejected',identities.manager.id],[2,'Approved',identities.manager.id]]);assert.equal(decisions[0].reason,reason);
    await worker.getByRole('button',{name:'Reload work',exact:true}).click();await worker.getByText('This week is approved. Hours are read-only.',{exact:true}).waitFor();const history=worker.getByRole('region',{name:'Retained work history',exact:true});await history.getByRole('button',{name:'Load retained history',exact:true}).click();await history.getByRole('article',{name:'Retained submission 1',exact:true}).waitFor();await history.getByText(`Comment: ${original}`,{exact:true}).waitFor();await history.getByText(`Comment: ${corrected}`,{exact:true}).waitFor();await history.getByText(new RegExp('Reason: '+reason)).waitFor();await history.getByRole('article',{name:'Retained submission 2',exact:true}).getByText(/^Approved /).waitFor();assert.equal(await worker.getByRole('button',{name:'Submit for Approval',exact:true}).count(),0);
+   for (const sequence of [1,2]) {
+     const submission=history.getByRole('article',{name:'Retained submission '+sequence,exact:true});
+     await submission.getByText('No category recorded',{exact:true}).waitFor();
+     assert.doesNotMatch(await submission.innerText(),/save and reload|legacy \/ unmapped/i);
+   }
    const accepted=await workSnapshot(pool),future={...workerWrites.at(-1),week_ending:futureFriday,expected_write_token:null,entries:[{...workerWrites.at(-1).entries[0],work_date:addUtcDays(today,1)}]};const denied=await request('/api/timesheets',{method:'POST',identity:identities.reader,body:future});assert([400,422].includes(denied.status),JSON.stringify(denied.body));assert.deepEqual(await workSnapshot(pool),accepted);
    assert.deepEqual((await pool.query('select to_jsonb(t) value from timesheet_entries t where id=$1',[f.workId])).rows,legacyBefore);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.equal(await worker.evaluate(()=>window.syntheticRoleExecuted),undefined);assert.equal(await approver.evaluate(()=>window.syntheticRoleExecuted),undefined);assert.deepEqual(workerWrites.map(w=>w.status),['Draft','Submitted','Submitted']);await workerContext.close();await approverContext.close();
   }finally{await browser?.close();await fixtureServer.close();}
