@@ -161,7 +161,16 @@ export async function verifyPortfolioBaseCurrency({pool, apiRequest, executive, 
     })));
     assert.ok(records.every(row => row.length === columns.length));
     const amounts = records.filter(row => ['CONTROL','REGISTER_STATE'].includes(row[0]));
-    assert.deepEqual(amounts.map(row => cell(row,'base_amount')), amount.map(row =>
+    assert.equal(receipt.amountEncoding, 'signed-decimal-v1');
+    assert.deepEqual(amounts.map(row => cell(row,'amount')), amount.map(row => row.amount));
+    assert.deepEqual(amounts.map(row => cell(row,'base_amount')), amount.map(row => row.equivalent));
+    const legacy = await send(latest.body);
+    assert.equal(legacy.status, 201);
+    assert.equal(legacy.body.amountEncoding, undefined);
+    const [header, ...oldRows] = parseCsv(legacy.body.csv.slice(0,-2).replaceAll('\r\n','\n'));
+    assert.deepEqual(header, columns);
+    const oldAmounts = oldRows.filter(row => ['CONTROL','REGISTER_STATE'].includes(row[0]));
+    assert.deepEqual(oldAmounts.map(row => cell(row,'base_amount')), amount.map(row =>
       row.equivalent.startsWith('-') ? "'" + row.equivalent : row.equivalent));
     const revised = amounts.find(row => cell(row,'currency') === 'GBP');
     assert.equal(cell(revised,'fx_rate_id'), replacement.body.rate.id);
@@ -174,6 +183,7 @@ export async function verifyPortfolioBaseCurrency({pool, apiRequest, executive, 
     assert.equal(audit.user_id, executive.id);
     for (const [key, value] of Object.entries(fx)) assert.equal(audit.new_value[key], value);
     assert.equal(audit.new_value.artifactSha256, receipt.sha256);
+    assert.equal(audit.new_value.amountEncoding, receipt.amountEncoding);
     assert.deepEqual(audit.new_value.baseCurrency, {
       target:'USD', profileId:latest.body.baseCurrency.profileId, rates:latest.body.baseCurrency.rates,
     });

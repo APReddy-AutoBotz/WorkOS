@@ -28,6 +28,10 @@ WOS-INV-002/003/005/006 and WOS-NFR-UX-001/002. [Invoice review lines](../../src
 
 WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-007 and WOS-NFR-DPL-004/007. [Migration 244](../../server/migrations/244_wos06_milestone_invoice_item_plan.sql) retains the [eligibility rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-invoice-eligibility). The [upgrade test](../../tests/support/milestone-item-upgrade.mjs) exercises revocation, scope and recovery inside the [amended billing journey](../../tests/milestone-amended-billing-postgres-smoke.mjs). See [release checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-invoice-eligibility).
 
+## Signed credits in audited billing reports
+
+WOS-RPT-006/007 and WOS-INV-004. The [report service](../../src/services/invoiceDrafts.ts) requests [signed monetary columns](../../server/modules/invoice-drafts/reconciliation-csv.mjs) on the [audited routes](../../server/modules/invoice-drafts/router.mjs). See the [report specification](../03-specifications/REPORTING_AND_ANALYTICS_SPEC.md), [decimal and text cases](../../tests/billing-reconciliation-boundaries-smoke.mjs), [credit journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs), [currency journey](../../tests/support/portfolio-base-currency-verification.mjs) and [import checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-signed-credits-in-downloaded-reports).
+
 ## Read engagement balances in narrow panels
 
 WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/BillingReconciliation.tsx) and controls keep amounts beside counts in narrow panels. The [commercial browser check](../../tests/support/compact-charge-journey.mjs) verifies keyboard switching and matches the compact rows to the tables. See the [reconciliation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).

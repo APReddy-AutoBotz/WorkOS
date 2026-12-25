@@ -4,6 +4,7 @@ import {cancelInvoiceReview} from './cancel-review.mjs';
 import {
   MILESTONE_RECONCILIATION_VERSION,
   RECONCILIATION_VERSION,
+  SIGNED_DECIMAL,
   reconciliationToken,
   reconciliationCsv,
   portfolioReconciliationCsv,
@@ -586,7 +587,10 @@ export const createInvoiceDraftRouter = (o) => {
   );
   const exportReport = (portfolio) =>
     handle('snapshot', async (c, r) => {
-      const command = { expectedOwnerKey: key, expectedReportToken: key, requestId: uuid, reason };
+      const command = {
+        expectedOwnerKey: key, expectedReportToken: key, requestId: uuid, reason,
+        amountEncoding: z.literal(SIGNED_DECIMAL).optional(),
+      };
       const d = portfolio
         ? parse(
             z
@@ -623,9 +627,10 @@ export const createInvoiceDraftRouter = (o) => {
         throw fail(409, 'BILLING_REPORT_EXCEPTION', 'Resolve reconciliation exceptions before exporting.');
       if (value.baseCurrency && !value.baseCurrency.available)
         throw fail(409, 'BILLING_FX_INCOMPLETE', 'Configure the base currency and all required exchange rates before exporting this view.');
+      const format = d.amountEncoding ? {amountEncoding: d.amountEncoding} : {};
       const csv = portfolio
-          ? portfolioReconciliationCsv(reportScope(r), value)
-          : reconciliationCsv(reportScope(r), value, value.reportToken),
+          ? portfolioReconciliationCsv(reportScope(r), value, d.amountEncoding)
+          : reconciliationCsv(reportScope(r), value, value.reportToken, d.amountEncoding),
         sha256 = capacityHash(csv),
         bytes = Buffer.byteLength(csv, 'utf8');
       await o.audit(c, r, {
@@ -644,6 +649,7 @@ export const createInvoiceDraftRouter = (o) => {
         newValue: {
           requestId: d.requestId,
           ...filters,
+          ...format,
           version: value.version,
           asOf: new Date(value.asOf).toISOString(),
           reportToken: value.reportToken,
@@ -664,6 +670,7 @@ export const createInvoiceDraftRouter = (o) => {
         ...(await envelope(c, r)),
         requestId: d.requestId,
         ...filters,
+        ...format,
         version: value.version,
         asOf: value.asOf,
         reportToken: value.reportToken,

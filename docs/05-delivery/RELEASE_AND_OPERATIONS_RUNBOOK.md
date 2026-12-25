@@ -134,6 +134,12 @@ Keep existing approvals intact. Confirm the buyer’s inclusion rules before ado
 
 ## Billing reconciliation display
 
+### Verify signed credits in downloaded reports
+
+Use the audited engagement and portfolio downloads for the same eligibility dates, source and currency. The browser requests `signed-decimal-v1`. Check the receipt and audit event for that encoding, the file hash and the export reason. Keep the original file. Import monetary columns with a decimal point and sufficient precision. For example, five confirmed charges totalling USD 4,567.88 and two credits of USD 987.65 each must net to USD 2,592.58. Check that both credits imported as negative values. Compare confirmed `ITEM` rows with the matching `MANUALLY_CONFIRMED_LINE` control. Exclude `HISTORY` rows and never add controls to item amounts. If the importer skips credits or rounds significant digits, use the scoped report totals and resolve the import settings before relying on the spreadsheet.
+
+Deploy the API before the browser. Existing callers that omit the option keep literal-text encoding. During rollback, revert the browser first and then the API. Previously issued files retain their original bytes and hashes. No migration or additional grants are required.
+
 If a time and materials portfolio search returns no items for the service week, load the same engagement under **Engagement reconciliation**. Find the item under **Item lineage** and use its **Eligibility date** for both portfolio dates. Select **Time and materials** and reload. Compare the control totals for all visible items eligible that day. A work date and a billing eligibility date can fall in different weeks. Changing these filters never reserves an item or changes an approval.
 
 Follow the same invoice from draft through independent review, export and manual billing confirmation. Compare its lines and total against reconciliation, then reopen the receipt on a phone. Check that a one-decimal USD total such as 125.1 reads USD 125.10 throughout. For a correction, also verify the sign and currency against the original charge. Compare the downloaded bytes with the retained artifact digest. Use the server amounts for verification and leave the original CSV, rates and calculation evidence intact. A manual confirmation does not verify payment.
