@@ -112,7 +112,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const [loadedOwner,setLoadedOwner]=useState<WorkCaptureContext|null>(null);
   const loadedContext=useRef<WorkCaptureContext|null>(null),blocked=useRef(false);
   const [status, setStatus] = useState<'Draft' | 'Submitted' | 'Approved' | 'Rejected'>('Draft');
-  const detailed = layout.detailed || !!teamsPreview || status === 'Rejected';
+  const readOnlyWeek = status === 'Submitted' || status === 'Approved';
+  const detailed = !readOnlyWeek && (layout.detailed || !!teamsPreview || status === 'Rejected');
   const visibleIndices=mode==='daily'?[dailyIndex]:detailed?[2,3,4,5,6]:[0,1,2,3,4,5,6];
   const isFutureWeek = currentWeek > currentSystemWeek;
 
@@ -601,8 +602,59 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     ...preservedEntries.filter(entry=>entry.date===categoryDays[i]?.date).map(entry=>entry.hoursExact??entry.hours)
   ]));
   const canSave = !isFutureWeek && editable() && !unlinkedRemark && !hasInvalidHours && !hasInvalidEvidence && !hasInvalidReference && !hasInvalidSource;
+  const weeklyHours = (
+    <dl aria-label="Weekly hours" className="entry-weekly-hours">
+      {[
+        ['Total hours', totalHours],
+        [termTitle('project') + ' work', projectHours],
+        ['Client misc tasks', miscHours],
+        ['Non-client work', nonClientHours],
+      ].map(([label, hours]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{canonicalHours(hours)}h</dd>
+        </div>
+      ))}
+    </dl>
+  );
+  const weekDetails = loaded && readOnlyWeek ? (
+    <details className="rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer px-4 py-3 font-semibold text-primary-strong">Week details</summary>
+      {weeklyHours}
+      <section aria-label="Daily hours" className="flex flex-wrap gap-x-6 gap-y-2 border-y border-border-light p-4">
+        {allDays.map((day,i)=><div key={day} className="flex flex-wrap gap-2">{day}
+          <strong className="tabular-nums text-heading">{dayTotals[i]}h</strong>
+        </div>)}
+      </section>
+      {categoryDays.map(({date},i)=>{
+        const entries = rows.filter(row=>captureCellPresent(row,i,hourDrafts));
+        if (!entries.length) return null;
+        return <section key={date} aria-label={date} className="px-4 py-3">
+          <h3 className="font-semibold text-primary-strong">{allDays[i]} · {date}</h3>
+          {entries.map(row=>{
+            const activity = row.categoryLabels?.[i] || row.category;
+            const name = row.projectName || assignedProjects.find(project=>project.id===row.projectId)?.name || row.clientName || activity || row.workType;
+            return <article key={row.id} className="mt-2 border-t border-border-light pt-2">
+              <div className="flex flex-wrap justify-between gap-x-4 font-semibold text-heading">
+                <h4>{name}</h4>
+                <strong className="tabular-nums">{captureCellHours(row,i,hourDrafts)}h</strong>
+              </div>
+              {activity && activity!==name && <p>{activity}</p>}
+              {row.workType==='Project Work' && <p className="text-xs font-medium text-primary-strong">
+                {(row.billables?.[i]??row.billable) ? 'Billing requested' : 'No billing requested'}
+              </p>}
+              {row.remarks[i] && <p className="my-1 whitespace-pre-wrap">{row.remarks[i]}</p>}
+              <WorkReference value={row.workReferences?.[i]}/>
+              <EvidenceLink value={row.evidenceUrls?.[i]}/>
+              <WorkSourceIdentity value={row.sourceIdentities?.[i]}/>
+              <WorkCategory value={row.categoryReferences?.[i]} code={row.categoryCodes?.[i]} readOnly/>
+            </article>;
+          })}
+        </section>;
+      })}
+    </details>
+  ) : null;
   const weekOpen = getWeekEnding(currentWeek) > serverDate;
-  const readOnlyWeek = status === 'Submitted' || status === 'Approved';
   // A version conflict leaves the tab's draft available for review only.
   // Uncertain saves and access failures must never open this view.
   const reviewConflict = Boolean(!loaded && notice?.writeConflict && !readOnlyWeek &&
@@ -685,21 +737,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
             </>}
           </div>
         </div>
-        {loaded && detailed && (
-          <dl aria-label="Weekly hours" className="entry-weekly-hours">
-            {[
-              ['Total hours', totalHours],
-              [termTitle('project') + ' work', projectHours],
-              ['Client misc tasks', miscHours],
-              ['Non-client work', nonClientHours],
-            ].map(([label, hours]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{canonicalHours(hours)}h</dd>
-              </div>
-            ))}
-          </dl>
-        )}
+        {loaded && detailed && weeklyHours}
       </section>
       {loaded && readOnlyWeek && <p role="status">
         {status === 'Approved' ? 'This week is approved. Hours are read-only.' : 'This week is under review. Hours are read-only.'}
@@ -709,7 +747,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       {!detailed && (loaded || reviewConflict) && <WorklogEntries
         rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
         today={serverDate} days={reviewConflict ? allDays.map((_,i)=>i) : visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
-        reviewConflict={reviewConflict}
+        reviewConflict={reviewConflict} weekDetails={weekDetails}
         totals={dayTotals} save={handleSaveDraft} submit={handleSubmit} canSave={canSave} dirty={hasEdits()}
         details={(button,rowId,dayIdx)=>{remarkTrigger.current=button;setActiveRemark({rowId,dayIdx});}}
         remove={(id,day)=>{
@@ -719,6 +757,58 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         change={updateHours} apply={addTime} selectDay={setDailyIndex}
         editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
         advanced={()=>layout.setDetailed(true)}/>}
+      {loaded && status === 'Rejected' && rejectionNote && (
+        <section aria-label="Returned for correction" className="overflow-hidden rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
+          <div className="flex items-start gap-3 bg-rose-50 p-4 sm:p-5">
+            <XCircle aria-hidden="true" size={20} className="shrink-0 text-rose-700" />
+            <div className="min-w-0">
+              <h2 className="font-semibold text-rose-900">Returned for correction</h2>
+              <p className="mt-1 whitespace-pre-wrap text-rose-900">"{rejectionNote}"</p>
+              <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
+            </div>
+          </div>
+          {mode === 'daily' && (
+            <fieldset disabled={!editable()} className="mx-4 my-4 min-w-0 sm:mx-5">
+              <legend className="mb-2 font-semibold text-heading">Choose a day to review</legend>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                {allDays.map((day, index) => {
+                  const count = rows.filter(row => captureCellPresent(row, index, hourDrafts)).length;
+                  const date = shiftDate(currentWeek, index-2).toLocaleDateString('en-GB', {day:'numeric',month:'short',timeZone:'UTC'});
+                  return <label key={day} className="min-w-0 cursor-pointer">
+                    <input type="radio" name={gridId+'-correction-day'} value={index} checked={dailyIndex === index}
+                      className="peer sr-only" onChange={() => setDailyIndex(index)} />
+                    <span className="block min-h-11 rounded-lg border border-border-light px-1 py-2 text-center text-xs peer-checked:border-primary peer-checked:bg-primary-soft peer-checked:text-primary-strong peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary">
+                      <span className="sr-only">{day} </span>
+                      <span aria-hidden="true">{day.slice(0,3)} </span>{date}
+                      <span className="mt-1 block font-semibold">{count === 1 ? '1 entry' : count+' entries'}</span>
+                    </span>
+                  </label>;
+                })}
+              </div>
+            </fieldset>
+          )}
+          {detailed && correctionTargets.length > 0 && (
+            <div className="p-4 sm:p-5">
+              <h3 className="mb-2 font-semibold text-heading">Jump to hours in this view</h3>
+              <div className="grid max-h-64 gap-2 overflow-y-auto p-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
+                {correctionTargets.map(target => (
+                  <button key={target.id} type="button" disabled={saving} aria-controls={target.id}
+                    onClick={() => focusHours(target.id)}
+                    className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-border-light px-3 py-2 text-left hover:border-primary focus-visible:outline-2 focus-visible:outline-primary">
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-primary-strong">{target.day} · {target.date}</span>
+                      <span className="block text-sm text-heading">{target.label} · Entry {target.rowIndex + 1}</span>
+                    </span>
+                    <span className="min-w-0 font-semibold tabular-nums text-heading">{target.hours === null ? 'Check hours' : target.hours + 'h'}</span>
+                    <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-primary-strong" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {loaded && editable() && weekOpen && (
         <p className="text-sm">Save a draft now. Submission opens on {getWeekEnding(currentWeek)} (UTC).</p>
       )}
@@ -742,47 +832,15 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         </div>
       )}
 
-      {loaded && status === 'Rejected' && rejectionNote && (
-        <section aria-label="Returned for correction" className="overflow-hidden rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
-          <div className="flex items-start gap-3 bg-rose-50 p-4 sm:p-5">
-            <XCircle aria-hidden="true" size={20} className="shrink-0 text-rose-700" />
-            <div className="min-w-0">
-              <h2 className="font-semibold text-rose-900">Returned for correction</h2>
-              <p className="mt-1 whitespace-pre-wrap text-rose-900">"{rejectionNote}"</p>
-              <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
-            </div>
-          </div>
-          {detailed && correctionTargets.length > 0 && (
-            <div className="p-4 sm:p-5">
-              <h3 className="mb-2 font-semibold text-heading">Jump to hours in this view</h3>
-              <div className="grid max-h-64 gap-2 overflow-y-auto p-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
-                {correctionTargets.map(target => (
-                  <button key={target.id} type="button" disabled={saving} aria-controls={target.id}
-                    onClick={() => focusHours(target.id)}
-                    className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-border-light px-3 py-2 text-left hover:border-primary focus-visible:outline-2 focus-visible:outline-primary">
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-primary-strong">{target.day} · {target.date}</span>
-                      <span className="block text-sm text-heading">{target.label} · Entry {target.rowIndex + 1}</span>
-                    </span>
-                    <span className="min-w-0 font-semibold tabular-nums text-heading">{target.hours === null ? 'Check hours' : target.hours + 'h'}</span>
-                    <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-primary-strong" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
       {detailed && <>
-      {(!readOnlyWeek || mode) && <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
+      <section aria-label="Capture presentation" className="flex flex-wrap items-end gap-3 rounded-2xl border border-border-light bg-white p-4">
         <label className="w-full min-w-0 text-xs font-medium sm:w-44">Capture mode <select className="entry-control mt-1" aria-label="Capture mode" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={mode||''} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setMode(event.target.value as CaptureMode);}}>
           {!mode&&<option value="">Not configured</option>}{modes?.enabledModes.map(value=><option key={value} value={value}>{value==='weekly'?'Weekly grid':'Daily entry'}</option>)}
         </select></label>
         {mode==='daily'&&<label className="w-full min-w-0 text-xs font-medium sm:w-60">Work date <select className="entry-control mt-1" aria-label="Work date" disabled={!loaded||saving||!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)} value={dailyIndex} onChange={event=>{if(!loadedOwner||!isWorkCaptureContextCurrent(loadedOwner)||saving)return;setActiveRemark(null);setDailyIndex(Number(event.target.value));}}>{allDays.map((day,index)=><option key={day} value={index}>{day} {toIsoDate(shiftDate(currentWeek,index-2))}</option>)}</select></label>}
-        {!readOnlyWeek && <p className="min-w-[min(100%,14rem)] flex-1 self-center leading-6">Use the note button beside each day for remarks, references and evidence. Client misc tasks require remarks.</p>}
+        <p className="min-w-[min(100%,14rem)] flex-1 self-center leading-6">Use the note button beside each day for remarks, references and evidence. Client misc tasks require remarks.</p>
         {loaded&&!mode&&<p role="status">No capture modes enabled. Ask an authorized administrator to configure modes explicitly.</p>}
-      </section>}
+      </section>
       {editable() && !isFutureWeek && !hasInvalidHours &&
         <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}><WeeklyQuickEntry
           teamsPreview={teamsPreview} workerId={currentUserId}
@@ -935,7 +993,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       {hasInvalidSource&&<p role="alert">Provide both exact source identity fields, or leave both blank before capture. Recorded source-linked content is create-only.</p>}
       {hasInvalidReference&&<p role="alert">Use a single-line work reference of at most 200 characters without control characters.</p>}
       {hasInvalidEvidence&&<p role="alert">Use an absolute HTTP or HTTPS evidence URL of at most 2048 characters without embedded credentials.</p>}
-      {preservedEntries.length>0&&<section aria-label="Preserved off-grid entries" className="mt-4 rounded-xl border p-4"><p>{preservedEntries.length} existing entries are outside this compatibility grid or have zero hours. They are retained unchanged on save and included in totals.</p>{preservedEntries.map(entry=><p key={entry.id}>{entry.date}: {canonicalHours(entry.hoursExact??entry.hours)}h, {entry.projectName||entry.clientName||entry.workType}, {entry.remark||'No comment'} <WorkCategory value={entry.categoryReference} code={entry.categoryCode}/><WorkSourceIdentity value={entry.sourceIdentity}/><WorkReference value={entry.workReference}/><EvidenceLink value={entry.evidenceUrl}/></p>)}</section>}
+      {preservedEntries.length>0&&<section aria-label="Preserved off-grid entries" className="mt-4 rounded-xl border p-4"><p>{preservedEntries.length} existing entries are outside this compatibility grid or have zero hours. {readOnlyWeek ? 'They are included in the totals.' : 'They are retained unchanged on save and included in totals.'}</p>{preservedEntries.map(entry=><p key={entry.id}>{entry.date}: {canonicalHours(entry.hoursExact??entry.hours)}h, {entry.projectName||entry.clientName||entry.workType}, {entry.remark||'No comment'} <WorkCategory value={entry.categoryReference} code={entry.categoryCode} readOnly={readOnlyWeek}/><WorkSourceIdentity value={entry.sourceIdentity}/><WorkReference value={entry.workReference}/><EvidenceLink value={entry.evidenceUrl}/></p>)}</section>}
       {detailed&&hiddenCells.length>0&&<section aria-label="Preserved unseen entries" className="mt-4 rounded-xl border p-4"><p>These cells are outside the current view and remain in the same whole-header save. Change their context only in a view that includes their dates.</p>{hiddenCells.map(({row,index})=><p key={`${row.id}:${index}`}>{toIsoDate(shiftDate(currentWeek,index-2))}: {captureCellText(row,index,hourDrafts)}h, {row.projectName||row.clientName||row.workType}, {row.category||'No category'}, {row.remarks[index]||'No comment'} <WorkCategory value={row.categoryReferences?.[index]} code={row.categoryCodes?.[index]}/><WorkSourceIdentity value={row.sourceIdentities?.[index]}/><WorkReference value={row.workReferences?.[index]}/><EvidenceLink value={row.evidenceUrls?.[index]}/></p>)}</section>}
       {!showAssuranceFirst && assurancePanel}
       {!loaded && !notice && <p role="status">Loading work entries…</p>}

@@ -93,6 +93,20 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       const {rows:changes}=await pool.query(`select old_value,new_value from audit_logs
         where user_id=$1 and entity_id=$1 and action='Change Password'`,[identities.manager.id]);
       assert.deepEqual(changes,[{old_value:{mustChangePassword:true},new_value:{mustChangePassword:false}}]);
+      // Open from the signed-in tab so the browser copies its real session storage.
+      const opened = page.waitForEvent('popup');
+      await page.evaluate(() => { window.open('/', '_blank'); });
+      const sibling = await opened;
+      await sibling.getByTestId('organization-scope-selected').waitFor({state:'attached'});
+      const tabState = () => sibling.evaluate(() =>
+        ['workos_api_token','workos_organization_scope','workos_session'].map(key => !!sessionStorage.getItem(key)));
+      assert.deepEqual(await tabState(), [true, true, true]);
+      await sibling.getByRole('link',{name:'Governance Settings',exact:true}).click();
+      await sibling.getByLabel('Over-allocation Trigger (%)',{exact:true}).fill('123');
+      await sibling.getByText('Unsaved changes apply across the deployment when saved.',{exact:true}).waitFor();
+      const siblingPosts = [];
+      sibling.on('request', req => { if(req.method()==='POST') siblingPosts.push(new URL(req.url()).pathname); });
+      await page.bringToFront();
       let releaseLogout, observeLogout;
       const logoutHeld = new Promise(resolve => {releaseLogout = resolve;});
       const logoutObserved = new Promise(resolve => {observeLogout = resolve;});
@@ -113,6 +127,7 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
         'device credentials clear before server acknowledgement');
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${first}`}})).status,200,
         'a withheld logout request has not revoked the server session');
+      assert.deepEqual(await tabState(), [true, true, true], 'a pending logout is not a confirmed revocation');
       releaseLogout();
       const acknowledgedLogout = await logoutResponse;
       assert.equal(acknowledgedLogout.status(),200);
@@ -120,6 +135,14 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await page.waitForURL(`${origin}/login`);
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${first}`}})).status,401);
       assert.deepEqual(await page.evaluate(() => ['workos_api_token','workos_organization_scope','workos_session'].map(k=>sessionStorage.getItem(k))),[null,null,null]);
+      await sibling.waitForURL(origin+'/login', {timeout:15000});
+      assert.deepEqual(siblingPosts, [], 'the other tab does not save a draft or issue another logout');
+      assert.equal(await sibling.getByLabel('Over-allocation Trigger (%)',{exact:true}).count(),0);
+      await sibling.reload({waitUntil:'commit'});
+      await sibling.getByRole('button',{name:'Open Workspace',exact:true}).waitFor();
+      assert.deepEqual(await tabState(), [false, false, false]);
+      assert.equal(await sibling.getByTestId('organization-scope-selected').count(), 0);
+      assert.equal(await page.evaluate(() => localStorage.getItem('workos:check-session')),null);
       assert.equal((await pool.query("select count(*)::int n from audit_logs where action='Logout'")).rows[0].n,1);
       await page.unroute('**/api/auth/logout');
 
@@ -127,6 +150,24 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       await page.getByRole('link',{name:'Governance Settings',exact:true}).click();
       await page.getByLabel('Over-allocation Trigger (%)',{exact:true}).fill('122');
       await page.getByText('Unsaved changes apply across the deployment when saved.',{exact:true}).waitFor();
+      // A hint arriving late after a new sign-in must leave the new form intact.
+      const checked = page.waitForResponse(res => res.url()===origin+'/api/auth/organization-scopes'
+        && res.request().method()==='GET');
+      await sibling.evaluate(() => {
+        localStorage.setItem('workos:check-session','signed-out');
+        localStorage.removeItem('workos:check-session');
+      });
+      const fresh = await checked;
+      assert.equal(fresh.status(),200);
+      assert.ok(!(await fresh.request().headerValue('cookie')), 'the background check must omit cookies');
+      assert.equal(await page.getByLabel('Over-allocation Trigger (%)',{exact:true}).inputValue(),'122');
+      assert.ok(await page.evaluate(() => sessionStorage.getItem('workos_api_token')) === second, 'current sign-in survives');
+      await sibling.evaluate(() => {
+        window.unconfirmedHints=0;
+        window.addEventListener('storage', event => {
+          if (event.key==='workos:check-session' && event.newValue) window.unconfirmedHints++;
+        });
+      });
       let releaseRefresh, observedRefresh;
       const heldRefresh = new Promise(resolve => {releaseRefresh = resolve;});
       const refreshObserved = new Promise(resolve => {observedRefresh = resolve;});
@@ -150,6 +191,9 @@ await withCommercialDatabase(async ({pool,databaseUrl}) => {
       assert.deepEqual(await page.evaluate(() => ['workos_api_token','workos_organization_scope','workos_session'].map(k=>sessionStorage.getItem(k))),[null,null,null]);
       assert.equal((await request('/api/auth/me',{headers:{Authorization:`Bearer ${second}`}})).status,200,
         'failed delivery must not be misrepresented as server revocation');
+      assert.equal(await sibling.evaluate(() => window.unconfirmedHints),0);
+      await sibling.close();
+      console.log('Other tab retired without reload after server acknowledgement. Independent login and unsaved form survived a late notice.');
       console.log('Actual login, password change and sidebar logout browser journey passed: audited password requirement change, sign-in with the new credential, persisted revocation, late refresh rejection and unconfirmed logout warning.');
     } finally {await browser?.close();await fixtureServer.close();}
   });
