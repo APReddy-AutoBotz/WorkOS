@@ -15,7 +15,17 @@ type Row = {
   hours: number[]; exactHours: string[]; sourceIdentityRecorded?: boolean[]; remarks: string[];
   workReferences?: string[]; evidenceUrls?: string[]; billables?: boolean[]; billable: boolean;
 };
-type Cell = {row:Row; day:number; hours:string; name:string; activity:string};
+type Cell = {row:Row; day:number; hours:string; name:string; activity:string; position?:string};
+function billingLabel({row, day}: Cell) {
+  if (row.workType !== 'Project Work') return '';
+  return (row.billables?.[day] ?? row.billable) ? 'Billing requested' : 'No billing requested';
+}
+
+function controlName(entry: Cell) {
+  const {name, activity} = entry;
+  return [name, activity !== name && activity, billingLabel(entry), entry.position].filter(Boolean).join(', ');
+}
+
 type Props = {
   rows: Row[]; drafts: Record<string,string>; projects: AssignedWork[]; catalogs: CategoryDay[];
   today: string; days: number[]; disabled: boolean; opening: boolean; total: string;
@@ -44,6 +54,25 @@ function ReviewWeek({labels,totals,total,confirm,close}:{
   </dialog>;
 }
 
+// Number only indistinguishable lines in the current view. Keep this label
+// off the source rows so it can never become part of a saved entry.
+function distinguishLines(lines: Cell[][]) {
+  const byName = new Map<string, Cell[][]>();
+  for (const line of lines) {
+    const key = controlName(line[0]);
+    const matches = byName.get(key) ?? [];
+    matches.push(line);
+    byName.set(key, matches);
+  }
+  for (const matches of byName.values()) {
+    if (matches.length < 2) continue;
+    matches.forEach((line, index) => {
+      for (const cell of line) cell.position = 'Entry '+(index+1)+' of '+matches.length;
+    });
+  }
+  return lines;
+}
+
 export function WorklogEntries(p:Props) {
   const [adding,setAdding] = useState<{days:number[];initial?:Target}>();
   const [review,setReview] = useState(false);
@@ -67,8 +96,10 @@ export function WorklogEntries(p:Props) {
     line.push({day,row,name,activity,hours:captureCellHours(row,day,p.drafts)});
     groups.set(key,lines);
   }
-  const lines = [...groups.values()].flat();
-  const cell = ({day,row,hours,name}:Cell) => {
+  const lines = distinguishLines([...groups.values()].flat());
+  const cell = (entry:Cell) => {
+    const {day,row,hours} = entry;
+    const name = controlName(entry);
     const id = row.id+':'+day;
     const saved = row.sourceIdentityRecorded?.[day];
     const more = row.remarks[day] || row.workReferences?.[day] || row.evidenceUrls?.[day];
@@ -89,9 +120,10 @@ export function WorklogEntries(p:Props) {
   };
   const title = (c:Cell) => <div className="min-w-0">
     <strong className="text-heading">{c.name}</strong>
+    {c.position && <span className="block text-xs font-medium text-primary-strong">{c.position}</span>}
     {c.activity && c.activity !== c.name && <span className="block text-xs">{c.activity}</span>}
     {c.row.workType==='Project Work' && <span className="block text-xs font-medium text-primary-strong">
-      {(c.row.billables?.[c.day]??c.row.billable) ? 'Billing requested' : 'No billing requested'}
+      {billingLabel(c)}
     </span>}
   </div>;
   if (p.reviewConflict) return <section aria-label="Local week" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
@@ -111,11 +143,15 @@ export function WorklogEntries(p:Props) {
       </div>)}
   </section>;
   return <section aria-label="Time entries" className="overflow-hidden rounded-2xl border border-border-light bg-white shadow-sm">
-    {daily && <div className="grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
-      {labels.map((label,i)=><button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}
-        onClick={()=>p.selectDay(i)} className="min-w-0 border-b-2 border-transparent px-1 py-3 text-xs aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary-strong sm:text-sm">
-        {label.replace(/ [A-Za-z]+$/,'')}<strong className="mt-1 block tabular-nums">{p.totals[i]}h</strong>
-      </button>)}
+    {daily && <div className="@container grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
+      {labels.map((label,i)=>{
+        const [weekday,date] = label.split(' ');
+        return <button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}
+          onClick={()=>p.selectDay(i)} className="flex min-w-0 flex-col border-b-2 border-transparent px-px py-3 text-center text-xs aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary-strong @[28rem]:text-sm">
+          <span>{weekday} <span className="block tabular-nums @[22rem]:inline">{date}</span></span>
+          <strong className="mt-1 tabular-nums [overflow-wrap:anywhere]">{p.totals[i]}h</strong>
+        </button>;
+      })}
     </div>}
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
       <h2 className="font-semibold text-heading">{daily?labels[p.days[0]]+' · '+p.totals[p.days[0]]+'h':'Weekly hours'}</h2>
@@ -137,7 +173,8 @@ export function WorklogEntries(p:Props) {
             <th scope="row" className="bg-white py-3 font-normal @min-[64rem]:px-4">{title(line[0])}</th>
             {p.days.map(day=>{
               const item = line.find(c=>c.day===day);
-              const {row,name} = line[0];
+              const {row} = line[0];
+              const name = controlName(line[0]);
               const date = p.catalogs[day].date;
               const project = onDate(p.projects,row.projectId,date)[0];
               const add = p.editable && !p.invalid && date <= p.today && project;
