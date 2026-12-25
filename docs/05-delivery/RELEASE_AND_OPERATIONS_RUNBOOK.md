@@ -126,6 +126,8 @@ In an isolated session, load both billing reports and fill both export reasons. 
 
 Verify the controls at desktop and phone widths. Confirm that the audited CSV retains the server values and remains available only to authorized reviewers. This presentation change requires no grants or migrations. Restore the preceding frontend bundle to roll it back.
 
+Load an authorized fixed-fee, retainer or managed-service engagement at 320 and 375 pixels. Compare currency, state, charge and credit counts, signed amounts and exceptions with the desktop view. Use Space on each wide-table checkbox. Check that it changes only that section. Verify the earlier frontend bundle restores the table layout without changing records.
+
 ## Commercial policy setup failures
 
 When a policy editor reports that validation is unavailable, record the operation ID and ask the deployment administrator to check the database configuration. The HTTP 503 code `POLICY_VALIDATION_UNAVAILABLE` identifies a refusal before publication. Keep the entered terms and reload the policy after the configuration is verified. For reviewed valuations, reload the proposal and verify its current approval and effective policy before publishing.

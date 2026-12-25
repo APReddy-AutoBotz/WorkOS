@@ -481,24 +481,70 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           </div>
           {balances && selected?.source && canReadChargeReport(selected.source) && <section aria-label={chargeLabel+' billing balances'} className="space-y-4">
             <h3>Registered {selected.source==='fixed-fee'?'installments':'charges'} and credits</h3>
-            {balances.balances.length ? <ControlTable label="Register balance table">
-              <caption>Current register balances by currency and billing state</caption>
-              <thead><tr>{['Currency','State',selected.source==='fixed-fee'?'Installments':'Charges','Credits','Gross charges','Credit amount','Net amount'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-              <tbody>{balances.balances.map(row=><tr key={row.currency+row.status}>
-                <td>{row.currency}</td><td>{row.status}</td><td>{row.charges}</td><td>{row.credits}</td>
-                <td>{formatNativeAmount(row.currency, row.gross)}</td>
-                <td>{formatNativeAmount(row.currency, row.adjustments)}</td>
-                <td>{formatNativeAmount(row.currency, row.net)}</td>
-              </tr>)}</tbody>
-            </ControlTable> : <p>No registered charges or credits for this engagement.</p>}
-            {balances.controls.length>0 && <ControlTable label="Engagement control table">
-              <caption>{chargeLabel} reconciliation controls by currency</caption>
-              <thead><tr>{['Currency','Boundary','Expected records','Observed records','Net amount','Exceptions'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-              <tbody>{balances.controls.map(row=><tr key={row.currency+row.boundary}>
-                <td>{row.currency}</td><td>{row.boundary}</td><td>{row.expected}</td><td>{row.observed}</td>
-                <td>{formatNativeAmount(row.currency, row.amount)}</td><td>{row.exceptions}</td>
-              </tr>)}</tbody>
-            </ControlTable>}
+            {balances.balances.length ? (
+              <div className="portfolio-controls">
+                <label className="portfolio-wide">
+                  <input type="checkbox" /> Use wide balance table
+                </label>
+                <dl aria-label="Register balances" className="portfolio-compact">
+                  {balances.balances.map(row => (
+                    <div key={row.currency + row.status}>
+                      <dt>
+                        {row.status}
+                        <span>{selected.source === 'fixed-fee' ? 'Installments' : 'Charges'} {row.charges}</span>
+                        <span>Credits {row.credits}</span>
+                      </dt>
+                      <dd>
+                        <span>Net amount</span>
+                        <strong>{row.currency} {formatNativeAmount(row.currency, row.net)}</strong>
+                        <span>Gross {formatNativeAmount(row.currency, row.gross)}</span>
+                        <span>Credit amount {formatNativeAmount(row.currency, row.adjustments)}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <ControlTable label="Register balance table">
+                  <caption>Current register balances by currency and billing state</caption>
+                  <thead><tr>{['Currency','State',selected.source==='fixed-fee'?'Installments':'Charges','Credits','Gross charges','Credit amount','Net amount'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+                  <tbody>{balances.balances.map(row=><tr key={row.currency+row.status}>
+                    <td>{row.currency}</td><td>{row.status}</td><td>{row.charges}</td><td>{row.credits}</td>
+                    <td>{formatNativeAmount(row.currency, row.gross)}</td>
+                    <td>{formatNativeAmount(row.currency, row.adjustments)}</td>
+                    <td>{formatNativeAmount(row.currency, row.net)}</td>
+                  </tr>)}</tbody>
+                </ControlTable>
+              </div>
+            ) : <p>No registered charges or credits for this engagement.</p>}
+            {balances.controls.length > 0 && (
+              <div className="portfolio-controls">
+                <label className="portfolio-wide">
+                  <input type="checkbox" /> Use wide engagement control table
+                </label>
+                <dl aria-label={chargeLabel + ' reconciliation controls'} className="portfolio-compact">
+                  {balances.controls.map(row => (
+                    <div key={row.currency + row.boundary}>
+                      <dt>
+                        {row.boundary}
+                        <span>Exceptions {row.exceptions}</span>
+                      </dt>
+                      <dd>
+                        <strong>{row.currency} {formatNativeAmount(row.currency, row.amount)}</strong>
+                        <span>Observed records {row.observed}</span>
+                        <span>Expected records {row.expected}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <ControlTable label="Engagement control table">
+                  <caption>{chargeLabel} reconciliation controls by currency</caption>
+                  <thead><tr>{['Currency','Boundary','Expected records','Observed records','Net amount','Exceptions'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+                  <tbody>{balances.controls.map(row=><tr key={row.currency+row.boundary}>
+                    <td>{row.currency}</td><td>{row.boundary}</td><td>{row.expected}</td><td>{row.observed}</td>
+                    <td>{formatNativeAmount(row.currency, row.amount)}</td><td>{row.exceptions}</td>
+                  </tr>)}</tbody>
+                </ControlTable>
+              </div>
+            )}
           </section>}
           {report && (
             <div className="space-y-3">
