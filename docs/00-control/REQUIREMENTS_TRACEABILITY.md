@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Clear expired tab profiles
+
+WOS-IAM-005/008 and WOS-NFR-SEC-003. The [API client](../../src/services/apiClient.ts) clears expired profile data with the token and workspace. [Two-tab sign-out](../../tests/session-logout-browser-smoke.mjs), [delayed responses](../../tests/terminology-runtime-smoke.mjs) and [ordinary reads and writes](../../tests/organization-profile-service-smoke.mjs) verify [session recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
+
 ## Find clients and engagement owners
 
 WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005. The [draft selectors](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#draft-client-and-owner-search) use [bounded results](../../server/modules/commercial-drafting/choices.mjs) and [explicit selections](../../src/components/CommercialChoiceField.tsx). The [service test](../../tests/commercial-drafting-service-smoke.mjs) verifies request ownership and rejects inconsistent pages. The [browser and database journey](../../tests/support/draft-choice-journey.mjs) exercises late choices, repeated names, authorization and persisted links. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-draft-client-and-owner-search).
