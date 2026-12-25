@@ -187,7 +187,29 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           if (daily) assert.equal(await container.getByRole('button', {name:new RegExp('^Remove .+'+label+'$')}).count(), 1);
         }
       };
-      await verifyEntryNames(page.getByRole('region',{name:'Time entries'}), true);
+      const timeEntries = page.getByRole('region',{name:'Time entries'});
+      await verifyEntryNames(timeEntries, true);
+      const checkEntryActions = async (container, daily, width) => {
+        const actions = container.getByRole('button', {name:/^(Details for |Remove )/});
+        assert.equal(await actions.count(), daily ? 6 : 3);
+        for (const action of await actions.all()) {
+          await action.scrollIntoViewIfNeeded();
+          const bounds = await action.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            const prev = el.previousElementSibling.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + 2, r.top + r.height / 2);
+            return {width:r.width, height:r.height, gap:r.left-prev.right,
+              aligned:Math.abs(r.top-prev.top)<1, inside:r.left>=0 && r.right<=innerWidth, hit:el.contains(hit)};
+          });
+          const min = daily || width < 1024 ? 44 : 32;
+          assert.ok(bounds.width >= min && bounds.height >= 44 && bounds.gap >= (daily ? 8 : 4)
+            && bounds.aligned && bounds.inside && bounds.hit, 'Entry action at '+width+' '+JSON.stringify(bounds));
+        }
+      };
+      for (const width of [320,375,768,1280]) {
+        await page.setViewportSize({width,height:812});
+        await checkEntryActions(timeEntries, true, width);
+      }
       if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/day.png',fullPage:true});
       await button('Week').click();
       await page.getByRole('table').getByText('4h',{exact:true}).first().waitFor();
@@ -198,6 +220,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           'Weekly entries must fit without sideways scrolling at '+width);
         assert.equal(await week.getByRole('textbox').count(),3);
         await verifyEntryNames(week, false, editable);
+        if (editable) await checkEntryActions(week, false, width);
         const labels=week.locator('tfoot td span:visible');
         assert.equal(await labels.count(),width<1024?7:0);
         for (const input of await week.getByRole('textbox').all()) {
