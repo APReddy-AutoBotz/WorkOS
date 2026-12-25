@@ -192,6 +192,10 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
   const key = 'sign-in-workspace';
   for (const [entry,expected,alter] of [
     ['/commercial-drafting?client=private#invoice','/commercial-drafting'],
+    ['/commercial-drafting?client=private#invoice','/commercial-drafting','retry'],
+    ['/approvals','/approvals','timeout'],
+    ['/timesheets','/','late-retry'],
+    ['/timesheets?teamsPreview='+preview,'/','retry-teams'],
     ['/timesheets','/timesheets'], ['/timesheets/approval','/timesheets/approval'],
     ['/reports/center','/reports/center'], ['/reports/data-quality','/reports/data-quality'],
     ['/approvals','/approvals'],
@@ -201,6 +205,9 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
   ]) {
     const page = await browser.newPage({viewport:{width:375,height:820}});
     let starts = 0;
+    const retry = ['retry', 'timeout', 'late-retry', 'retry-teams'].includes(alter);
+    const release = Promise.withResolvers();
+    if (alter === 'timeout') await page.clock.install();
     page.on('pageerror',error=>unexpected.push(error.name));
     await page.route('**/api/**',async route=>{
       const url = new URL(route.request().url());
@@ -211,6 +218,12 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
         starts++;
         assert.equal(url.href,origin+'/api/auth/entra/start?returnTo=%2F');
         return route.fulfill({status:302,headers:{Location:'/auth/entra/complete'}});
+      }
+      if (retry && starts === 1 && url.pathname === '/api/auth/me') {
+        if (alter === 'timeout') {
+          await release.promise;
+        }
+        return route.fulfill({status:503,json:{}});
       }
       if (starts && url.pathname === '/api/auth/me') return route.fulfill({json:{
         id:'synthetic',username:'synthetic',roles:['Employee'],activeRole:'Employee',permissions:[],token:crypto.randomUUID(),
@@ -237,12 +250,39 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
       assert.equal(JSON.parse(hint).workspace,'commercial');
       assert.doesNotMatch(hint,/private|invoice|client|commercial-drafting/);
     }
-    if (alter) await page.evaluate(({key,alter})=>sessionStorage.setItem(key,JSON.stringify({
+    if (alter && !retry) await page.evaluate(({key,alter})=>sessionStorage.setItem(key,JSON.stringify({
       expires: Date.now()+(alter==='expired'?-1:60000),workspace:alter==='expired'?'inbox':'//example.invalid',
     })),{key,alter});
-    await page.goto(origin+await enter.getAttribute('href'));
+    const target = origin+await enter.getAttribute('href');
+    if (alter === 'timeout') {
+      try {
+        await Promise.all([page.waitForRequest(origin+'/api/auth/me'), page.goto(target)]);
+        await page.clock.fastForward(13000);
+      } finally {
+        release.resolve();
+      }
+    } else {
+      await page.goto(target);
+    }
+    if (retry) {
+      await page.waitForURL(origin+'/login?error='+(alter === 'timeout' ? 'entra_session_timeout' : 'entra_session_failed'));
+      await enter.waitFor();
+      assert.equal(starts,1);
+      assert.ok(await page.evaluate(k=>!sessionStorage.getItem(k) && !sessionStorage.getItem('personal-teams-review'),key));
+      if (alter === 'late-retry') await page.clock.setFixedTime(new Date(JSON.parse(hint).expires + 1));
+      // Only an explicit second action starts sign-in. A retry cannot extend the deadline.
+      if (alter === 'retry') {
+        await enter.press('Enter');
+      } else {
+        await enter.evaluate(link=>link.addEventListener('click',event=>event.preventDefault(),{once:true}));
+        await enter.press('Enter');
+        const saved = await page.evaluate(k=>sessionStorage.getItem(k),key);
+        assert.equal(saved,alter === 'timeout' ? hint : null);
+        await page.goto(origin+await enter.getAttribute('href'));
+      }
+    }
     await page.getByTestId('organization-scope-empty').waitFor();
-    assert.equal(starts,1);
+    assert.equal(starts,retry ? 2 : 1);
     assert.equal(page.url(),origin+expected);
     assert.ok(await page.evaluate(k=>!sessionStorage.getItem(k) && !localStorage.getItem(k) &&
       !sessionStorage.getItem('personal-teams-review'),key));

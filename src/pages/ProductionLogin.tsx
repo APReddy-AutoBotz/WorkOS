@@ -1,4 +1,4 @@
-import {isSignInWorkspace, rememberSignInDestination} from '../services/teamsReturn';
+import {hasSignInWorkspace, rememberSignInDestination} from '../services/teamsReturn';
 import {useEffect, useRef, useState} from 'react';
 import {useLocation} from 'react-router-dom';
 import {ArrowRight, LockKeyhole, RefreshCw, ShieldCheck} from 'lucide-react';
@@ -138,7 +138,7 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
           </div>
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Sign in</p>
           <h1 id="access-title" className="mt-3 text-[2rem] leading-tight sm:text-4xl">Welcome back</h1>
-          <p className="mb-8 mt-3 text-base leading-7">{isSignInWorkspace(workspace)
+          <p className="mb-8 mt-3 text-base leading-7">{hasSignInWorkspace(workspace)
             ? 'Sign in with your work account to continue to the requested workspace.'
             : `Use your work account to access ${productConfig.productName}.`}</p>
           {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}

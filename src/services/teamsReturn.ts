@@ -17,9 +17,25 @@ export function workspaceForSignIn(pathname: string) {
   return null;
 }
 
-export function isSignInWorkspace(value: unknown): value is string {
+function isSignInWorkspace(value: unknown): value is string {
   return typeof value === 'string' && workspaces.has(value);
 }
+
+// Only carry a previously validated name and the original deadline across a
+// failed callback. Browser history is not trusted and may outlive this hint.
+function unexpiredHint(value: unknown) {
+  if (!value || typeof value !== 'object' || !('workspace' in value) || !('expires' in value)) return null;
+  const {workspace, expires} = value;
+  const now = Date.now();
+  if (!isSignInWorkspace(workspace) || typeof expires !== 'number' ||
+      !Number.isFinite(expires) || expires <= now || expires > now + lifetime) return null;
+  return {workspace, expires};
+}
+
+export function hasSignInWorkspace(value: unknown) {
+  return isSignInWorkspace(value) || Boolean(unexpiredHint(value));
+}
+
 export function reviewId(search: string) {
   const id = new URLSearchParams(search).get('teamsPreview');
   return id && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) ? id : null;
@@ -34,26 +50,37 @@ export function rememberSignInDestination(workspace?: unknown) {
     sessionStorage.removeItem(workspaceKey);
     const expires = Date.now() + lifetime;
     if (id) sessionStorage.setItem(key, JSON.stringify({id, expires}));
-    else if (isSignInWorkspace(workspace)) sessionStorage.setItem(workspaceKey, JSON.stringify({workspace, expires}));
+    else {
+      const hint = isSignInWorkspace(workspace) ? {workspace, expires} : unexpiredHint(workspace);
+      if (hint) sessionStorage.setItem(workspaceKey, JSON.stringify(hint));
+    }
   } catch { /* Allow sign-in even when the browser blocks tab storage. */ }
 }
 
-export function takeSignInDestination() {
+function consumeDestination() {
   try {
     const value = sessionStorage.getItem(key);
     const destination = sessionStorage.getItem(workspaceKey);
     sessionStorage.removeItem(key);
     sessionStorage.removeItem(workspaceKey);
     if (value) {
-      const {id,expires} = JSON.parse(value);
+      const {id, expires} = JSON.parse(value);
       if (typeof id === 'string' && Number.isFinite(expires) && expires > Date.now())
-        return reviewPath(reviewId('?teamsPreview='+encodeURIComponent(id)));
+        return {review: reviewId('?teamsPreview='+encodeURIComponent(id))};
     } else if (destination) {
-      const {workspace, expires} = JSON.parse(destination);
-      const now = Date.now();
-      if (isSignInWorkspace(workspace) && Number.isFinite(expires) && expires > now && expires <= now + lifetime)
-        return workspaces.get(workspace) ?? '/';
+      return {hint: unexpiredHint(JSON.parse(destination))};
     }
   } catch { /* A missing handoff never prevents sign-in. */ }
-  return '/';
+  return null;
+}
+
+export function takeRetryWorkspace() {
+  // Teams review links are single-use. Never carry their identifier to login.
+  return consumeDestination()?.hint ?? null;
+}
+
+export function takeSignInDestination() {
+  const target = consumeDestination();
+  if (target?.review) return reviewPath(target.review);
+  return target?.hint ? workspaces.get(target.hint.workspace) ?? '/' : '/';
 }

@@ -4,7 +4,8 @@ import {lazyPage, PageLoadError} from './config/lazyPage';
 import {CommercialWorkspace} from './pages/CommercialWorkspace';
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Link, useLocation, useNavigate, useRouteError } from 'react-router-dom';
 import { AppLayout } from './components/Layout/AppLayout';
-import { authService } from './services/authService';
+import { flushSync } from 'react-dom';
+import { authService, watchSessionEnd } from './services/authService';
 import { getOrganizationScope } from './services/apiClient';
 import { canOpenAuditWithoutOrganizationScope, hasRouteRole, ROUTE_ROLES } from './services/accessControl';
 import { UserRole } from './types';
@@ -438,5 +439,13 @@ const router = createBrowserRouter([{
 }]);
 
 export default function App() {
+  const [expired, setExpired] = React.useState(false);
+  React.useEffect(() => watchSessionEnd(() => {
+    // Retire drafts and departure guards before navigation. An expired tab
+    // cannot keep private data onscreen by cancelling a leave prompt.
+    flushSync(() => setExpired(true));
+    window.location.replace('/login');
+  }), []);
+  if (expired) return <main role="status" className="p-8 text-center">Session ended. <a href="/login">Sign in</a></main>;
   return <RouterProvider router={router} />;
 }

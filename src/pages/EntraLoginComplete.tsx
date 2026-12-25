@@ -1,19 +1,21 @@
-import {takeSignInDestination} from '../services/teamsReturn';
-import { useEffect, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import {takeRetryWorkspace, takeSignInDestination} from '../services/teamsReturn';
+import { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ShieldCheck } from 'lucide-react';
 import { authService } from '../services/authService';
 
 import { productConfig } from '../config/productConfig';
 export const EntraLoginComplete = () => {
   const navigate = useNavigate();
-  const [failure, setFailure] = useState<'entra_session_failed' | 'entra_session_timeout' | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
+    const retry = (error: 'entra_session_failed' | 'entra_session_timeout') => {
+      navigate('/login?error=' + error, { replace: true, state: takeRetryWorkspace() });
+    };
     const timer = window.setTimeout(() => {
       controller.abort();
-      setFailure('entra_session_timeout');
+      retry('entra_session_timeout');
     }, 12_000);
     authService.completeEntraLogin(controller.signal).then(session => {
       if (controller.signal.aborted) return;
@@ -21,7 +23,7 @@ export const EntraLoginComplete = () => {
       if (session) {
         navigate(takeSignInDestination(), { replace: true });
       } else {
-        setFailure('entra_session_failed');
+        retry('entra_session_failed');
       }
     });
     return () => {
@@ -29,8 +31,6 @@ export const EntraLoginComplete = () => {
       controller.abort();
     };
   }, [navigate]);
-
-  if (failure) return <Navigate to={'/login?error=' + failure} replace />;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-bg-secondary px-6">
