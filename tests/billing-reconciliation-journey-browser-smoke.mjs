@@ -8,6 +8,7 @@ import {lockCommercialLifecycle} from '../server/modules/commercial-drafting/pro
 import { canonicalHours } from '../shared/work-hours.mjs';
 import { INVOICE_EXPORT_EVENT_KEYS } from '../shared/invoice-export-notification.mjs';
 import { readFile } from 'node:fs/promises';
+import { parseCsv } from './support/csv-output-test.mjs';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from './support/compiled-fixture-server.mjs';
 import { chromium } from 'playwright';
@@ -1856,6 +1857,14 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             requestId: randomUUID(),
             reason: 'Synthetic portfolio export',
           };
+          const unknownFormat = await request(portfolioExports, {
+            method: 'POST', identity: ids.requester, body: {...command, amountEncoding:'unknown'},
+          });
+          assert.equal(unknownFormat.status, 400);
+          assert.equal(unknownFormat.body.csv, undefined);
+          assert.equal((await pool.query(
+            "select 1 from audit_logs where module='Reports' and entity_id=$1", [command.requestId],
+          )).rowCount, 0);
           assert.equal(
             (
               await request(portfolioExports, {
@@ -2384,6 +2393,26 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               {currency: creditRow.currency, boundary: 'MANUALLY_CONFIRMED_LINE', lineCount: 2, amount: '0'});
             assert.equal(await confirmedTotal.locator('strong').textContent(), 'USD 0.00');
             await reconUi.locator('.billing-lineage').getByText('USD -80.00', {exact:true}).waitFor();
+            await reconUi.getByLabel('Report export reason').fill('Reconcile the confirmed credit against its charge');
+            const [signedResponse, signedFile] = await Promise.all([
+              wait(requester.p, route + '/reconciliation/exports', 'POST'),
+              requester.p.waitForEvent('download'),
+              reconUi.getByRole('button', { name: 'Download audited reconciliation CSV' }).click(),
+            ]);
+            const signedReceipt = await body(signedResponse, 201);
+            assert.equal(signedReceipt.amountEncoding, 'signed-decimal-v1');
+            const signedBytes = await readFile(await signedFile.path());
+            assert.deepEqual(signedBytes, Buffer.from(signedReceipt.csv));
+            const [fields, ...records] = parseCsv(signedReceipt.csv.slice(0, -2).replaceAll('\r\n', '\n'));
+            const amounts = records.filter(record => record[0] === 'ITEM').map(record => record[fields.indexOf('amount')]);
+            assert.deepEqual(amounts.sort(), ['-80.0000', '80.0000']);
+            const {rows: signedAudits} = await pool.query(
+              "select new_value from audit_logs where module='Reports' and action='Export T&M Billing Reconciliation' and entity_id=$1",
+              [signedReceipt.requestId],
+            );
+            assert.equal(signedAudits.length, 1);
+            assert.equal(signedAudits[0].new_value.amountEncoding, signedReceipt.amountEncoding);
+            assert.equal(signedAudits[0].new_value.artifactSha256, signedReceipt.sha256);
             assert.deepEqual(ok(await request(pricingPath,{identity:ids.requester})).pricing,pricing);
             const consumed=ok(await request(poPath,{identity:ids.requester})).commitment;
             assert.deepEqual([consumed.committed,consumed.consumed,consumed.remaining,consumed.warning],['0','80.0000',`${orderRemaining.toFixed(4)}`,true]);

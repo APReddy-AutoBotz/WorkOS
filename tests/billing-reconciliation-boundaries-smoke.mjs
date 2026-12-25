@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {parseCsv} from './support/csv-output-test.mjs';
 import {
   combinePortfolioReconciliation,
   portfolioSummary,
@@ -112,6 +113,37 @@ assert.deepEqual(
 );
 const token = reconciliationToken(scope, mixed),
   csv = reconciliationCsv({ ...scope, organizationId: '=synthetic' }, mixed, token);
+const signedFormat = 'signed-decimal-v1';
+const readRows = text => {
+  const [columns, ...rows] = parseCsv(text.slice(0, -2).replaceAll('\r\n', '\n'));
+  return rows.map(cells => {
+    assert.equal(cells.length, columns.length);
+    return Object.fromEntries(columns.map((field, index) => [field, cells[index]]));
+  });
+};
+const example = {
+  ...mixed,
+  items: ['617.2800', ...Array(4).fill('987.6500'), '-987.6500', '-987.6500'].map((amount, i) => ({
+    ...row(i), amount, history: i === 6 ? [{amount, currency:'USD', batchState:'Cancelled'}] : [],
+  })),
+  controls: [{currency:'USD', boundary:'REGISTER_ITEM', lineCount:7, amount:'2592.58'}],
+};
+for (const version of ['workos.tm-reconciliation/1', 'workos.milestone-reconciliation/1']) {
+  const sample = {...example, version};
+  const legacy = readRows(reconciliationCsv(scope, sample, token));
+  assert.equal(legacy.at(-1).amount, "'-987.6500");
+  const result = readRows(reconciliationCsv({...scope, legalEntityId:'-987.6500'}, sample, token, signedFormat));
+  assert(result.every(x => x.legal_entity_id === "'-987.6500"));
+  assert.equal(result.at(-1).record_type, 'HISTORY');
+  assert.equal(result.at(-1).amount, '-987.6500');
+  const items = result.filter(x => x.record_type === 'ITEM');
+  assert.deepEqual(items.map(x => x.amount), example.items.map(x => x.amount));
+  assert.equal(items.reduce((sum, x) => sum + BigInt(x.amount.replace('.', '')), 0n), 25925800n);
+}
+for (const unsafe of ['-1+1', '-1e4', '-1,2', '-1\n', ' -1', '-1\t', '-1"', '-.1', '--1', '－10', '=1+1', '@SUM(1)']) {
+  const sample = {...example, items: [{...row(0), amount: unsafe}]};
+  assert.equal(readRows(reconciliationCsv(scope, sample, token, signedFormat)).at(-1).amount, "'" + unsafe);
+}
 assert(csv.includes('"\'=synthetic"'), 'Spreadsheet formula prefixes must be escaped');
 assert(csv.includes('EVENT_BACKED_SOURCE') && csv.includes('REGISTER_ITEM'));
 assert(
@@ -217,6 +249,19 @@ assert.equal(aged.aging.next, null);
 const signedAgeCsv = portfolioReconciliationCsv(scope, aged);
 assert.match(signedAgeCsv, /"AGING_POLICY".+"2026-01-31","5"/);
 assert.match(signedAgeCsv, /"UNBATCHED_AGING".+"item-1","1","event-1","1".+"2026-01-25","6"/);
+const creditPortfolio = {
+  ...aged,
+  controls:[{currency:'USD', boundary:'REGISTER_ITEM', lineCount:1, amount:'-0.0001'}],
+  totals:[{currency:'USD', status:'AVAILABLE', lineCount:1, amount:'-0.0001'}],
+  aging:{...aged.aging, signals:[{...aged.aging.signals[0], amount:'-0.0001', reason:'-123'}]},
+  baseCurrency:{rates:[], controls:['-9007199254740993.1200'], totals:['-1+1'], target:'USD'},
+};
+const [,control,state,,aging] = readRows(portfolioReconciliationCsv(scope, creditPortfolio, signedFormat));
+assert.deepEqual([control.amount, state.amount, aging.amount], Array(3).fill('-0.0001'));
+assert.equal(aging.reason, "'-123");
+assert.equal(control.base_amount, '-9007199254740993.1200');
+assert.equal(state.base_amount, "'-1+1");
+assert.equal(readRows(portfolioReconciliationCsv(scope, creditPortfolio))[1].base_amount, "'-9007199254740993.1200");
 const changedPolicy = await readPortfolioReconciliation(fake(agingRows.map(x => ({...x}))), req, options, filters, true,
   {...agingPolicy, maxAgeDays: 6, cutoff: '2026-01-25'});
 assert.equal(changedPolicy.aging.signals.length, 0);

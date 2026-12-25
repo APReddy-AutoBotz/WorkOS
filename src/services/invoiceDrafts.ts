@@ -917,12 +917,13 @@ export const invoiceDrafts = {
       (!fx || (report.source === 'all' && hasRatePermission('settings.manage')))
       : report.version!=='workos.milestone-reconciliation/1' || hasRatePermission('commercial.milestone_billing.view');
     if (!allowedSource()) return bad();
+    const amountEncoding = 'signed-decimal-v1';
     const raw = await call(
       'POST',
       portfolio ? '/reconciliation/portfolio/exports' : '/reconciliation/exports',
       c,
       'view',
-      { ...filters, expectedReportToken: report.reportToken, requestId, reason: why },
+      { ...filters, amountEncoding, expectedReportToken: report.reportToken, requestId, reason: why },
     );
     if (
       !hasRatePermission('commercial.invoice_export.view') ||
@@ -932,6 +933,7 @@ export const invoiceDrafts = {
       return bad();
     const receipt = {
       ...envelope,
+      amountEncoding: z.literal(amountEncoding),
       requestId: uuid,
       asOf: instant,
       reportToken: z.string().regex(/^[a-f0-9]{64}$/),
