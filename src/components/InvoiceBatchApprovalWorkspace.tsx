@@ -20,6 +20,25 @@ import { InvoiceReviewLines } from './InvoiceReviewLines';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
+function refusalGuidance({ status, code }: ApiClientError) {
+  if (status === 403 || code === 'INVOICE_APPROVAL_CONTEXT')
+    return 'Access could not be verified. Check your account, role and organization. If access still fails, ask an administrator to check the review route and reporting lines.';
+  if (status === 400 || status === 422)
+    return 'Some details were invalid. Load the latest records and check your selections and reason before continuing.';
+  switch (code) {
+    case 'INVOICE_APPROVAL_STALE':
+      return 'The review stage changed. Load the latest reviews and check which actions are still available.';
+    case 'INVOICE_APPROVAL_POLICY':
+      return 'The selected policy is no longer available for this request. Load the latest records and check the effective policy.';
+    case 'INVOICE_APPROVAL_SOURCE':
+      return 'The batch details no longer match. Load the latest records and inspect the lines and total again.';
+    case 'INVOICE_APPROVAL_KEY':
+      return 'This request conflicts with an earlier action. Load the latest records and verify what was recorded before continuing.';
+    default:
+      return 'The request conflicted with the current records. Load the latest batches and reviews before continuing.';
+  }
+}
+
 export const InvoiceBatchApprovalWorkspace = ({ choices }: { choices: Choice[] }) => {
   const [engagement, setEngagement] = useState(''),
     [locked, setLocked] = useState(false);
@@ -105,7 +124,12 @@ const InvoiceApprovalEngagement = ({
     [policyReason, setPolicyReason] = useState(''),
     [pending, setPending] = useState<InvoiceApprovalOperation | null>(null),
     [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [refusal, setRefusal] = useState('');
+  const guidance = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (refusal) guidance.current?.focus();
+  }, [refusal]);
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
@@ -149,6 +173,7 @@ const InvoiceApprovalEngagement = ({
     setPolicyReason('');
     setPending(null);
     setBusy(false);
+    setRefusal('');
     setNotice(message);
   };
   useEffect(() => {
@@ -172,7 +197,7 @@ const InvoiceApprovalEngagement = ({
   }, [engagementId]);
   const run = async (
     fn: (c: RateContext) => Promise<void>,
-    action: { readFailure: string } | 'operation',
+    action: { readFailure: string } | 'operation' | 'receipt',
   ) => {
     if (inFlight.current) return;
     if (context.current && !isRateContextCurrent(context.current)) {
@@ -189,13 +214,24 @@ const InvoiceApprovalEngagement = ({
     inFlight.current = true;
     setBusy(true);
     setNotice('');
+    setRefusal('');
     try {
       await fn(c);
     } catch (error) {
       if (!mounted.current || generation.current !== n) return;
       if (!isRateContextCurrent(c)) {
         clear('Account, role or scope changed. Reload.');
-      } else if (action === 'operation') {
+      } else if (action === 'operation' && error instanceof ApiClientError && [400, 403, 409, 422].includes(error.status)) {
+        if (error.status === 403 || error.code === 'INVOICE_APPROVAL_CONTEXT') {
+          clear('');
+        } else {
+          setPending(null);
+          setLoaded(false);
+          setSource(null);
+          setInspected(null);
+        }
+        setRefusal(refusalGuidance(error));
+      } else if (action === 'operation' || action === 'receipt') {
         setNotice('The operation could not be confirmed. Read the original receipt if offered; otherwise reload.');
       } else if (error instanceof ApiClientError && [401, 403].includes(error.status)) {
         clear('Invoice approval access could not be verified. Check your account and scope, then load again.');
@@ -292,30 +328,18 @@ const InvoiceApprovalEngagement = ({
     if (pending) return;
     void run(async (c) => {
       setPending(op);
-      try {
-        const receipt = await invoiceBatchApprovals.run(op, engagementId, c);
-        retainRecoveryDraft(op, receipt);
-        setPending(null);
-        setLoaded(false);
-        setPolicies([]);
-        setDrafts([]);setCorrections([]);setCorrectionNext(null);
-        setApprovals([]);
-        setSource(null);
-        setInspected(null);
-        setNotice(op.type === 'withdrawal'
-          ? 'Review withdrawn. Inspect the draft before submitting a fresh review.'
-          : 'Operation recorded. Reload the current batch and reviews before another action.');
-      } catch (e) {
-        if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
-          setPending(null);
-          setLoaded(false);
-          setSource(null);
-          setInspected(null);
-          setNotice('The operation was refused. Reload before a deliberate new request.');
-          return;
-        }
-        throw e;
-      }
+      const receipt = await invoiceBatchApprovals.run(op, engagementId, c);
+      retainRecoveryDraft(op, receipt);
+      setPending(null);
+      setLoaded(false);
+      setPolicies([]);
+      setDrafts([]);setCorrections([]);setCorrectionNext(null);
+      setApprovals([]);
+      setSource(null);
+      setInspected(null);
+      setNotice(op.type === 'withdrawal'
+        ? 'Review withdrawn. Inspect the draft before submitting a fresh review.'
+        : 'Operation recorded. Reload the current batch and reviews before another action.');
     }, 'operation');
   };
   const reconcile = () => {
@@ -330,7 +354,7 @@ const InvoiceApprovalEngagement = ({
         setNotice(pending.type === 'withdrawal'
           ? 'Withdrawal confirmed. Inspect the draft before submitting a fresh review.'
           : 'The original request was confirmed by a read-only receipt. Reload.');
-      }, 'operation');
+      }, 'receipt');
   };
   const canConfigure = ['commercial.contracts.manage', 'commercial.invoice_approval.manage'].every(
       hasRatePermission,
@@ -411,6 +435,13 @@ const InvoiceApprovalEngagement = ({
   };
   return (
     <div className="space-y-3">
+      {refusal && (
+        <p ref={guidance} role="alert" tabIndex={-1}
+          className="scroll-mt-24 rounded-lg border-l-4 border-primary bg-slate-50 p-3 text-heading focus:outline-primary">
+          <strong className="block">Invoice review action refused</strong>
+          {refusal}
+        </p>
+      )}
       <button type="button" disabled={busy || !!pending} onClick={() => load()}>
         Load invoice batches and reviews
       </button>
