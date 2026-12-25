@@ -19,7 +19,7 @@ const healthReads = [];
 const unexpectedFetches = [];
 const captured = new Map();
 const reports = new Map();
-let refuseNextExport = false;
+let refusedStatus = 0;
 let holdNextExport = false;
 let releaseExport;
 const scope = {organizationId: 'synthetic-organization', legalEntityId: 'synthetic-legal-entity'};
@@ -54,9 +54,10 @@ window.fetch = async (url, init = {}) => {
       holdNextExport = false;
       await new Promise(resolve => { releaseExport = resolve; });
     }
-    if (refuseNextExport) {
-      refuseNextExport = false;
-      return Response.json({error:'Synthetic internal details withheld'},{status:409});
+    if (refusedStatus) {
+      const status = refusedStatus;
+      refusedStatus = 0;
+      return Response.json({error:'Synthetic internal details withheld'},{status});
     }
     const report = reports.get(body.expectedToken);
     const rows = new Map(report.rows.map(row => [row.id, row]));
@@ -129,7 +130,7 @@ window.plannedHarness = {
     buttonHandler('Refresh planned utilization')();
     this.invoke(labels);
   },
-  refuseExport() { refuseNextExport = true; },
+  refuseExport(status = 409) { refusedStatus = status; },
   holdExport() { holdNextExport = true; },
   finishExport() { releaseExport(); releaseExport = undefined; },
   hide() { root.render(null); },

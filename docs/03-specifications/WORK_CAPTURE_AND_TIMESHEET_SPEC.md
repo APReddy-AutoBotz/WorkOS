@@ -20,6 +20,10 @@ In Day view, align all seven daily totals across the week. When space is tight, 
 
 Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
 
+## Confirming a draft
+
+After the server confirms a whole-week draft, show a single dismissible status beside Save Draft in compact Day and Week views. Keep the total visible. Do not announce success while a write is pending or after a refusal. Retire the confirmation on the next change, including invalid hour text. Switching to the detailed editor keeps its existing notice location. Saving a draft does not submit it for review.
+
 ## Leaving an unfinished week
 
 Before following a link, going Back or Forward, or opening another saved week, review unsaved changes on a draft or rejected week. Check the entire Saturday through Friday period, including invalid text on a hidden day. A jump within the same editor preserves edits. Cancellation keeps the local values. Explicit discard retires the editor even on an immediate return. Reopen the week from the server without submitting, resubmitting or altering retained history.
@@ -27,6 +31,10 @@ Before following a link, going Back or Forward, or opening another saved week, r
 When the server rejects a stale week with `WORK_CAPTURE_WRITE_CONFLICT` (409), the compact editor shows the current worker their local entries across the week as read-only. Distinguish the local total from saved work. Allow review of notes, references and billing choices before discarding. Keep the existing navigation safeguards. Do not retry, merge, persist a new local copy or show this review after an access change, a different error or an uncertain response.
 
 During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
+
+## Opening a week
+
+Daily and weekly entry require both the current worker’s week and the applicable activity choices. If these reads remain incomplete after 12 seconds, cancel the outstanding requests, announce the delay and keep editing disabled. **Reload work** starts a fresh check in the current scope. Ignore late results from earlier loads. The deadline applies only to opening the editor. Never retry a save or submission automatically.
 
 ## Records and states
 

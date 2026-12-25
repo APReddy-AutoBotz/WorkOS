@@ -39,12 +39,39 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         permissions:['timesheets.submit','projects.view','employees.view']},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.reader)});
       const button=name=>page.getByRole('button',{name,exact:true});
       const dialog=page.getByRole('dialog',{name:'Add time'});
+      const savedMessage='Draft timesheet saved.';
+      const confirmation=page.getByText(savedMessage,{exact:true});
       const save=async()=>{
-        const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
-        await button('Save Draft').click();
-        const result=await response;
+        let release;
+        const held=new Promise(resolve=>{release=resolve;});
+        const path='**/api/timesheets';
+        const delayed=async route=>{
+          if(route.request().method()==='POST')await held;
+          await route.continue();
+        };
+        await page.route(path,delayed);
+        const sent=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.method()==='POST');
+        try {
+          await button('Save Draft').click();
+          await sent;
+          assert.equal(await confirmation.count(),0);
+        } finally {
+          release();
+        }
+        const result=await (await sent).response();
+        await page.unroute(path,delayed);
+        assert.ok(result);
         assert.equal(result.status(),200,await result.text());
-        await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
+        await confirmation.waitFor();
+        const status=page.getByRole('status').filter({hasText:savedMessage});
+        assert.equal(await status.count(),1);
+        const message=await confirmation.boundingBox();
+        const action=await button('Save Draft').boundingBox();
+        const viewport=page.viewportSize();
+        assert.ok(message && action && viewport);
+        assert.ok(message.y>=0 && message.y+message.height<=viewport.height,'Save confirmation must be visible without scrolling');
+        assert.ok(Math.abs(message.y-action.y)<64,'Confirmation must be next to Save Draft');
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       };
       const start=async()=>{
         await button('Add time').click();
@@ -58,6 +85,44 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         await dialog.waitFor({state:'hidden'});
       };
       await page.goto(server.url+'/tests/fixtures/work-category.html');
+      await button('Day').waitFor();
+      // Keep the first response outstanding through a successful explicit retry.
+      let recoveryWrites = 0;
+      const countWrites = request => {
+        if (request.method() !== 'GET' && new URL(request.url()).pathname === '/api/timesheets') recoveryWrites++;
+      };
+      page.on('request', countWrites);
+      for (const path of ['/api/timesheets', '/api/v1/work-categories/options']) {
+        const matches = url => url.pathname === path;
+        let reads = 0;
+        let release;
+        const hold = new Promise(resolve => { release = resolve; });
+        await page.route(matches, async route => {
+          if (++reads !== 1) return route.continue();
+          const response = await route.fetch();
+          await hold;
+          await route.fulfill({response});
+        });
+        try {
+          await button('Reload work').click();
+          const message = page.getByText('Loading this week took too long. Choose Reload work to try again.', {exact:true});
+          await message.waitFor({timeout: 15_000});
+          assert.ok(await page.getByRole('alert').filter({has:message}).isVisible());
+          assert.equal(reads, 1);
+          assert.equal(await button('Add time').count(), 0);
+          assert.equal(await button('Save Draft').count(), 0);
+          await button('Reload work').press('Enter');
+          await button('Day').waitFor();
+          await message.waitFor({state:'hidden'});
+          assert.equal(reads, 2);
+        } finally {
+          release();
+          await page.unrouteAll({behavior:'wait'});
+        }
+        await button('Add time').waitFor();
+      }
+      page.off('request', countWrites);
+      assert.equal(recoveryWrites, 0);
       await button('Day').click();
       await start();
       await dialog.getByRole('option',{name:'Work without a client or assignment'}).click();
@@ -74,7 +139,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await category.selectOption('SERVICE');
       await dialog.getByRole('checkbox').check();
       await finish('Covered the contracted support window');
+      await page.setViewportSize({width:375,height:812});
       await save();
+      const hours=page.getByRole('textbox',{name:/ hours for /}).first();
+      const previous=await hours.inputValue();
+      await hours.fill('25');
+      assert.equal(await confirmation.count(),0);
+      await page.getByText(/Unsaved changes/).waitFor();
+      await hours.fill(previous);
+      await page.setViewportSize({width:1280,height:900});
       // Leave a phone on the same saved week while the first tab records more work.
       const phone=await context.newPage();
       phone.setDefaultTimeout(12000);
@@ -125,9 +198,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await dialog.getByRole('checkbox').isChecked(),false);
       await finish('Courtesy follow-up');
       await save();
+      await button('Dismiss notice').press('Enter');
+      assert.equal(await confirmation.count(),0);
       const conflict=phone.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
       await tap('Save Draft');
       assert.equal((await conflict).status(),409);
+      assert.equal(await phone.getByText(savedMessage,{exact:true}).count(),0);
       const local=phone.getByRole('region',{name:'Local week'});
       await local.getByText('4.75h',{exact:true}).waitFor();
       for (const text of ['1.5h','Follow-up call','SYN-FOLLOW','Billing requested','No billing requested'])
@@ -151,6 +227,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         ? route.fulfill({status:403,json:{code:'WORK_SCOPE_DENIED',error:'Work access denied.'}}) : route.continue());
       await tap('Save Draft');
       await phone.getByText(/Work access denied/).waitFor();
+      assert.equal(await phone.getByText(savedMessage,{exact:true}).count(),0);
       assert.equal(await local.count(),0);
       assert.equal(await phone.getByText('SYN-FOLLOW').count(),0);
       await phone.unroute('**/api/timesheets');
@@ -187,7 +264,29 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           if (daily) assert.equal(await container.getByRole('button', {name:new RegExp('^Remove .+'+label+'$')}).count(), 1);
         }
       };
-      await verifyEntryNames(page.getByRole('region',{name:'Time entries'}), true);
+      const timeEntries = page.getByRole('region',{name:'Time entries'});
+      await verifyEntryNames(timeEntries, true);
+      const checkEntryActions = async (container, daily, width) => {
+        const actions = container.getByRole('button', {name:/^(Details for |Remove )/});
+        assert.equal(await actions.count(), daily ? 6 : 3);
+        for (const action of await actions.all()) {
+          await action.scrollIntoViewIfNeeded();
+          const bounds = await action.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            const prev = el.previousElementSibling.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + 2, r.top + r.height / 2);
+            return {width:r.width, height:r.height, gap:r.left-prev.right,
+              aligned:Math.abs(r.top-prev.top)<1, inside:r.left>=0 && r.right<=innerWidth, hit:el.contains(hit)};
+          });
+          const min = daily || width < 1024 ? 44 : 32;
+          assert.ok(bounds.width >= min && bounds.height >= 44 && bounds.gap >= (daily ? 8 : 4)
+            && bounds.aligned && bounds.inside && bounds.hit, 'Entry action at '+width+' '+JSON.stringify(bounds));
+        }
+      };
+      for (const width of [320,375,768,1280]) {
+        await page.setViewportSize({width,height:812});
+        await checkEntryActions(timeEntries, true, width);
+      }
       if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/day.png',fullPage:true});
       await button('Week').click();
       await page.getByRole('table').getByText('4h',{exact:true}).first().waitFor();
@@ -198,6 +297,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           'Weekly entries must fit without sideways scrolling at '+width);
         assert.equal(await week.getByRole('textbox').count(),3);
         await verifyEntryNames(week, false, editable);
+        if (editable) await checkEntryActions(week, false, width);
         const labels=week.locator('tfoot td span:visible');
         assert.equal(await labels.count(),width<1024?7:0);
         for (const input of await week.getByRole('textbox').all()) {

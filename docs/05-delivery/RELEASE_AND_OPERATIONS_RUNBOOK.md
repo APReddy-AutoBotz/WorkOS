@@ -138,6 +138,8 @@ If a time and materials portfolio search returns no items for the service week, 
 
 Follow the same invoice from draft through independent review, export and manual billing confirmation. Compare its lines and total against reconciliation, then reopen the receipt on a phone. Check that a one-decimal USD total such as 125.1 reads USD 125.10 throughout. For a correction, also verify the sign and currency against the original charge. Compare the downloaded bytes with the retained artifact digest. Use the server amounts for verification and leave the original CSV, rates and calculation evidence intact. A manual confirmation does not verify payment.
 
+If a download reports that billing records changed, both reports have been cleared. Use the focused load button to fetch the latest figures for the selected filters. Check the original charge, any credits and the confirmed total before entering a new reason. The rejected request produces no file. For an uncertain or previously recorded export, check report audit history before requesting another download. Restoring the prior client leaves server checks intact but requires operators to discard both old reports manually.
+
 In Commercial Drafting, load billing reconciliation for an authorized engagement. Compare the visible control totals, boundary amounts and item lineage in the same currency. Native amounts use the currency's usual decimal places and keep every additional significant digit. For example, USD 250.3 displays as USD 250.30 and GBP 100.025 stays GBP 100.025. Organization base equivalents retain the selected conversion precision. Check the source records and report date if amounts differ after accounting for trailing zeros.
 
 In an isolated session, load both billing reports and fill both export reasons. Withdraw invoice export view access and request either report again. Confirm both results and download controls disappear. Use **Refresh my access** from the account menu to update navigation. Repeat with each CSV action. After authorized access returns, load both reports again and check that the reasons are blank. For an interrupted export, check the audit history before retrying.
@@ -195,6 +197,12 @@ To roll back, revert this UI change and rebuild the frontend. Preserve all work 
 Run `node tests/data-quality-export-browser-smoke.mjs` with a disposable test database and the locked browser installed. With an issue type selected, delay the report read. Verify **Stop waiting** appears after five seconds, the page ends the wait after one minute and **Reload report** restores the filter. A late response must never replace newer results. Switching workspace clears the previous selection. No score, rows or download should be available before verification.
 
 Stopping the browser read does not guarantee that a running database query has ended. Investigate repeated delays using service readiness and request timings. Never retry an audited export automatically. Revert the report change through review and rebuild the frontend if needed. No database rollback is required.
+
+## Verify draft feedback
+
+Use a synthetic employee in an open reporting week. In compact Day at phone width, edit hours and save. Confirm one status beside Save Draft without scrolling. Change an hour to an invalid quantity and verify that the saved message disappears and saving is disabled. Correct the value and repeat in Week. Dismiss the status by keyboard and reopen the week to check the stored amount.
+
+If a save is refused or the result is uncertain, follow the displayed recovery instructions. Confirm the stored week before attempting another write. To roll back this presentation change, restore the previous frontend. No schema or data conversion is needed.
 
 ## Worklog setup
 
@@ -548,6 +556,8 @@ The receipt must contain seven distinct operation IDs. Match each to a scoped Sw
 Keep synthetic results separate from the buyer’s named role tests. If this rehearsal fails, retain the test log privately and withhold the affected evidence until corrected. Reverting the test requires no product migration or permission change.
 
 ## Verify weekly work entry
+
+At 320, 375, 768 and 1280 pixels, check an editable project entry in Day and Week. Open the note with the speech bubble. In Day, the separate bin button must ask for confirmation before removing hours. Both Day buttons and the note in the stacked Week layout have at least 44 by 44 CSS pixels. The wide weekly grid keeps a narrower note button to leave room for decimal hours. Confirm that switching views preserves the entry.
 
 Run `node tests/work-entry-browser-smoke.mjs` with Chromium and disposable PostgreSQL. In Day view, resize the editor with a saved decimal entry. Compare the seven totals at 320, 360 and 375 pixels and again on desktop. Each weekday must have the same date layout and each total must start on the same line. Confirm the selected date and hours survive resizing. Log two rows for the same project and activity with opposite billing requests. Check that assistive technology can distinguish their hours, details and removal controls without relying on the amount. Repeat an internal activity twice. Check that the two lines have visible numbers in Day and Week. Remove the new entry and confirm that the original hours remain and the numbering disappears. Restore the prior frontend to revert the layout and labels.
 
@@ -1351,11 +1361,28 @@ The current-schema path of `npm run test:restore` exercises an earlier contract 
 
 ## Backup and restore
 
+Before starting the API in step 4, [compare restored channel deliveries](#compare-restored-channel-deliveries). The API starts workers. An older archive can put messages already delivered back in the queue.
+
 1. Record the application commit, database version, migration ledger, backup timestamp and approved reconciliation totals. Configure buyer-controlled encrypted storage, access, retention and an off-site copy. Provision cluster roles, extension binaries, deployment secrets and external document storage through their respective recovery procedures.
-2. Use the matching PostgreSQL client tools. Supply connection details via a protected service file and password file. Run `pg_dump --format=custom --no-password --file=workos.dump --dbname=service=workos_backup` into a restricted directory. Verify the stored archive checksum against the digest recorded at backup time.
+2. Use the matching PostgreSQL client tools. Supply connection details via a protected service file and password file. Run `pg_dump --format=custom --no-password --file=workos.dump --dbname=service=workos_backup` into a restricted directory. Verify the stored archive checksum against the digest recorded at backup time. Retain a separate [access reference](#compare-restored-access-records) and compare it before starting the restored service.
 3. Provision a fresh isolated recovery database with the expected owners. Verify the target service points to it, then run `pg_restore --single-transaction --exit-on-error --no-password --dbname=service=workos_recovery workos.dump`. Keep outbound integrations disabled. If restoration fails, investigate before retrying in a new recovery database.
 4. [Reconcile recovered access](#reconcile-recovered-access) before enabling the application login. Start the matching release in isolation. Check the ledger, audit continuity, financial totals, authorized and denied role journeys, and an audited write. Record elapsed recovery time and the latest recovered transaction against the buyer’s RTO and RPO before authorizing cutover.
 5. For synthetic release evidence, point `WORKOS_TEST_DATABASE_URL` at a disposable loopback PostgreSQL instance with database creation rights and run `npm run test:restore`. The test uses disposable source and recovery databases and compares row counts and fingerprints for every public table before starting the recovered API. It checks the original audit rows and verifies that an audited write after recovery retains the actor, scope, operation and protected snapshot. The same rehearsal checks scoped history and CSV export after restoring both the current and historical 082p archives.
+
+**Before step 4**, [compare recovered invoice records](#compare-recovered-invoice-records) against an independent capture taken at the last verified source cutoff.
+
+### Compare recovered invoice records
+
+Keep the application, workers and outbound delivery stopped. Run this comparison before starting a recovered release. A complete backup can predate an accepted export or confirmation. Access checks, empty notification queues and equal totals alone cannot establish the latest billing state.
+
+1. Freeze source writes and wait for in-flight work to finish. Use the matching release, verified database connection and approved migration configuration. Run `node server/invoice-recovery.mjs --capture` on the authoritative source. Require exit 0 and retain the single JSON line unchanged in independently protected storage. Record buyer, database, release, UTC cutoff and archive identity separately. Renew the capture after later activity. The fingerprint is sensitive and cannot authenticate its own origin.
+2. Verify the evidence and the target connection. In a shell with byte-preserving input redirection, run `node server/invoice-recovery.mjs --compare < protected-invoices.json` on the isolated recovery database. Use an authorized reader with full visibility. Both operations read the migration ledger and invoice records in a consistent read-only transaction. Allow time and resources for a full scan including payloads.
+3. Require exit 0, `matches: true` and zero unresolved provider reservations. Exit 2 indicates a difference or a reservation lacking a terminal result, even if the copies agree. Exit 1 indicates unavailable evidence, such as a failed read, incompatible migration ledger or malformed reference. Hold on any other output, interruption, untrusted evidence or missing source. Never substitute a capture made from the target.
+4. On hold, preserve both histories and reconcile with Finance against the original batch, request IDs, immutable CSV bytes, signed totals, confirmations and downstream receipts. Check rejected and uncertain deliveries with the provider. Recover a newer copy or complete authorized reconciliation before repeating the check. Never resubmit an export or confirmation to fill a gap.
+
+The comparison covers the register and eligibility events, reservations and cancellations, batch reviews, CSV requests and results, provider attempts, manual confirmations, reversal decisions and audit records with invoice entity types. A match describes this inventory at the recorded cutoff. Separately verify source completeness, later activity, upstream work and contracts, independent downstream records, access, notifications and audit continuity. This is an operator step. The server does not enforce it on startup. If rolling back the tool, retain protected evidence and keep billing paused until those checks are complete.
+
+### Archive compatibility
 
 Migration 082q sets a fixed function lookup path for the CHECK validators that call other WorkOS functions. This lets PostgreSQL validate populated policies during archive restoration with its empty session search path. Apply 082q before taking the release backup, then rehearse that archive on a fresh database. Archives made before 082q retain their original validator definitions. Where the source is still available, migrate it and take a new verified archive. Retain the validator settings on application rollback.
 
@@ -1374,6 +1401,26 @@ Run `npm run test:commercial-drafting-journey -- --restore-credit` with Chromium
 The CI step summary records the public table count, migration count, archive snapshot age at the simulated incident, and elapsed time from that incident through recovered application verification. The standard-profile targets are 24 hours for RPO and 8 hours for RTO. The synthetic incident occurs immediately after backup. Buyer acceptance also requires evidence of the deployed backup cadence, retention, archive access, data volume, and operator cutover time.
 
 Buyer policy defines frequency, retention, encryption and RPO/RTO. Restore rehearsal verifies application version, schema, organization/configuration, users/roles, critical counts, audit continuity, commercial control totals and representative role journeys.
+
+## Compare restored access records
+
+Use the matching release and dedicated recovery operator on both sides. Keep the target isolated with traffic, workers and delivery stopped. Use the protected database configuration for the migration command, including verified TLS. The tool needs unfiltered reads of the migration ledger and the access inventory in the source code. Do not grant additional rights to the runtime or disable row security to obtain a result.
+
+1. At a verified source cutoff with writes frozen, run `node server/access-recovery.mjs --capture`. Require exit 0. Retain the single JSON line unchanged in independent, protected storage. Record its provenance, buyer, database, release, UTC cutoff and archive reference separately. Keep the capture out of logs and source control. The fingerprints contain sensitive evidence and do not authenticate the source.
+2. Confirm that the baseline covers the latest decisions through the incident cutoff. A capture taken with an older backup can miss later withdrawals. If the baseline is unavailable or outdated, hold reopening and reconcile independently. Never generate a replacement reference from the restored copy.
+3. Verify the target connection. From a shell supporting byte-preserving standard input redirection run `node server/access-recovery.mjs --compare < protected-access.json`. The comparison reads a consistent snapshot and rolls it back. Exit 2 names changed areas. Exit 1 means comparison was unavailable, including an incompatible migration level, missing table, filtered read or invalid reference. Hold for either result, unexpected output or interruption. Investigate against approved records and audit history. Recover a newer copy or reconcile with the authorized operator before repeating the check.
+4. Exit 0 with `matches` true covers only the six inventoried areas below. Record the result. Separately verify database roles, privileges and policies, external identity state, project and financial authority, deployment configuration and access changes since capture. If a previous session could regain access, rotate the signing secret across replicas before starting. Recheck fresh and revoked sessions in isolation before cutover.
+
+| Area | Records compared |
+|---|---|
+| Accounts | Account and worker identifiers, status, worker binding, password-change flag, reporting manager, director qualification fields (designation and department), primary director, employment dates, entity, identity provider links, Teams bindings (employee, tenant, user, status and provenance) and reviewer link generations. Passwords, Teams sign-in names and employee notes are excluded. |
+| Roles | Roles, account assignments and Entra group mappings |
+| Scopes | Organizations, legal entities, user scopes, directors, worker mappings and audit grants |
+| Permissions | Definitions, role permissions, personal grants, change history and module release decisions |
+| Delegations | Approval and canonical delegations, withdrawals, stage bindings and recorded decision links |
+| Sessions | Session policy and revocation records, including account-wide revocations |
+
+The tool checks data only. It does not update the target, validate the authenticity of the capture or start the service. A metadata change in an inventoried row can require review even when effective access is unchanged. Preserve both evidence sets during rollback. Use a matching build to repeat the check and keep the target offline if currency or compatibility is uncertain.
 
 ## Review account permissions
 
@@ -1400,6 +1447,19 @@ If the read fails, choose **Try again**. Never repeat a grant to fix outdated na
 Before adding a billing view, check **T&M reconciliation** for each directly assigned role. Expand **Missing view permissions** and compare the missing keys with the proposed change. If **Report export** is included, completing the six views could enable scoped CSV downloads. If downloads are outside the approved duties, cancel the change and review the combination with the access owner. Removing one grant can leave the same key available through the role. Refresh and verify the result, then test allowed and denied records with the intended identity. Reverting the frontend removes this guidance and leaves any saved access unchanged.
 
 If the permission change response is interrupted, use the refreshed role matrix and account preview to review the current state. If Permission Settings cannot load current access, use **Reload Permission Settings** before making changes.
+
+## Compare restored channel deliveries
+
+Keep the API, scheduled jobs and outbound connections off. Quiesce writers on the source for the final capture. Use the same release, PostgreSQL version and schema at both ends. Use a protected database configuration for an authorized operator with full read visibility on the 11 public channel delivery tables, 11 attempt tables and `informational_digest_members`. The command uses the migration connection settings and a read-only snapshot. It scans each ledger in ID order. Allow time for a full scan and rehearse it at deployment scale.
+
+1. At the latest verified source cutoff, run `node server/delivery-recovery.mjs --capture`. Save the single JSON line unchanged in independent, access-controlled storage. Record deployment, database, release, time and recovery point separately. Protect the integrity of both records. Repeat after later activity. A capture can include unresolved work.
+2. Verify the target database and the provenance and currency of the source capture. Run `node server/delivery-recovery.mjs --compare < protected-capture.json` from a shell with byte-preserving input redirection. Never regenerate the reference from the recovery target.
+3. Exit 2 means different records or outstanding work. Investigate pending, sending, failed and unconfirmed deliveries and open or uncertain attempts. Exit 1 means unavailable evidence. Hold recovery on any error, missing or stale evidence, or incomplete output. Obtain a later verified restore point or reconcile through the authorized incident procedure. Preserve receipts and audit history. Repeat before startup.
+4. Exit 0 from comparison means matching records with no outstanding channel states. Even two empty inventories can match. Independently reconcile provider receipts, activity since capture, upstream queues, access decisions and other integrations before authorizing any replay. Duplicate delivery remains possible if the last provider action was never recorded. This command cannot authorize cutover, send messages or change startup. If the tooling is rolled back, keep workers offline and perform the comparison manually.
+
+A daily approval or invoice notification can remain pending with an infinite retry date. It counts as settled only when linked to an accepted or suppressed digest. Missing links and unresolved bundles keep the comparison on hold. Counts cover both the original rows and the bundles. A membership change also invalidates the comparison.
+
+Run `npm run test:delivery-health` and `node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest` against disposable local PostgreSQL for comparison and failure cases.
 
 ## Verify restored delivery monitoring
 
@@ -1440,7 +1500,7 @@ The Finance export card on the integration mapping pages shows whether the deplo
 
 Utilization Analysis exports the scoped report roster from Reports Center and Import / Export. The audit names the source date, expected weekly hours, format version and SHA-256. Use its history reference to locate the matching export, and compare the checksum to the downloaded file. Unknown actual percentages and unavailable planned totals are blank.
 
-Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. If the report changed, refresh and verify the filters before exporting. The audit records the selected date, worker IDs, report token, file format version and file checksum.
+Export Plan and CSV in the detailed Planned Utilization report download the same selected worker rows. Test a reporting transfer with a previously loaded plan. Try Export Plan or CSV. A conflict or access refusal must remove the previous roster and measurements and disable downloads. Choose **Reload report**, check the visible people and reapply filters before exporting. For an uncertain network outcome, check export history before retrying. To roll back, restore the previous frontend and require a refresh after each refusal. Keep server checks and history intact. The audit records the selected date, worker IDs, report token, file format version and file checksum.
 
 Actual Utilization Global Report takes the selected month and review status. Audit Trail adds the current worker search and work entry details. If a stale-report message appears, refresh the report and check the selections before downloading. The scoped audit records the matching import/export history, timesheet IDs, report date, expected weekly hours and file checksum.
 
@@ -1965,6 +2025,12 @@ Submission assurance describes retained operational evidence, not billing eligib
 
 MyTimesheet displays assurance only after the selected worker/week loads. Changing week or identity abandons the old view's presentation; an already-dispatched save can still complete on its original period. Return to that period and reload to reconcile its history before repeating an uncertain submission. A failed load keeps submission disabled; reload the current view to recover.
 
+## Recover a stalled Worklog
+
+If the week takes more than 12 seconds to load, the employee sees an alert and can choose **Reload work**. Confirm the week and assignments before editing. If the problem persists, check server readiness and timings for the employee’s work history, assignments, capture modes and activity choices. Record the time and operation identifiers without session data. The alert concerns a read. For an uncertain save, check the stored version before repeating any action.
+
+Run `node tests/work-entry-browser-smoke.mjs` with disposable PostgreSQL and Chromium. It holds the history and category reads separately, checks that editing stays unavailable, retries by keyboard and releases the late response. No automatic write should occur. Roll back using the prior web bundle. No database change is involved.
+
 ## Daily and weekly work capture (PR-008C)
 
 An authorized scoped settings manager must explicitly enable weekly grid, daily entry or both; no default mode or permission is installed. Both presentations save the same complete weekly header. Daily entry reaches all seven Saturday-Friday dates and does not create daily approval. Hidden dates, distinct contexts and preserved entries remain part of the complete save.
@@ -2381,6 +2447,8 @@ Select **Load approved-unbilled register** again after a failed read, including 
 An access denial on the register also clears the engagement and portfolio reconciliation results. If a report is denied first, the register clears as a precaution. Reload the register separately. You may still have register access if only your reporting permissions changed. After access is restored, select the engagement again and reload the reports. Register reads issue no billing decisions. If a separate write is still awaiting confirmation, use **Read original billing receipt** before taking further action. Never resubmit a billing decision to refresh the register.
 
 ### T&M billing review cancellation
+
+In T&M billing eligibility, inspect a pending review marked **Needs attention**. Check the snapshot, current policy and owner access. Restoring a lost owner scope does not revive the old review. A billing manager can cancel with a reason, reload and request a separate review if the source is eligible. Verify the original shows Cancelled, the new review has zero decisions and the register stays unchanged until final approval. To roll back this guidance alone, restore the previous frontend. Retain all review and cancellation history.
 
 After a billing stage changes, reload the engagement, inspect the current review and enter a new reason if cancellation is still intended. API clients send the inspected expectedSequence. Older callers omitting it can cancel at sequence zero or replay their original accepted command. Deploy the API before the web client and roll both back together if needed.
 

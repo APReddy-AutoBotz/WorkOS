@@ -724,7 +724,7 @@ const TmBillingEngagement = ({
               <option value="">Choose a review</option>
               {approvals.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.state.status} · {x.id}
+                  {x.state.status === 'Pending' && !x.current ? 'Pending · Needs attention' : x.state.status} · {x.id}
                 </option>
               ))}
             </select>
@@ -741,14 +741,35 @@ const TmBillingEngagement = ({
           <button type="button" disabled={busy || !!pending || !selected} onClick={inspect}>
             Inspect retained billing evidence
           </button>
-          {inspected && (
-            <section aria-label="Inspected billing review">
+          {inspected && chosen && (
+            <section aria-label="Inspected billing review" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
+              <div role="status" className="space-y-2">
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <strong>{chosen.state.status}</strong>
+                  <span>Completed decisions: {chosen.state.sequence}</span>
+                </p>
+                {chosen.state.status === 'Pending' && !chosen.current && (
+                  <div className="rounded-lg border-l-4 border-primary bg-primary/5 p-3">
+                    <p className="font-semibold">This review can no longer be approved</p>
+                    <p className="mt-1">
+                      Check the billing evidence, policy and owner access.
+                      {canManage
+                        ? ' Cancel this review with a reason. If the work is still eligible, reload and request a new review. Decisions start over.'
+                        : ' Ask a billing manager to check whether a new review is needed.'}
+                    </p>
+                  </div>
+                )}
+              </div>
               <BillingSnapshotEvidence source={inspected.source} />
-              <p>
-                Review {chosen?.id} · {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
-                {chosen?.ownerUserId} ({chosen?.ownerRole}). Completed decisions: {chosen?.state.sequence}.
-              </p>
-              {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
+              <details key={chosen.id}>
+                <summary>Review and owner details</summary>
+                <dl>
+                  <dt>Review ID</dt><dd>{chosen.id}</dd>
+                  <dt>Owner ID</dt><dd>{chosen.ownerUserId}</dd>
+                  <dt>Owner role</dt><dd>{chosen.ownerRole}</dd>
+                </dl>
+              </details>
+              {canDecide && chosen.current && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Decide the inspected stage</legend>
                   <label>
@@ -776,9 +797,9 @@ const TmBillingEngagement = ({
                   </button>
                 </fieldset>
               )}
-              {canManage && chosen?.state.status === 'Pending' && (
+              {canManage && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
-                  <legend>Invalidate pending review</legend>
+                  <legend>Cancel pending review</legend>
                   <label>
                     Cancellation reason
                     <input

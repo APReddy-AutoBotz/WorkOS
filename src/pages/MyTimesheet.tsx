@@ -166,7 +166,12 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     return()=>{mounted.current=false;++generation.current;window.removeEventListener('workos:organization-scope-switch-requested',changed);window.removeEventListener('workos:organization-scope-changed',changed);window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
   },[]);
   const [assignedProjects, setAssignedProjects] = useState<AssignedWork[]>([]);
-  const [notice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean; routingRefused?: boolean } | null>(null);
+  const [lastNotice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean; routingRefused?: boolean } | null>(null);
+  // Only the exact rows acknowledged by this save can carry its confirmation.
+  // Invalid hour text lives outside the rows and must also retire that feedback.
+  const draftSaved = lastNotice?.type === 'success' && status === 'Draft';
+  const confirmedDraft = draftSaved && loaded && !saving && rows === savedRows.current && !hasInvalidHours;
+  const notice = draftSaved && (!confirmedDraft || !detailed) ? null : lastNotice;
   const noticeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (notice?.routingRefused) noticeRef.current?.scrollIntoView({block:'nearest'});
@@ -182,7 +187,20 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     setStatus('Draft');setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);setAssignedProjects([]);setModes(null);setMode(null);setWriteToken(null);
     const categoryOwner=captureCategoryContext('capture',()=>!cancelled&&request===generation.current&&ownsView());
     setCategoryDays([]);
-    Promise.all([workCaptureWorkspaceService.get(context),workCategoryService.options(gridStart,getWeekEnding(currentWeek),categoryOwner)]).then(([{projects,allocations,timesheets,modes:projection},categories])=>{
+    // One deadline for all reads that must agree before the week is editable.
+    // Retire this load even if a late response ignores cancellation.
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => {
+      cancelled = true;
+      controller.abort();
+      if (request === generation.current && ownsView()) {
+        setNotice({type:'danger', message:'Loading this week took too long. Choose Reload work to try again.'});
+      }
+    }, 12_000);
+    Promise.all([
+      workCaptureWorkspaceService.get(context, controller.signal),
+      workCategoryService.options(gridStart, getWeekEnding(currentWeek), categoryOwner, controller.signal),
+    ]).then(([{projects,allocations,timesheets,modes:projection},categories])=>{
       if(cancelled||request!==generation.current||!ownsView())return;
       if(!context||!isWorkCaptureContextCurrent(context)){blockWork();return;}
       setCategoryDays(categories);setServerDate(projection.serverDate);
@@ -221,8 +239,17 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         setStatus('Draft');setWriteToken(null);setWorkAssurance(undefined);setDuplicateEntryCheck(undefined);setHistoryHeader(undefined);setCaptureWarnings(undefined);setRejectionNote(undefined);
       }
       loadedContext.current=context;setLoadedOwner(context);setLoaded(true);
-    }).catch(()=>{if(!cancelled&&request===generation.current&&ownsView())setNotice({type:'danger',message:'Work could not be loaded. Reload before editing.'});});
-    return()=>{cancelled=true;};
+    }).catch(() => {
+      controller.abort();
+      if (!cancelled && request === generation.current && ownsView()) {
+        setNotice({type:'danger',message:'Work could not be loaded. Reload before editing.'});
+      }
+    }).finally(() => window.clearTimeout(deadline));
+    return () => {
+      cancelled = true;
+      window.clearTimeout(deadline);
+      controller.abort();
+    };
   },[currentUserId,currentWeekKey,scopeRevision,user?.role]);
   const reloadWork=()=>{
     resetBackendCheck();
@@ -733,6 +760,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           const next=removeVisibleCaptureRow(rows,hourDrafts,id,[day]);setRows(next.rows);setHourDrafts(next.drafts);
         }}
         change={updateHours} apply={addTime} selectDay={setDailyIndex}
+        confirmation={confirmedDraft ? {message:lastNotice.message, dismiss:()=>setNotice(null)} : undefined}
         editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
         advanced={()=>layout.setDetailed(true)}/>}
       {loaded && status === 'Rejected' && rejectionNote && (
