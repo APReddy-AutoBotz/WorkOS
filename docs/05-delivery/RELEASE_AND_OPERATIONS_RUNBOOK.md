@@ -1,5 +1,9 @@
 # WorkOS Release and Operations Runbook
 
+## Check partial billing visibility
+
+Run `node tests/billing-reconciliation-journey-browser-smoke.mjs` with isolated PostgreSQL and Chromium against the built frontend. Use a period with some confirmed entries and some available entries. Before opening the details, compare the native amounts with the matching confirmation control and available register rows. Net covers all register items. No payment status is implied. On a control exception the summary must disappear and the details must open. Restore the preceding frontend bundle for rollback. No API, permission or database changes are needed.
+
 ## Check draft client and owner search
 
 Run `npm run test:commercial-drafting-service` and `npm run test:commercial-drafting-journey` with the isolated PostgreSQL and Chromium test configuration. With over 200 clients and workers, use **Find client** and the owner search on a new engagement. Page through duplicate names, check the code or record reference, and reload the saved drafts to confirm both links. Check that removing workforce viewing access prevents searching by employee code. Removing contract management access must deny the search.
