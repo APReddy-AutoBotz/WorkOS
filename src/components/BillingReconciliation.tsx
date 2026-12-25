@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
 import { reportExportKey } from '../services/invoiceWorkspacePermissions';
 import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
+import { ApiClientError } from '../services/apiClient';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -28,6 +29,7 @@ const Evidence = ({ label, children }: { label: string; children: ReactNode }) =
 const stateLabel = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
 export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
+  const eligibilityHint = useId();
   const [engagement, setEngagement] = useState('');
   const selected=choices.find(choice=>(choice.selectionId ?? choice.id)===engagement);
   const chargeLabel=selected?.source==='fixed-fee'?'Fixed-fee':selected?.source==='retainer'?'Retainer':selected?.source==='service-units'?'Managed-service unit':'Managed-service period';
@@ -66,6 +68,17 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
   }, []);
+  const reportFailure = (run: number, error: unknown, fallback: string) => {
+    if (generation.current !== run) return;
+    if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) {
+      // The two reports share authority. A refusal on either makes both results unsafe to retain.
+      clear();
+      setEngagement('');
+      setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+      return;
+    }
+    setMessage(fallback);
+  };
   const reportContext = () => {
     if (current.current) {
       if (isRateContextCurrent(current.current)) return current.current;
@@ -108,9 +121,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
         start, end, source, context, agingAfter, compareCurrency ? currencyInput : undefined,
       );
       if (generation.current === run) setPortfolio(value);
-    } catch {
-      if (generation.current === run)
-        setMessage('Portfolio reconciliation could not be confirmed. Check access and reload.');
+    } catch (error) {
+      reportFailure(run, error, 'Portfolio reconciliation could not be confirmed. Check access and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -134,11 +146,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       }
       const result = await invoiceDrafts.reconciliation(engagement, context);
       if (generation.current === run) setReport(result);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'The scoped reconciliation could not be confirmed. Check access or report size and reload.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'The scoped reconciliation could not be confirmed. Check access or report size and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -165,11 +174,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage(`Report export recorded. Reference ${result.requestId}; SHA-256 ${result.sha256}.`);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'Export could not be confirmed. Check audit history and reload before another explicit request.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'Export could not be confirmed. Check audit history and reload before another explicit request.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -187,11 +193,15 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           <div className="space-y-4 p-4 sm:p-6">
           <fieldset disabled={busy} className="min-w-0">
             <legend>Portfolio reconciliation</legend>
+            <p id={eligibilityHint} className="mb-3">
+              Choose the dates when items became eligible for billing. Work completed in one week can become eligible in a later week.
+            </p>
             <div className="billing-fields">
             <label>
               Eligible from{' '}
               <input
                 type="date"
+                aria-describedby={eligibilityHint}
                 value={start}
                 onChange={(e) => {
                   setPortfolio(null);
@@ -203,6 +213,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               Eligible through{' '}
               <input
                 type="date"
+                aria-describedby={eligibilityHint}
                 value={end}
                 onChange={(e) => {
                   setPortfolio(null);
@@ -338,7 +349,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                 <p>Ask the finance owner to inspect the affected engagements for this source and date range before exporting.</p>
               )}
               {portfolio.controls.length === 0 ? (
-                <p>No visible eligibility events in this period.</p>
+                <p role="status">
+                  No visible items became eligible in this period. Check the selected sources and dates.
+                  {portfolio.source === 'time_and_materials' && ' For an individual item, check its eligibility date under Engagement reconciliation below.'}
+                </p>
               ) : (
                 <>
                   <div className="portfolio-controls">
@@ -590,6 +604,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                     <p><strong>{item.currency} {formatNativeAmount(item.currency, item.amount)}</strong> · {stateLabel(item.status)}</p>
                     <dl>
                       <Evidence label="Register item">{item.itemId} v{item.itemVersion}</Evidence>
+                      <Evidence label="Eligibility date"><time dateTime={item.eligibleOn}>{item.eligibleOn}</time></Evidence>
                       <Evidence label="Eligibility event">{item.eventId} v{item.eventVersion}</Evidence>
                       <Evidence label="Source">{'milestoneId' in item ? item.milestoneId ?? item.snapshotId : item.snapshotId}</Evidence>
                       <Evidence label="Eligibility approval">{item.eligibilityApprovalId}</Evidence>
