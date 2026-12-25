@@ -73,6 +73,7 @@ export const resetBackendCheck = () => {
 
 const TOKEN_KEY = 'workos_api_token';
 const SCOPE_KEY = 'workos_organization_scope';
+const SESSION_KEY = 'workos_session';
 let selectionVersion = 0;
 export type OrganizationScope = { organizationId: string; legalEntityId: string; organizationName?: string; legalEntityName?: string };
 export type ApiRequestContext = Readonly<{scope: OrganizationScope; token: string | null}>;
@@ -81,6 +82,7 @@ export const clearToken = () => {
   ++selectionVersion;
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(SCOPE_KEY);
+  sessionStorage.removeItem(SESSION_KEY);
 };
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
 export const getOrganizationScope = (): OrganizationScope | null => {
@@ -103,11 +105,11 @@ const scopeList = z.array(z.object({
 export const readOrganizationScopes = async (current = () => true): Promise<OrganizationScope[] | null> => {
   const version = selectionVersion;
   const context = {token:getToken(), scope:getOrganizationScope()};
-  const user = sessionStorage.getItem('workos_session');
+  const user = sessionStorage.getItem(SESSION_KEY);
   const ownsRequest = () => {
     const selected = getOrganizationScope();
     return current() && version === selectionVersion
-      && context.token === getToken() && user === sessionStorage.getItem('workos_session')
+      && context.token === getToken() && user === sessionStorage.getItem(SESSION_KEY)
       && context.scope?.organizationId === selected?.organizationId
       && context.scope?.legalEntityId === selected?.legalEntityId;
   };
@@ -220,6 +222,11 @@ async function apiFetch<T>(
   redirectOnUnauthorized = true,
   refreshTerminology = true,
 ): Promise<T> {
+  // The tab can change users or workspaces while the response body is loading.
+  const version = selectionVersion;
+  const token = getToken();
+  const user = sessionStorage.getItem(SESSION_KEY);
+  const scope = sessionStorage.getItem(SCOPE_KEY);
   const res = await fetch(path, {
     method,
     headers: {...getApiHeaders(scopeOverride), ...additionalHeaders},
@@ -229,7 +236,8 @@ async function apiFetch<T>(
 
   if (res.status === 401) {
     const payload = await res.json().catch(() => ({}));
-    if (redirectOnUnauthorized) {
+    if (redirectOnUnauthorized && version === selectionVersion && token === getToken()
+        && user === sessionStorage.getItem(SESSION_KEY) && scope === sessionStorage.getItem(SCOPE_KEY)) {
       clearToken();
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';

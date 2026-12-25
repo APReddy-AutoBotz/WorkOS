@@ -16,7 +16,7 @@ import { CanonicalDelegationEvidence } from './CanonicalDelegationEvidence';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 import { InvoiceReviewActions } from './InvoiceReviewActions';
 import type { WorkStage } from '../services/workApprovals';
-import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
+import { InvoiceReviewLines } from './InvoiceReviewLines';
 type Choice = { id: string; label: string };
 type Template = { key: string; subject: string; body: string };
 const events = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'];
@@ -31,7 +31,8 @@ export const InvoiceBatchApprovalWorkspace = ({ choices }: { choices: Choice[] }
     'notifications.view',
   ].every(hasRatePermission);
   return (
-    <section aria-label="Invoice batch approvals" className="my-4 space-y-3 rounded-xl border p-4">
+    <section aria-label="Invoice batch approvals"
+      className="my-4 min-w-0 space-y-3 rounded-xl border p-4 [overflow-wrap:anywhere] [&_fieldset]:min-w-0 [&_select]:max-w-full [&_input]:max-w-full [&_textarea]:max-w-full">
       <h2>Invoice batch approvals</h2>
       <p>
         Inspect the retained whole-item lineage and control total before submitting a Draft or deciding its
@@ -650,17 +651,7 @@ const InvoiceApprovalEngagement = ({
                       <dd>{source.contractId}</dd>
                     </div>
                   </dl>
-                  <ul className="divide-y divide-slate-200">
-                    {source.lines.map((x) => (
-                      <li key={x.id} className="space-y-1 py-2">
-                        <div className="flex flex-wrap justify-between gap-2 font-semibold text-heading">
-                          <span className="first-letter:uppercase">{invoiceReviewLineDescription(x)}</span>
-                          <span className="tabular-nums">{x.currency} {formatNativeAmount(x.currency, x.amount)}</span>
-                        </div>
-                        <p className="text-slate-600">Item {x.itemId} version {x.itemVersion} · event {x.eventId}</p>
-                      </li>
-                    ))}
-                  </ul>
+                  <InvoiceReviewLines lines={source.lines} />
                   <label className="flex min-h-11 cursor-pointer items-center gap-3 border-t border-slate-200 pt-2">
                     <input
                       type="checkbox"
@@ -771,15 +762,7 @@ const InvoiceApprovalEngagement = ({
                 Batch {inspected.batch.id} · {inspected.batch.lineCount} lines · {inspected.batch.currency}{' '}
                 {formatNativeAmount(inspected.batch.currency, inspected.batch.total)} · {inspected.batch.lineageHash}.
               </p>
-              <ul>
-                {inspected.batch.lines.map((x) => (
-                  <li key={x.id}>
-                    Item {x.itemId} · event {x.eventId} ·{' '}
-                    {invoiceReviewLineDescription(x)} ·{' '}
-                    {x.currency} {formatNativeAmount(x.currency, x.amount)}
-                  </li>
-                ))}
-              </ul>
+              <InvoiceReviewLines lines={inspected.batch.lines} />
               <p>
                 Review {chosen?.id} · {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
                 {chosen?.ownerUserId} · preparer {chosen?.preparerUserId}.

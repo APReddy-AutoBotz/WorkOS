@@ -130,6 +130,24 @@ for (const operation of operations) {
 reset();const equivalent = capture();setUser({...user, name: 'Synthetic display changed', permissions: [...user.permissions].reverse()});
 setScope({...scope, organizationName: 'Synthetic renamed display'});assert.equal(current(equivalent), true, 'permission order and display-only metadata do not invalidate identity');
 reset();storage.delete('workos_api_token');payload = workspace;assert.deepEqual(await service.getWorkspace(capture()), workspace);assertRequest(operations[0], scope, null);
+
+// A search must use the same captured scope and manage authority as its editor.
+const ownerPage = {kind: 'owners', items: [{id:'a', name:'Same name', code:null}], next:null};
+const search = context => service.findChoices('owners', 'A & B', 'after/one', context);
+reset(); payload = ownerPage;
+assert.deepEqual(await search(capture()), ownerPage);
+assertRequest({name:'choices', method:'GET', path:prefix+'/draft-choices?kind=owners&q=A+%26+B&after=after%2Fone'});
+reset(); setUser({...user, permissions:['commercial.contracts.view']});
+await assert.rejects(search(capture()), denied); assert.equal(calls.length, 0);
+for (const change of [{kind:'clients'}, {next:'a'}, {items:[...ownerPage.items,...ownerPage.items]},
+  {items:[{...ownerPage.items[0],email:'private'}]}, {items:[{...ownerPage.items[0],id:'after/one'}]}]) {
+  reset(); payload = {...ownerPage,...change};
+  await assert.rejects(search(capture()));
+}
+reset(); payload = ownerPage; gate = deferred();
+let editorActive = true;
+const pendingChoice = assert.rejects(search(capture(() => editorActive)), denied);
+editorActive = false; gate.resolve(); await pendingChoice;
 for (const role of ['Admin','HR','CountryDirector','ProjectManager','TeamLead','Employee']) {
   assert(!getDefaultPermissionsForRole(role).includes('commercial.contracts.view'));assert(!getDefaultPermissionsForRole(role).includes('commercial.contracts.manage'));
   reset();setUser({id: 'synthetic-no-explicit-grant', employeeId: 'SYN-NO-GRANT', role});assert.equal(capture(), null, `${role} defaults never grant commercial access`);

@@ -1,8 +1,10 @@
 import { startCommercialDay } from './support/commercial-utc-window.mjs';
 import {verifyValue} from './support/service-valuation-receipt.mjs';
+import {verifyMarginPages} from './support/margin-portfolio-journey.mjs';
 import {confirmCorrection} from './support/invoice-correction-review.mjs';
 import {verifyRetainerBaseStatement} from './support/retainer-base-statement-test.mjs';
 import {verifyCrossModelReconciliation} from './support/cross-model-reconciliation.mjs';
+import {verifyCompactCharges} from './support/compact-charge-journey.mjs';
 import {verifyPortfolioBaseCurrency} from './support/portfolio-base-currency-verification.mjs';
 import {assertBillingEligibilityConflict} from './support/billing-eligibility-conflict-test.mjs';
 import {assertApprovalCompletionProjection,seedApprovalCompletionPolicy} from './support/approval-completion-channel-test.mjs';
@@ -432,18 +434,30 @@ const verifyCommercialDrafting = async reversalScenario => {
     const loadDrafts=()=>desk.getByRole('button',{name:'Load drafts and available items'}).click();
     await loadDrafts();
     await desk.getByLabel('Invoice engagement').selectOption(engagement.result.id);
+    const fixedOwners=await apiRequest('/api/v1/invoice-drafts/owner-choices?'+new URLSearchParams({
+      engagementId:engagement.result.id,period:'false',search:'',
+    }),{identity:identities.reader});
+    assert.equal(fixedOwners.status,200);
+    assert.ok(fixedOwners.body.users.every(user=>user.id===identities.reader.id));
     await desk.getByLabel('Invoice period start').fill(today);
     await desk.getByLabel('Invoice period end').fill(today);
     await desk.getByLabel('Invoice period basis').selectOption('ELIGIBLE_DATE');
+    await desk.getByRole('button',{name:'Enter a known owner'}).click();
     await desk.getByLabel('Invoice owner user ID').fill(identities.reader.id);
     await desk.getByLabel('Invoice owner role').fill('Employee');
     await desk.getByLabel('Invoice draft reason').fill('Prepare the approved installment');
     await desk.getByRole('checkbox',{name:'Confirm the displayed client, contract and currency'}).check();
     const post=(suffix)=>draftPage.waitForResponse(r=>r.url().endsWith('/api/v1/invoice-drafts/'+suffix) && r.request().method()==='POST');
     const creating=post('batches');
+    await draftPage.route(url=>/^\/api\/v1\/invoice-drafts\/batches\/[^/]+$/.test(url.pathname),
+      intercepted=>intercepted.fulfill({status:403,json:{error:'Synthetic access change'}}),{times:1});
     await desk.getByRole('button',{name:'Create invoice Draft'}).click();
     const created=await creating;assert.equal(created.status(),201,await created.text());
     const fixedBatch=(await created.json()).batch.id;
+    await desk.getByText(/Draft created. Access changed/).waitFor();
+    assert.equal(await desk.getByLabel('Invoice draft',{exact:true}).count(),0);
+    assert.equal(await desk.getByRole('button',{name:'Retry draft refresh'}).count(),0);
+    assert.equal(await desk.getByRole('button',{name:'Read original invoice draft receipt'}).count(),0);
     const workerStatus=status=>pool.query('update employees set status=$1 where id=$2',[status,ownerId]);
     await workerStatus('On Leave');
     const unavailable=await apiRequest('/api/v1/invoice-drafts/batches/'+fixedBatch+'/lines',{method:'POST',identity:identities.reader,
@@ -459,7 +473,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     };
     await inspectFixed();
     assert.equal(await desk.getByLabel('Invoice engagement').inputValue(), '');
-    assert.equal(await desk.getByLabel('Invoice owner user ID').inputValue(), '');
+    assert.equal(await desk.getByRole('group',{name:'Batch owner',exact:true}).count(), 0);
     assert.equal(await desk.getByLabel('Invoice draft reason').inputValue(), '');
     assert.equal(await desk.getByRole('checkbox', { name: 'Confirm the displayed client, contract and currency' }).isChecked(), false);
     assert.ok(await desk.getByRole('button', { name: 'Create invoice Draft' }).isDisabled());
@@ -945,21 +959,41 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await apiRequest(csv+'/batches/'+batchId,{identity:finance})).body.batch.state,'Approved');
       assert.equal((await pool.query('select 1 from invoice_csv_artifacts where batch_id=$1',[batchId])).rowCount,0);
       await pool.query('drop trigger reject_test_retainer_export on audit_logs');
-      const csvBrowser=await createContext(finance,[...draftGrants,...permissions,...exportKeys]);
-      await csvBrowser.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
-      const csvDesk=csvBrowser.page.getByRole('region',{name:'Invoice CSV export'});
-      await csvDesk.getByLabel('Invoice export engagement').selectOption(engagementId);
-      await csvDesk.getByRole('button',{name:'Load invoice export batches'}).click();
-      await csvDesk.getByLabel('Invoice export batch').selectOption(batchId);
-      await csvDesk.getByRole('button',{name:'Inspect invoice export source'}).click();
-      await csvDesk.getByLabel('Invoice CSV schema').selectOption(schema);
-      await csvDesk.getByRole('checkbox',{name:'I inspected the final approval, retained lineage and control total'}).check();
-      await csvDesk.getByLabel('Invoice CSV reason').fill(exportCmd.reason);
+      const inspectExport=async desk=>{
+        await desk.getByRole('button',{name:'Load invoice export batches'}).click();
+        await desk.getByLabel('Invoice export batch').selectOption(batchId);
+        await desk.getByRole('button',{name:'Inspect invoice export source'}).click();
+      };
+      const prepareExport=async()=>{
+        const session=await createContext(finance,[...draftGrants,...permissions,...exportKeys]);
+        await session.page.goto(baseUrl+'/tests/fixtures/commercial-drafting.html?live=1');
+        const desk=session.page.getByRole('region',{name:'Invoice CSV export'});
+        await desk.getByLabel('Invoice export engagement').selectOption(engagementId);
+        await inspectExport(desk);
+        await desk.getByLabel('Invoice CSV schema').selectOption(schema);
+        await desk.getByRole('checkbox',{name:'I inspected the final approval, retained lineage and control total'}).check();
+        await desk.getByLabel('Invoice CSV reason').fill(exportCmd.reason);
+        return {...session,desk};
+      };
+      const csvBrowser=await prepareExport();
+      const csvDesk=csvBrowser.desk;
+      const stale=currentSchema && sourceType==='RETAINER_PERIOD' ? await prepareExport() : null;
       const saving=csvBrowser.page.waitForResponse(r=>r.url().endsWith(csv+'/exports') && r.request().method()==='POST');
       await csvDesk.getByRole('button',{name:'Accept invoice CSV artifact'}).click();
       const saved=await saving;assert.equal(saved.status(),201,await saved.text());
       await csvDesk.getByRole('region',{name:'Verified invoice CSV'}).waitFor();
       const a=(await saved.json()).artifact;
+      if (stale) {
+        const accept=stale.desk.getByRole('button',{name:'Accept invoice CSV artifact'});
+        await accept.click();
+        await stale.desk.getByText(/The batch or approval changed.*retrieve it/).waitFor();
+        assert.equal(await accept.count(),0);
+        const beforeRead=writes.length;
+        await inspectExport(stale.desk);
+        await stale.desk.getByRole('button',{name:'Retrieve retained invoice CSV'}).click();
+        await stale.desk.getByRole('region',{name:'Verified invoice CSV'}).waitFor();
+        assert.equal(writes.length,beforeRead);
+      }
       const downloadPromise=csvBrowser.page.waitForEvent('download');
       await csvDesk.getByText('Download verified invoice CSV',{exact:true}).click();
       const stream=await (await downloadPromise).createReadStream();const chunks=[];
@@ -1018,11 +1052,18 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal(replayExport.body.artifact.sha256,a.sha256);
       assert.equal((await sendExport({...saved.request().postDataJSON(),reason:'Changed reason'})).status,409);
       assert.equal((await apiRequest(csv+'/batches/'+batchId,{identity:finance})).body.batch.state,'Exported');
-      const confirmations=csvBrowser.page.getByRole('region',{name:'Invoice billing confirmation'});
-      await confirmations.getByLabel('Invoice confirmation engagement').selectOption(engagementId);
-      await confirmations.getByRole('button',{name:'Load invoice confirmation batches'}).click();
-      await confirmations.getByLabel('Invoice confirmation batch').selectOption(batchId);
-      await confirmations.getByRole('button',{name:'Inspect exported invoice artifact'}).click();
+      const inspectConfirmation=async desk=>{
+        await desk.getByRole('button',{name:'Load invoice confirmation batches'}).click();
+        await desk.getByLabel('Invoice confirmation batch').selectOption(batchId);
+        await desk.getByRole('button',{name:'Inspect exported invoice artifact'}).click();
+      };
+      const openConfirmation=async session=>{
+        const desk=session.page.getByRole('region',{name:'Invoice billing confirmation'});
+        await desk.getByLabel('Invoice confirmation engagement').selectOption(engagementId);
+        await inspectConfirmation(desk);
+        return desk;
+      };
+      const confirmations=await openConfirmation(csvBrowser);
       const inspected=confirmations.getByRole('region',{name:'Inspected confirmation source'});
       await inspected.getByText(sourceLabel).waitFor();
       assert.equal((await apiRequest(csv+'/confirmation-sources/'+batchId,{identity:identities.reader})).status,403);
@@ -1034,9 +1075,14 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.equal((await attest(cmd)).status,503);
       assert.equal((await pool.query('select 1 from invoice_batch_confirmations where batch_id=$1',[batchId])).rowCount,0);
       await pool.query('drop trigger reject_retainer_attestation on audit_logs');
-      await inspected.getByLabel('Invoice confirmation reference').fill(reference);
-      await inspected.getByLabel('Invoice confirmation reason').fill(cmd.reason);
-      await inspected.getByRole('checkbox').check();
+      const prepareAttestation=async form=>{
+        await form.getByLabel('Invoice confirmation reference').fill(reference);
+        await form.getByLabel('Invoice confirmation reason').fill(cmd.reason);
+        await form.getByRole('checkbox').check();
+      };
+      const otherDesk=stale && await openConfirmation(stale);
+      if (otherDesk) await prepareAttestation(otherDesk.getByRole('region',{name:'Inspected confirmation source'}));
+      await prepareAttestation(inspected);
       const confirming=csvBrowser.page.waitForResponse(r=>r.url().endsWith(csv+'/confirmations') && r.request().method()==='POST');
       await inspected.getByRole('button',{name:'Record manual billing attestation'}).click();
       const confirmed=await confirming;
@@ -1044,6 +1090,17 @@ const verifyCommercialDrafting = async reversalScenario => {
       const receipt=(await confirmed.json()).confirmation;
       assert.deepEqual([receipt.sourceType,receipt.artifactSha256,receipt.total,receipt.reference],[sourceType,a.sha256,a.total,reference]);
       await confirmations.getByText('Retained manual attestation '+receipt.id,{exact:false}).waitFor();
+      if (otherDesk) {
+        const record=otherDesk.getByRole('button',{name:'Record manual billing attestation'});
+        await record.click();
+        await otherDesk.getByText(/billing status changed.*existing attestation/).waitFor();
+        assert.equal(await record.count(),0);
+        const beforeRead=writes.length;
+        await inspectConfirmation(otherDesk);
+        await otherDesk.getByText('Retained manual attestation '+receipt.id,{exact:false}).waitFor();
+        assert.equal(writes.length,beforeRead);
+        await stale.context.close();
+      }
       assert.equal((await pool.query('select 1 from invoice_draft_occupancies where batch_id=$1',[batchId])).rowCount,1);
       const attestationRequest=confirmed.request().postDataJSON();
       assert.equal((await attest(attestationRequest)).body.replayed,true);
@@ -1739,11 +1796,17 @@ const verifyCommercialDrafting = async reversalScenario => {
               await report.getByLabel('Eligible through').fill(filters.end);
               await report.getByLabel('Portfolio sources').selectOption(filters.source);
               await report.getByRole('button', {name: 'Load portfolio reconciliation'}).click();
+              const balances = report.getByRole('list', {name:'Billing by source and currency'});
+              await balances.getByText('2 of 2 manually confirmed').waitFor();
+              await balances.getByText(a.currency + ' 0.00', {exact:true}).waitFor();
+              await report.getByText('Control totals and register states', {exact:true}).click();
               const row = report.getByRole('table', {name: 'Portfolio billing control totals'}).getByRole('row')
                 .filter({has: viewer.page.getByRole('rowheader', {name: 'confirmed line', exact: true})});
               await row.waitFor();
               assert.deepEqual(await row.getByRole('cell').allTextContents(), [a.currency, '2', '2', '0.00', '0']);
               assert.equal(await report.getByRole('button', {name: 'Download audited portfolio CSV'}).count(), 0);
+              await verifyCompactCharges(viewer.page, report.getByRole('region', {name: label + ' billing balances'}),
+                sourceType === 'FIXED_FEE_INSTALLMENT');
             } finally {
               await viewer.context.close();
             }
@@ -1784,6 +1847,9 @@ const verifyCommercialDrafting = async reversalScenario => {
           await report.getByLabel('Portfolio sources').selectOption(reportPath);
           await report.getByRole('button',{name:'Load portfolio reconciliation'}).click();
           const summary=report.getByRole('region',{name:'Portfolio reconciliation results'});
+          await summary.getByText('Control totals and register states',{exact:true}).click();
+          assert.deepEqual(await summary.getByRole('list',{name:'Billing by source and currency'}).locator('dd').allTextContents(),
+            [displayed,'-'+displayed,a.currency+' 0.00']);
           const portfolioConfirmed=summary.getByRole('row').filter({hasText:'confirmed line'});
           await portfolioConfirmed.waitFor();
           assert.deepEqual(await portfolioConfirmed.getByRole('cell').allTextContents(),[a.currency,'2','2','0.00','0']);
@@ -1835,9 +1901,14 @@ const verifyCommercialDrafting = async reversalScenario => {
       const loadDrafts=()=>desk.getByRole('button',{name:'Load drafts and available items'}).click();
       await loadDrafts();
       await desk.getByLabel('Invoice engagement').selectOption(prefix==='period'?'period:'+engagementId:engagementId);
+      const ownersPath='/api/v1/invoice-drafts/owner-choices?'+new URLSearchParams({
+        engagementId,period:String(prefix==='period'),search:'',
+      });
+      assert.equal((await apiRequest(ownersPath,{identity:finance})).status,200);
       await desk.getByLabel('Invoice period start').fill(today);
       await desk.getByLabel('Invoice period end').fill(today);
       await desk.getByLabel('Invoice period basis').selectOption('ELIGIBLE_DATE');
+      await desk.getByRole('button',{name:'Enter a known owner'}).click();
       await desk.getByLabel('Invoice owner user ID').fill(finance.id);
       await desk.getByLabel('Invoice owner role').fill(reviewRole);
       await desk.getByLabel('Invoice draft reason').fill('Prepare the approved contract charge');
@@ -1847,18 +1918,21 @@ const verifyCommercialDrafting = async reversalScenario => {
       await desk.getByRole('button',{name:'Create invoice Draft'}).click();
       const created=await creating;assert.equal(created.status(),201,await created.text());
       const batchId=(await created.json()).batch.id;
+      await desk.getByText('Draft created. Available items refreshed.').waitFor();
+      assert.equal(await desk.getByLabel('Invoice draft',{exact:true}).inputValue(),batchId);
       const inspectDraft=async()=>{
         await loadDrafts();
         await desk.getByLabel('Invoice draft',{exact:true}).selectOption(batchId);
         await desk.getByRole('button',{name:'Inspect invoice draft'}).click();
       };
-      await inspectDraft();
       await desk.getByLabel('Available invoice item').selectOption(prefix+':'+receipt.itemId);
       await desk.getByLabel('Invoice item reason').fill('Reserve the exact approved contract charge');
       const reserving=post('batches/'+batchId+'/lines');
       await desk.getByRole('button',{name:'Reserve selected whole item'}).click();
       const reserved=await reserving;assert.equal(reserved.status(),201,await reserved.text());
       const line=(await reserved.json()).line;
+      await desk.getByText('Item reserved. Available items refreshed.').waitFor();
+      await desk.getByText(/Retained lines 1/).waitFor();
       assert.deepEqual([line.eventId,line.itemId,line.amount,line.snapshotId],
         [receipt.eventId,receipt.itemId,expectedLineAmount,null]);
       await verifyAging(receipt, source, finance, true);
@@ -1889,6 +1963,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual((await apiRequest(otherPath+'/available-'+availablePath,{identity:finance})).body.items,[]);
       const withoutAuthority=await apiRequest('/api/v1/invoice-drafts/batches/'+batchId,{identity:identities.reader});
       assert.equal(withoutAuthority.status,403);
+      assert.equal((await apiRequest(ownersPath,{identity:identities.reader})).status,403);
       assert.equal((await apiRequest('/api/v1/invoice-drafts/batches',{identity:identities.reader})).body.batches.some(row=>row.id===batchId),false);
       assert.equal(line.evidence.reviewId,reviewId);
 
@@ -2529,15 +2604,16 @@ const verifyCommercialDrafting = async reversalScenario => {
         await margin.getByLabel('Comparison threshold (%)').fill('10');
         await margin.getByRole('button',{name:'Compare retained margin'}).click();
         await margin.getByRole('status').filter({hasText:/10%/}).waitFor();
+        await costPage.setViewportSize({width:1440,height:900});
         const portfolio=costPage.getByRole('region',{name:'Managed-service margin portfolio'});
         await portfolio.getByLabel('Margin threshold (%)').fill('10');
         await portfolio.getByRole('button',{name:'Inspect portfolio'}).click();
         await portfolio.getByRole('table').waitFor();
         await portfolio.getByRole('checkbox',{name:'Show organization-base currency'}).check();
         await portfolio.getByRole('button',{name:'Inspect portfolio'}).click();
-        await portfolio.getByText(/Base revision 1 .* Rate revision 1/).waitFor();
+        await portfolio.getByRole('table',{name:/Latest retained margins/}).getByText(/Base revision 1 .* Rate revision 1/).waitFor();
         const coverage=portfolio.getByRole('region',{name:'Organization-base portfolio coverage'});
-        const firstCoverage=coverage.getByText(/visible engagements have complete base-currency margins/);
+        const firstCoverage=coverage.getByText(/Complete base-currency margins · \d+ of \d+ visible/);
         const visibleBefore=Number((await firstCoverage.textContent()).match(/of (\d+) visible/)[1]);
         // Exercise pagination and permission changes against the actual report endpoint.
         await pool.query(`insert into commercial_engagements
@@ -2545,7 +2621,7 @@ const verifyCommercialDrafting = async reversalScenario => {
            owner_id,starts_on,ends_on,currency,budget,billable,reason,created_by)
           select 'zzz-margin-'||n,organization_id,legal_entity_id,'SYN-MARGIN-'||n,'Synthetic portfolio '||n,
             model,client_id,contract_id,contract_version_id,owner_id,$2::date,$2::date,currency,budget,billable,reason,created_by
-          from commercial_engagements cross join generate_series(100,150) n where id=$1`,[serviceEng.body.id,today]);
+          from commercial_engagements cross join generate_series(100,200) n where id=$1`,[serviceEng.body.id,today]);
         const setMarginAccess = enabled => pool.query(
           "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.service_margin.view'",[enabled]);
         const inspectPortfolio = portfolio.getByRole('button',{name:'Inspect portfolio'});
@@ -2553,7 +2629,7 @@ const verifyCommercialDrafting = async reversalScenario => {
         const retryPage = portfolio.getByRole('button',{name:'Retry next engagements'});
         await inspectPortfolio.click();
         await nextPage.waitFor();
-        const fullCoverage=firstCoverage.filter({hasText:new RegExp('of '+(visibleBefore+51)+' visible')});
+        const fullCoverage=firstCoverage.filter({hasText:new RegExp('of '+(visibleBefore+101)+' visible')});
         await fullCoverage.waitFor();
         await coverage.getByText(/Portfolio totals unavailable/).waitFor();
         assert.equal(await portfolio.getByRole('table',{name:'Organization-base portfolio totals'}).count(),0);
@@ -2562,15 +2638,23 @@ const verifyCommercialDrafting = async reversalScenario => {
         await retryPage.waitFor();
         assert.equal(await portfolio.getByRole('table').count(),0);
         await setMarginAccess(true);
-        await retryPage.click();
+        await costPage.waitForFunction(node => node === document.activeElement, await retryPage.elementHandle());
+        await costPage.keyboard.press('Enter');
         await portfolio.getByRole('cell',{name:'Synthetic portfolio 150',exact:true}).waitFor();
         await fullCoverage.waitFor();
         assert.equal(await retryPage.count(),0);
+        await verifyMarginPages(costPage,portfolio,fullCoverage,setMarginAccess,visibleBefore+101);
         await inspectPortfolio.click();
         await nextPage.waitFor();
         await setMarginAccess(false);
+        const otherFilter=margin.getByLabel('Comparison threshold (%)');
+        await costPage.route(url=>url.pathname.endsWith('/service-margin-portfolio'),async route=>{
+          await otherFilter.focus();
+          await route.continue();
+        },{times:1});
         await nextPage.click();
         await retryPage.waitFor();
+        assert.ok(await otherFilter.evaluate(node=>node===document.activeElement));
         await portfolio.getByLabel('Margin threshold (%)').fill('15');
         assert.equal(await retryPage.count(),0);
         await setMarginAccess(true);
@@ -2864,3 +2948,4 @@ const verifyCommercialDrafting = async reversalScenario => {
 };
 if (!process.argv.includes('--stale-reviewer-only')) await verifyCommercialDrafting('approved credit');
 await verifyCommercialDrafting('stale reviewer');
+await import('./support/draft-choice-journey.mjs');

@@ -1,5 +1,11 @@
 # WorkOS implementation status
 
+## Enterprise pilot through PR #931
+
+The [integrated revision](https://github.com/APReddy-AutoBotz/WorkOS/commit/f70fe6c5f610531a4443584b4493042908b44e0e) and the [tested PR head](https://github.com/APReddy-AutoBotz/WorkOS/commit/8d6e771539ac073d8782f63db599611ba01d32d0) share Git tree `bdb039b6ea9bcdc7796b331352b3ae5f2cc18f4e`. All 13 jobs in the [PR workflow](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/51425622419) passed. The [changelog](../../CHANGELOG.md#enterprise-pilot-through-pr-931) covers the integrated changes through migration 244.
+
+**Gate D remains open.** Verify the application and database revisions in the intended environment before applying the [recovery checks](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#recovery-checks-for-the-integrated-pilot). Synthetic sessions and mock providers cannot establish named role access or external delivery. Record independent Finance review, monitoring and recovery ownership, and the remaining [buyer decisions](../04-quality/RELEASE_ACCEPTANCE_CRITERIA.md#buyerenvironment-acceptance) separately.
+
 ## Enterprise pilot through PR #921
 
 [Integrated source](https://github.com/APReddy-AutoBotz/WorkOS/commit/20b7b44b70ca72c6ba6e15dc5e1c33110d439dbd) covers the worklog, sign-in recovery and commercial review changes in the [changelog](../../CHANGELOG.md#enterprise-pilot-through-pr-921). The [PR workflow](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/51219974608) covered the same source tree. WOS-ORG-004, WOS-IAM-005 and WOS-RPT-005/006 still require [deployment checks](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#workforce-checks-for-the-enterprise-pilot).
