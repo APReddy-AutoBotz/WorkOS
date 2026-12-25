@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, ClipboardCheck, ListChecks } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { validTmEligibilityPolicy } from '../../shared/tm-billing-eligibility.mjs';
 import { ApiClientError } from '../services/apiClient';
 import {
@@ -40,6 +41,7 @@ const BillingSnapshotEvidence = ({ source }: { source: TmBillingEvidence }) => (
 export const TmBillingEligibilityWorkspace = ({ choices }: { choices: Choice[] }) => {
   const [engagement, setEngagement] = useState(''),
     [locked, setLocked] = useState(false);
+  const selected = choices.find((choice) => choice.id === engagement);
   const canRead = [
     'commercial.contracts.view',
     'commercial.tm_billing.view',
@@ -47,33 +49,46 @@ export const TmBillingEligibilityWorkspace = ({ choices }: { choices: Choice[] }
     'notifications.view',
   ].every(hasRatePermission);
   return (
-    <section aria-label="T&M billing eligibility" className="my-4 rounded-xl border p-4 space-y-3">
-      <h2>T&M billing eligibility</h2>
-      <p>
-        Only a separate named approval can establish billing eligibility. A retained calculation alone is not
-        invoice authority.
-      </p>
+    <section
+      aria-label="T&M billing eligibility"
+      className="billing-review my-4 min-w-0 space-y-4 rounded-2xl border border-border-light bg-white p-4 text-sm shadow-sm sm:p-6"
+    >
+      <header>
+        <h2 className="mb-2 border-l-4 border-primary pl-3 text-xl font-semibold text-heading">T&M billing eligibility</h2>
+        <p>Each calculation needs a separate named approval before it becomes eligible for billing.</p>
+      </header>
       {!canRead ? (
         <p role="status">Scoped billing review and worker access are required.</p>
       ) : (
         <>
-          <label>
+          <label className="block">
             Billing engagement
-            <select
-              aria-label="Billing engagement"
-              value={engagement}
-              disabled={locked}
-              onChange={(e) => setEngagement(e.target.value)}
-            >
-              <option value="">Choose an engagement</option>
-              {choices.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            <span className="relative mt-1 block">
+              <select
+                aria-label="Billing engagement"
+                className="peer absolute inset-0 m-0! h-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                value={engagement}
+                disabled={locked}
+                onChange={(e) => setEngagement(e.target.value)}
+              >
+                <option value="">Choose an engagement</option>
+                {choices.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              {/* Keep native keyboard and touch selection while allowing long names to wrap. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none flex min-h-11 items-center justify-between gap-2 rounded-lg border border-slate-300 px-3 py-2 text-base font-normal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-heading peer-disabled:bg-slate-100 sm:text-sm"
+              >
+                <span className="min-w-0">{selected?.label ?? 'Choose an engagement'}</span>
+                <ChevronDown size={16} className="shrink-0" />
+              </span>
+            </span>
           </label>
-          {engagement && (
+          {selected && (
             <TmBillingEngagement key={engagement} engagementId={engagement} onLockChange={setLocked} />
           )}
         </>
@@ -89,6 +104,7 @@ const TmBillingEngagement = ({
   onLockChange: (v: boolean) => void;
   key?: string;
 }) => {
+  const viewId = useId();
   const [policies, setPolicies] = useState<TmBillingPolicy[]>([]),
     [morePolicies, setMorePolicies] = useState(false),
     [sources, setSources] = useState<TmBillingEvidence[]>([]),
@@ -436,13 +452,30 @@ const TmBillingEngagement = ({
   };
   return (
     <div className="space-y-3">
-      <button type="button" disabled={busy || !!pending} onClick={load}>
-        Load billing evidence and reviews
-      </button>
-      <button type="button" disabled={busy || !!pending} onClick={() => loadRegister()}>
-        Load approved-unbilled register
-      </button>
-      {notice && <p role="status">{notice}</p>}
+      <div role="group" aria-label="Billing views" className="grid min-w-0 gap-3 sm:grid-cols-2">
+        {[
+          { id: 'evidence', label: 'Load billing evidence and reviews', scope: 'Selected engagement', icon: ClipboardCheck, open: load },
+          { id: 'register', label: 'Load approved-unbilled register', scope: 'All accessible engagements', icon: ListChecks, open: () => loadRegister() },
+        ].map(({ id, label, scope, icon: Icon, open }) => (
+          <button
+            key={id}
+            type="button"
+            aria-labelledby={viewId + id}
+            aria-describedby={viewId + id + '-scope'}
+            disabled={busy || !!pending}
+            onClick={open}
+            className="flex min-w-0 items-center gap-3 rounded-xl border border-border-light bg-white p-3 text-left text-heading enabled:hover:border-primary enabled:hover:bg-primary-soft disabled:opacity-70"
+          >
+            <span className="metric-symbol hidden md:grid"><Icon size={19} aria-hidden="true" /></span>
+            <span className="min-w-0 grow">
+              <span id={viewId + id + '-scope'} className="mb-1 block text-xs font-semibold text-primary-strong">{scope}</span>
+              <span id={viewId + id} className="block">{label}</span>
+            </span>
+            <ArrowRight className="shrink-0" size={17} aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+      {notice && <p role="status" className="billing-status">{notice}</p>}
       {pending && (
         <div>
           <p>
@@ -691,7 +724,7 @@ const TmBillingEngagement = ({
               <option value="">Choose a review</option>
               {approvals.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.state.status} · {x.id}
+                  {x.state.status === 'Pending' && !x.current ? 'Pending · Needs attention' : x.state.status} · {x.id}
                 </option>
               ))}
             </select>
@@ -708,14 +741,35 @@ const TmBillingEngagement = ({
           <button type="button" disabled={busy || !!pending || !selected} onClick={inspect}>
             Inspect retained billing evidence
           </button>
-          {inspected && (
-            <section aria-label="Inspected billing review">
+          {inspected && chosen && (
+            <section aria-label="Inspected billing review" className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
+              <div role="status" className="space-y-2">
+                <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <strong>{chosen.state.status}</strong>
+                  <span>Completed decisions: {chosen.state.sequence}</span>
+                </p>
+                {chosen.state.status === 'Pending' && !chosen.current && (
+                  <div className="rounded-lg border-l-4 border-primary bg-primary/5 p-3">
+                    <p className="font-semibold">This review can no longer be approved</p>
+                    <p className="mt-1">
+                      Check the billing evidence, policy and owner access.
+                      {canManage
+                        ? ' Cancel this review with a reason. If the work is still eligible, reload and request a new review. Decisions start over.'
+                        : ' Ask a billing manager to check whether a new review is needed.'}
+                    </p>
+                  </div>
+                )}
+              </div>
               <BillingSnapshotEvidence source={inspected.source} />
-              <p>
-                Review {chosen?.id} · {chosen?.state.status} · current {String(chosen?.current)} · owner{' '}
-                {chosen?.ownerUserId} ({chosen?.ownerRole}). Completed decisions: {chosen?.state.sequence}.
-              </p>
-              {canDecide && chosen?.current && chosen.state.status === 'Pending' && (
+              <details key={chosen.id}>
+                <summary>Review and owner details</summary>
+                <dl>
+                  <dt>Review ID</dt><dd>{chosen.id}</dd>
+                  <dt>Owner ID</dt><dd>{chosen.ownerUserId}</dd>
+                  <dt>Owner role</dt><dd>{chosen.ownerRole}</dd>
+                </dl>
+              </details>
+              {canDecide && chosen.current && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
                   <legend>Decide the inspected stage</legend>
                   <label>
@@ -743,9 +797,9 @@ const TmBillingEngagement = ({
                   </button>
                 </fieldset>
               )}
-              {canManage && chosen?.state.status === 'Pending' && (
+              {canManage && chosen.state.status === 'Pending' && (
                 <fieldset disabled={busy || !!pending}>
-                  <legend>Invalidate pending review</legend>
+                  <legend>Cancel pending review</legend>
                   <label>
                     Cancellation reason
                     <input

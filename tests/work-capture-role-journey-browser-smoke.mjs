@@ -51,8 +51,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await worker.getByLabel('Quick entry lines').inputValue(),entry);
    assert.equal(workerWrites.length,0,'Teams handoff only populates the review editor');
    await worker.goto(`${baseUrl}/tests/fixtures/work-submission-history.html`);await ready(worker);await worker.getByRole('button',{name:'Previous week',exact:true}).click();await ready(worker);await worker.getByRole('heading',{name:'My Worklog',exact:true}).waitFor();assert.equal(await worker.getByRole('heading',{name:'Admin Self-Log Test',exact:true}).count(),0);
-   const assertFits = async () => {
+   const assertFits = async (locked=false) => {
      assert(await worker.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Work entry fits the viewport');
+     if (locked) return;
      assert(await worker.getByRole('table', {name:'Work entries'}).evaluate(el => el.scrollWidth <= el.clientWidth));
    };
    await worker.getByLabel('Capture mode',{exact:true}).selectOption('weekly');
@@ -93,10 +94,10 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await totals.getByText('1.75000000000000001h',{exact:true}).count(), 1);
    assert.equal(await totals.getByText('1.5h',{exact:true}).count(), 1);
    // A page can fit while one quantity wraps across several lines inside its cell.
-   const checkHours = async (width, expected) => {
+   const checkHours = async (width, expected, locked=false) => {
      await worker.setViewportSize({width, height:844});
-     await assertFits();
-     const figures = await worker.locator('dl[aria-label="Weekly hours"] dd, td.entry-total, section[aria-label="Daily hours"] strong').evaluateAll(elements =>
+     await assertFits(locked);
+     const figures = await worker.locator('dl[aria-label="Weekly hours"] dd, td.entry-total, details article strong, section[aria-label="Daily hours"] strong').evaluateAll(elements =>
        elements.map(el => {
          const range = document.createRange();
          range.selectNodeContents(el);
@@ -130,10 +131,16 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await worker.getByText('Awaiting Review',{exact:true}).waitFor();
    assert.equal(await worker.getByText('Draft Status',{exact:true}).count(),0);
    const exact = '0.25000000000000001';
+   await worker.getByText('Week details',{exact:true}).click();
+   const item=worker.locator('details article').filter({hasText:original});
+   await item.getByText('Reference: TASK-ROLE-1',{exact:true}).waitFor();
+   const evidence=item.getByRole('link',{name:'Open evidence'});
+   assert.equal(await evidence.getAttribute('href'),'https://example.test/evidence/original?version=1#note');
+   assert.equal(await evidence.getAttribute('rel'),'noopener noreferrer');
    for (const width of [320, 768, 1440]) {
-     await checkHours(width,[exact+'h',exact+'h','0h','0h',exact,exact+'h','0h','0h','0h','0h']);
+     await checkHours(width,[exact+'h',exact+'h','0h','0h','0h','0h',exact+'h','0h','0h','0h','0h',exact+'h'],true);
    }
-   await assertFits();
+   await assertFits(true);
    await worker.setViewportSize({width:1500,height:1100});
    assert.equal(submitted.work_assurance.sequence,1);const headerId=submitted.id;
    assert.equal(workerWrites.at(-1).status,'Submitted');assert.equal(workerWrites.at(-1).capture_mode,'weekly');assert.equal(workerWrites.at(-1).employee_id,f.ownerId);
@@ -218,7 +225,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await correction.count(),0);
    await selectReview();await mutate(approver,'Approve',`/api/timesheets/${headerId}/status`,'PATCH');assert.deepEqual(await snapshots(),two);await immutable();
    const decisions=(await pool.query('select w.sequence,d.status,d.reason,d.actor_id from work_submission_decisions d join work_submission_evidence w on w.id=d.submission_id where w.timesheet_id=$1 order by w.sequence',[headerId])).rows;assert.deepEqual(decisions.map(d=>[d.sequence,d.status,d.actor_id]),[[1,'Rejected',identities.manager.id],[2,'Approved',identities.manager.id]]);assert.equal(decisions[0].reason,reason);
-   await worker.getByRole('button',{name:'Reload work',exact:true}).click();await ready(worker);const history=worker.getByRole('region',{name:'Retained work history',exact:true});await history.getByRole('button',{name:'Load retained history',exact:true}).click();await history.getByRole('article',{name:'Retained submission 1',exact:true}).waitFor();await history.getByText(`Comment: ${original}`,{exact:true}).waitFor();await history.getByText(`Comment: ${corrected}`,{exact:true}).waitFor();await history.getByText(new RegExp('Reason: '+reason)).waitFor();await history.getByRole('article',{name:'Retained submission 2',exact:true}).getByText(/^Approved /).waitFor();assert.equal(await worker.getByRole('button',{name:'Submit for Approval',exact:true}).count(),0);
+   await worker.getByRole('button',{name:'Reload work',exact:true}).click();await worker.getByText('This week is approved. Hours are read-only.',{exact:true}).waitFor();const history=worker.getByRole('region',{name:'Retained work history',exact:true});await history.getByRole('button',{name:'Load retained history',exact:true}).click();await history.getByRole('article',{name:'Retained submission 1',exact:true}).waitFor();await history.getByText(`Comment: ${original}`,{exact:true}).waitFor();await history.getByText(`Comment: ${corrected}`,{exact:true}).waitFor();await history.getByText(new RegExp('Reason: '+reason)).waitFor();await history.getByRole('article',{name:'Retained submission 2',exact:true}).getByText(/^Approved /).waitFor();assert.equal(await worker.getByRole('button',{name:'Submit for Approval',exact:true}).count(),0);
    const accepted=await workSnapshot(pool),future={...workerWrites.at(-1),week_ending:futureFriday,expected_write_token:null,entries:[{...workerWrites.at(-1).entries[0],work_date:addUtcDays(today,1)}]};const denied=await request('/api/timesheets',{method:'POST',identity:identities.reader,body:future});assert([400,422].includes(denied.status),JSON.stringify(denied.body));assert.deepEqual(await workSnapshot(pool),accepted);
    assert.deepEqual((await pool.query('select to_jsonb(t) value from timesheet_entries t where id=$1',[f.workId])).rows,legacyBefore);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);assert.equal(await worker.evaluate(()=>window.syntheticRoleExecuted),undefined);assert.equal(await approver.evaluate(()=>window.syntheticRoleExecuted),undefined);assert.deepEqual(workerWrites.map(w=>w.status),['Draft','Submitted','Submitted']);await workerContext.close();await approverContext.close();
   }finally{await browser?.close();await fixtureServer.close();}

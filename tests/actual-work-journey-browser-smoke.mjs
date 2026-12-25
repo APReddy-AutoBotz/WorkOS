@@ -133,10 +133,19 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  const recordKnownAbsence=()=>pool.query("insert into leave_requests(id,employee_id,leave_type_id,start_date,end_date,total_days,status,reason)values('synthetic-composite-known-absence',$1,'leave-type-annual',$2,$2,1,'Approved','Synthetic existing explicit per-date absence fixture')",[f.ownerId,today]);
  if(header===drafts[0].id){
    await worker.getByRole('button',{name:'Enter composite work',exact:true}).click();
-   await worker.getByLabel('Capture mode',{exact:true}).selectOption('daily');
-   const approvedHours=worker.locator('tbody tr').first().getByPlaceholder('0.0',{exact:true});
-   await approvedHours.waitFor();
-   assert.equal(await approvedHours.isEditable(),false);
+   await worker.getByText('This week is approved. Hours are read-only.',{exact:true}).waitFor();
+   const modes=worker.getByRole('group',{name:'Capture mode',exact:true});
+   const entries=worker.getByRole('region',{name:'Time entries',exact:true});
+   await modes.getByRole('button',{name:'Day',exact:true}).click();
+   await entries.getByRole('heading',{name:/ · 6\.5h$/}).waitFor();
+   await entries.getByText('Synthetic included nonclient work',{exact:true}).filter({visible:true}).waitFor();
+   await entries.getByText('1.5h',{exact:true}).filter({visible:true}).waitFor();
+   assert.equal(await entries.locator('input,select,textarea,[contenteditable=true]').count(),0);
+   assert.equal(await entries.getByRole('button',{name:/Add time|Edit|Delete/}).count(),0);
+   await modes.getByRole('button',{name:'Week',exact:true}).click();
+   const week=entries.getByRole('table',{name:'Weekly entries',exact:true});
+   assert.equal(await week.getByRole('row',{name:/Total hours/}).getByRole('cell').last().innerText(),'6.5h');
+   assert.equal(await entries.locator('input,select,textarea,button,[contenteditable=true]').count(),0);
    await recordKnownAbsence();
  }else{
    await worker.getByRole('button',{name:'Enter composite work',exact:true}).click();await worker.getByRole('button',{name:'Save Draft',exact:true}).waitFor();await worker.getByLabel('Capture mode',{exact:true}).selectOption('daily');await worker.locator('tbody tr').first().getByPlaceholder('0.0',{exact:true}).fill('2.5');await mutate(worker,'Save Draft');await worker.getByText('Draft timesheet saved.',{exact:true}).waitFor();

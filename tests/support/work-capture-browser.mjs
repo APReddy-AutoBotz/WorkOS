@@ -8,5 +8,5 @@ export async function openPreviousWorkWeek(page, url) {
   if (await unavailable.isVisible()) await page.getByRole('button', {name: 'Reload work', exact: true}).click();
   await waitForWorkEditor(page);
   await page.getByRole('button', {name: 'Previous week', exact: true}).click();
-  await waitForWorkEditor(page);
+  await enabledMode(page).or(page.getByText(/^This week is (under review|approved)\. Hours are read-only\.$/)).waitFor();
 }
