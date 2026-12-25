@@ -2610,7 +2610,8 @@ const verifyCommercialDrafting = async reversalScenario => {
         await retryPage.waitFor();
         assert.equal(await portfolio.getByRole('table').count(),0);
         await setMarginAccess(true);
-        await retryPage.click();
+        await costPage.waitForFunction(node => node === document.activeElement, await retryPage.elementHandle());
+        await costPage.keyboard.press('Enter');
         await portfolio.getByRole('cell',{name:'Synthetic portfolio 150',exact:true}).waitFor();
         await fullCoverage.waitFor();
         assert.equal(await retryPage.count(),0);
@@ -2618,8 +2619,14 @@ const verifyCommercialDrafting = async reversalScenario => {
         await inspectPortfolio.click();
         await nextPage.waitFor();
         await setMarginAccess(false);
+        const otherFilter=margin.getByLabel('Comparison threshold (%)');
+        await costPage.route(url=>url.pathname.endsWith('/service-margin-portfolio'),async route=>{
+          await otherFilter.focus();
+          await route.continue();
+        },{times:1});
         await nextPage.click();
         await retryPage.waitFor();
+        assert.ok(await otherFilter.evaluate(node=>node===document.activeElement));
         await portfolio.getByLabel('Margin threshold (%)').fill('15');
         assert.equal(await retryPage.count(),0);
         await setMarginAccess(true);

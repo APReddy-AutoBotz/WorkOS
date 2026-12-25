@@ -21,20 +21,25 @@ export async function verifyMarginPages(page, portfolio, coverage, setAccess, vi
   const last = await rows(3);
   assert.ok(last.includes('Synthetic portfolio 200'));
   assert.equal(await next.count(), 0);
+  const size = page.viewportSize();
+  await page.setViewportSize({width:375, height:840});
   await setAccess(false);
-  await previous.press('Enter');
+  await page.keyboard.press('Tab');
+  assert.ok(await previous.evaluate(node => node === document.activeElement));
+  await page.keyboard.press('Enter');
   const retry = button('Retry previous engagements');
   await retry.waitFor();
+  await page.waitForFunction(node => node === document.activeElement, await retry.elementHandle());
   assert.equal(await portfolio.locator('table, dl').count(), 0);
   assert.equal(await coverage.count(), 0);
   await setAccess(true);
-  await retry.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.setViewportSize(size);
   assert.deepEqual(await rows(2), middle);
   await previous.press('Enter');
   const first = await rows(1);
   assert.equal(new Set([...first, ...middle, ...last]).size, visible);
   assert.equal(await previous.count(), 0);
-  const size = page.viewportSize();
   try {
     for (const width of [320, 375]) {
       await page.setViewportSize({width, height:840});

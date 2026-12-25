@@ -67,12 +67,18 @@ export function MarginPortfolio({context, today}: {context: CommercialDraftingCo
   const [position, setPosition] = useState(first);
   const [failed, setFailed] = useState<'next' | 'previous' | 'first' | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
   const plural = termPlural('engagement');
   const valid = /^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(threshold);
 
   useEffect(() => {
     if (page) heading.current?.focus();
   }, [page]);
+
+  useEffect(() => {
+    // Paging removes the initiating button. Respect focus moved elsewhere during the request.
+    if (failed && document.activeElement === document.body) retry.current?.focus();
+  }, [failed]);
 
   function reset() {
     setPage(null);
@@ -111,7 +117,7 @@ export function MarginPortfolio({context, today}: {context: CommercialDraftingCo
     {pending && <p role="status">Loading margins…</p>}
     {failed && <div className="space-y-2">
       <p role="status">Could not load the margin portfolio. Review your access and try again.</p>
-      {failed !== 'first' && <button type="button" onClick={() => void inspect(position, failed)}>Retry {failed} {plural}</button>}
+      {failed !== 'first' && <button ref={retry} type="button" onClick={() => void inspect(position, failed)}>Retry {failed} {plural}</button>}
     </div>}
     {page && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
