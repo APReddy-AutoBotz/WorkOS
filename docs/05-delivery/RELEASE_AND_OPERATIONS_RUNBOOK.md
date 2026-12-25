@@ -712,6 +712,10 @@ An empty page is distinct from an unavailable search. Check workforce visibility
 
 ## Prepare another invoice draft
 
+For time and materials, check the work date, amount and eligibility date in **Available item**. If the loaded page has no matches, use **More available items** until the remaining pages are checked. For similar entries, open **Item references** and compare the work entry and event with the register. The row number is local to the loaded list. Use the item ID and version for reconciliation.
+
+In a narrow panel, open **Choose an item** and compare both dates before selecting a row. Press Escape to close the list without changing the selection. Check that widening the panel preserves the selection and reason. Open the selected row and use **Clear selection** to clear both. At 320 and 375 pixels verify the full amount and dates are readable before and after selection.
+
 In **Invoice-ready draft batches**, choose the engagement before filling the period, basis, owner and reason. Switching engagements resets those inputs. Check the displayed client, contract and currency. The form identifies missing or invalid inputs before creation.
 
 After creation, check the selected draft and retained total. The creation form starts empty. When reserving a whole item, enter a fresh reason for each selection. The draft and available items refresh after each save. Check that the retained count advances and the reserved item disappears. A separate unfinished draft keeps its text and needs fresh confirmation.
@@ -723,6 +727,10 @@ If the save reply is lost, use **Read original invoice draft receipt**. Once a s
 To roll back, restore the previous frontend bundle and preserve all batch, occupancy, audit and receipt records. No migration is required.
 
 ## Verify invoice review actions
+
+In the confirmation dialog, compare the acting account and role with the named reviewer. An exact match without delegation shows the account once. For a delegate, verify both accounts and the binding. Open **Inspect batch lines** and check the amounts first. Open **Batch references** below the lines to verify the full batch identifier and retained lineage. Close it with Enter and check focus. Verify the review identifier and sequence before confirming.
+
+Inspect a time-based draft containing equal amounts on different days. Check the original work dates and line numbers against the retained source. Use Enter on each line's references to check the item version, event, snapshot and work entry. Repeat in the individual and bulk review screens. At phone width, open the confirmation dialog, expand **Inspect batch lines**, verify the same amounts and dates and dismiss with Escape. No decision should be recorded until confirmation.
 
 Use Chromium and a disposable PostgreSQL database. Run `node --import tsx tests/invoice-approval-service-smoke.mjs`, `node tests/invoice-batch-approval-smoke.mjs` and `node tests/invoice-batch-approval-journey-browser-smoke.mjs`. Exercise the same confirmation in commercial drafting, invoice billing confirmation, both export notification journeys and billing reconciliation.
 
