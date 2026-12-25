@@ -29,6 +29,7 @@ function controlName(entry: Cell) {
 type Props = {
   rows: Row[]; drafts: Record<string,string>; projects: AssignedWork[]; catalogs: CategoryDay[];
   today: string; days: number[]; disabled: boolean; opening: boolean; total: string;
+  confirmation?: {message:string; dismiss:()=>void};
   totals: string[]; save: () => void; submit: () => void; canSave: boolean; dirty:boolean;
   details: (button: HTMLButtonElement,id:string,day:number) => void;
   remove: (id:string,day:number) => void; change: (id:string,day:number,value:string) => void;
@@ -204,7 +205,16 @@ export function WorklogEntries(p:Props) {
       <div><button className="min-h-8 font-medium text-heading underline" disabled={p.disabled} onClick={p.advanced}>Detailed editor</button>
         <p className="text-xs">{p.editable ? 'Change assignments and categories, manage sources or use quick entry.' : 'View assignment, category and source details.'}</p></div>
       {p.editable && <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs">{p.dirty?'Unsaved changes · ':''}Entire week · {p.total}h</span>
+        <div className="text-xs">
+          <span>{p.dirty?'Unsaved changes · ':''}Entire week · {p.total}h</span>
+          {p.confirmation && <div className="flex items-center gap-1">
+            <span role="status" className="flex items-center gap-1 font-medium text-green-800">
+              <span aria-hidden="true">✓</span><span>{p.confirmation.message}</span>
+            </span>
+            <button type="button" className="flex min-h-8 min-w-8 items-center justify-center rounded-lg hover:bg-bg-primary"
+              aria-label="Dismiss notice" onClick={p.confirmation.dismiss}><span className="text-lg" aria-hidden="true">×</span></button>
+          </div>}
+        </div>
         <button className={p.opening?'entry-submit':'entry-add'} disabled={!p.canSave} onClick={p.save}>Save Draft</button>
         {!p.opening && <button className="entry-submit" disabled={!p.canSave || !p.reviewable} onClick={()=>setReview(true)}>Review week</button>}
       </div>}

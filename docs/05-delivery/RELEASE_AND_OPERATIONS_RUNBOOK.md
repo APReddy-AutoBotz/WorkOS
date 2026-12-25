@@ -194,6 +194,12 @@ Run `node tests/data-quality-export-browser-smoke.mjs` with a disposable test da
 
 Stopping the browser read does not guarantee that a running database query has ended. Investigate repeated delays using service readiness and request timings. Never retry an audited export automatically. Revert the report change through review and rebuild the frontend if needed. No database rollback is required.
 
+## Verify draft feedback
+
+Use a synthetic employee in an open reporting week. In compact Day at phone width, edit hours and save. Confirm one status beside Save Draft without scrolling. Change an hour to an invalid quantity and verify that the saved message disappears and saving is disabled. Correct the value and repeat in Week. Dismiss the status by keyboard and reopen the week to check the stored amount.
+
+If a save is refused or the result is uncertain, follow the displayed recovery instructions. Confirm the stored week before attempting another write. To roll back this presentation change, restore the previous frontend. No schema or data conversion is needed.
+
 ## Worklog setup
 
 1. As a settings manager, select the intended legal entity and open Administration. Under Organization setup readiness, check Worklog entry separately from the checklist count. If verification fails, retry the read or check access and scope. Do not infer that modes are missing.

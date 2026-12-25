@@ -39,12 +39,39 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         permissions:['timesheets.submit','projects.view','employees.view']},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor(identities.reader)});
       const button=name=>page.getByRole('button',{name,exact:true});
       const dialog=page.getByRole('dialog',{name:'Add time'});
+      const savedMessage='Draft timesheet saved.';
+      const confirmation=page.getByText(savedMessage,{exact:true});
       const save=async()=>{
-        const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
-        await button('Save Draft').click();
-        const result=await response;
+        let release;
+        const held=new Promise(resolve=>{release=resolve;});
+        const path='**/api/timesheets';
+        const delayed=async route=>{
+          if(route.request().method()==='POST')await held;
+          await route.continue();
+        };
+        await page.route(path,delayed);
+        const sent=page.waitForRequest(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.method()==='POST');
+        try {
+          await button('Save Draft').click();
+          await sent;
+          assert.equal(await confirmation.count(),0);
+        } finally {
+          release();
+        }
+        const result=await (await sent).response();
+        await page.unroute(path,delayed);
+        assert.ok(result);
         assert.equal(result.status(),200,await result.text());
-        await page.getByText('Draft timesheet saved.',{exact:true}).waitFor();
+        await confirmation.waitFor();
+        const status=page.getByRole('status').filter({hasText:savedMessage});
+        assert.equal(await status.count(),1);
+        const message=await confirmation.boundingBox();
+        const action=await button('Save Draft').boundingBox();
+        const viewport=page.viewportSize();
+        assert.ok(message && action && viewport);
+        assert.ok(message.y>=0 && message.y+message.height<=viewport.height,'Save confirmation must be visible without scrolling');
+        assert.ok(Math.abs(message.y-action.y)<64,'Confirmation must be next to Save Draft');
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       };
       const start=async()=>{
         await button('Add time').click();
@@ -112,7 +139,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await category.selectOption('SERVICE');
       await dialog.getByRole('checkbox').check();
       await finish('Covered the contracted support window');
+      await page.setViewportSize({width:375,height:812});
       await save();
+      const hours=page.getByRole('textbox',{name:/ hours for /}).first();
+      const previous=await hours.inputValue();
+      await hours.fill('25');
+      assert.equal(await confirmation.count(),0);
+      await page.getByText(/Unsaved changes/).waitFor();
+      await hours.fill(previous);
+      await page.setViewportSize({width:1280,height:900});
       // Leave a phone on the same saved week while the first tab records more work.
       const phone=await context.newPage();
       phone.setDefaultTimeout(12000);
@@ -163,9 +198,12 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await dialog.getByRole('checkbox').isChecked(),false);
       await finish('Courtesy follow-up');
       await save();
+      await button('Dismiss notice').press('Enter');
+      assert.equal(await confirmation.count(),0);
       const conflict=phone.waitForResponse(r=>new URL(r.url()).pathname==='/api/timesheets'&&r.request().method()==='POST');
       await tap('Save Draft');
       assert.equal((await conflict).status(),409);
+      assert.equal(await phone.getByText(savedMessage,{exact:true}).count(),0);
       const local=phone.getByRole('region',{name:'Local week'});
       await local.getByText('4.75h',{exact:true}).waitFor();
       for (const text of ['1.5h','Follow-up call','SYN-FOLLOW','Billing requested','No billing requested'])
@@ -189,6 +227,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         ? route.fulfill({status:403,json:{code:'WORK_SCOPE_DENIED',error:'Work access denied.'}}) : route.continue());
       await tap('Save Draft');
       await phone.getByText(/Work access denied/).waitFor();
+      assert.equal(await phone.getByText(savedMessage,{exact:true}).count(),0);
       assert.equal(await local.count(),0);
       assert.equal(await phone.getByText('SYN-FOLLOW').count(),0);
       await phone.unroute('**/api/timesheets');
