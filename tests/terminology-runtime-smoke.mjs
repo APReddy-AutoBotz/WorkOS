@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { watchSessionEnd } from '../src/services/authService.ts';
 import {syntheticCredential} from './support/synthetic-values.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { applyPersistedTerminology, getConfiguredTerminologyValue, productConfig
 import { displayEntityType, termHelpText, termPlural, termPluralTitle, termTitle } from '../src/config/terminology.ts';
 import { getReportExportOptions } from '../src/lib/reportExport.ts';
 import { loadRuntimeTerminology } from '../src/config/RuntimeTerminology.tsx';
-import { clearOrganizationScope, getOrganizationScope, getToken, selectOrganizationScope } from '../src/services/apiClient.ts';
+import { api, clearOrganizationScope, getOrganizationScope, getToken, selectOrganizationScope } from '../src/services/apiClient.ts';
 
 // The real runtime captures the current actor, permissions, token and scope before its first await.
 // Supply an actual synthetic session so failure/ownership tests exercise fetching rather than an early exit.
@@ -289,11 +290,119 @@ try {
   obsolete.resolve(Response.json([target]));
   assert.equal(await discarded,null,'clearing even an empty selection invalidates automatic selection');
   assert.equal(getOrganizationScope(),null);
+  // A cross-tab message is a hint only. Never trust another tab's identity
+  // and never let a late check retire a new login, role or workspace.
+  const events = new EventTarget();
+  window.addEventListener = events.addEventListener.bind(events);
+  window.removeEventListener = events.removeEventListener.bind(events);
+  const notify = () => events.dispatchEvent(Object.assign(new Event('storage'), {
+    key:'workos:check-session',newValue:'signed-out',
+  }));
+  const restore = persisted => events.dispatchEvent(Object.assign(new Event('pageshow'), {persisted}));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  let expired = 0;
+  const stop = watchSessionEnd(() => { expired++; });
+  const checks = [];
+  let reply;
+  globalThis.fetch = (url, options) => {
+    checks.push({url, options});
+    return reply.promise;
+  };
+  resetRuntimeSession();
+  restore(false);
+  events.dispatchEvent(Object.assign(new Event('storage'), {key:'workos:check-session',newValue:null}));
+  assert.equal(checks.length,0);
+  for (const [reason,change] of runtimeContextChanges) {
+    resetRuntimeSession();
+    reply = deferredRuntime();
+    const count = checks.length;
+    notify();
+    assert.equal(checks.length,count+1);
+    const {url,options} = checks.at(-1);
+    assert.equal(url,'/api/auth/organization-scopes');
+    assert.equal(options.credentials,'omit');
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.redirect,'error');
+    assert.deepEqual(options.headers,{Authorization:'Bearer '+getToken()});
+    change();
+    const replacement = [...sessionValues];
+    reply.resolve(new Response(null,{status:401}));
+    await settle();
+    assert.deepEqual([...sessionValues],replacement,'late handover refusal after '+reason);
+    assert.equal(expired,0);
+  }
+  resetRuntimeSession();
+  const retained = [...sessionValues];
+  for (const status of [200,403,503,null]) {
+    reply=deferredRuntime();
+    notify();
+    if (status) reply.resolve(new Response(null,{status}));
+    else reply.reject(new TypeError('Offline'));
+    await settle();
+    assert.deepEqual([...sessionValues],retained);
+    assert.equal(expired,0);
+  }
+  const earlier = reply = deferredRuntime();
+  notify();
+  const superseded = checks.at(-1).options.signal;
+  reply=deferredRuntime();
+  restore(true);
+  assert.ok(superseded.aborted);
+  earlier.resolve(new Response(null,{status:401}));
+  await settle();
+  assert.equal(expired,0);
+  reply.resolve(new Response(null,{status:401}));
+  await settle();
+  assert.equal(expired,1);
+  assert.equal(getToken(),null);
+  assert.equal(getOrganizationScope(),null);
+  assert.equal(sessionStorage.getItem('workos_session'),null);
+  const loggedOutCount = checks.length;
+  notify();
+  assert.equal(checks.length,loggedOutCount);
+  resetRuntimeSession();
+  reply = deferredRuntime();
+  notify();
+  stop();
+  assert.ok(checks.at(-1).options.signal.aborted);
+  reply.resolve(new Response(null,{status:401}));
+  await settle();
+  notify();
+  restore(true);
+  assert.equal(checks.length,loggedOutCount+1);
+  assert.equal(expired,1);
+  assert.deepEqual([...sessionValues],retained);
+
+  // A refused business request can finish after a different user has signed in.
+  for (const [reason, change] of runtimeContextChanges) {
+    resetRuntimeSession();
+    const reading = deferredRuntime();
+    const body = deferredRuntime();
+    globalThis.fetch = async () => ({status:401, json: () => {
+      reading.resolve();
+      return body.promise;
+    }});
+    const pending = api.get('/api/organization-setup/terminology');
+    await reading.promise;
+    change();
+    const replacement = [...sessionValues];
+    body.resolve({error:'expired'});
+    await assert.rejects(pending, error => error.status === 401);
+    assert.deepEqual([...sessionValues],replacement,reason + ' must survive an earlier 401');
+    assert.equal(window.location.href,'/terminology');
+  }
+  resetRuntimeSession();
+  const beforeRefusal = [...sessionValues];
+  globalThis.fetch = async () => Response.json({error:'forbidden'},{status:403});
+  await assert.rejects(selectOrganizationScope(target), error => error.status === 403);
+  assert.deepEqual([...sessionValues],beforeRefusal);
+  assert.equal(window.location.href,'/terminology');
   resetRuntimeSession();
   globalThis.fetch = async () => Response.json({error:'expired'},{status:401});
   await assert.rejects(selectOrganizationScope(target));
   assert.equal(getToken(),null);
   assert.equal(getOrganizationScope(),null);
+  assert.equal(sessionStorage.getItem('workos_session'),null);
   assert.equal(window.location.href,'/login','a current selection still handles session expiry');
   console.log('Scope validation passed across 12 ownership changes, late 200/401, malformed or foreign scope, replacement choice, clear and expiry.');
 } finally {
