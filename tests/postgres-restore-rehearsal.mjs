@@ -6,7 +6,7 @@ import {commercialFixture, migrateCommercialDatabase, seedCommercialIdentities, 
   withCommercialApi, withCommercialDatabase, withCommercialMigrationsThrough} from './support/commercial-drafting-test.mjs';
 
 import {runMigrations} from '../server/migration-runner.mjs';
-import {randomUUID} from 'node:crypto';
+import {randomBytes, randomUUID} from 'node:crypto';
 
 async function readContractCreationEvidence(pool, id) {
   const {rows}=await pool.query(`
@@ -20,6 +20,66 @@ async function readContractCreationEvidence(pool, id) {
   return rows[0];
 }
 
+
+// Compare the isolated restore with the last authorized state, not just with its own dump.
+// Keep session hashes and account details out of assertion messages.
+async function accessEvidence(pool, userId) {
+  const {rows:[state]} = await pool.query(`
+    select
+      (select array_agg(id order by id) from user_permission_grants where user_id=$1) as personal,
+      (select array_agg(id order by id) from permission_change_history where user_id=$1) as history,
+      (select count(*)::int from session_revocations where user_id=$1) as logouts`, [userId]);
+  return state;
+}
+
+async function assertSignedOut(request, session) {
+  const replay = await request('/workspace', session);
+  assert.equal(replay.status, 401);
+  assert.equal(replay.body.error.code, 'SESSION_REVOKED');
+}
+
+async function verifyWithdrawal(source, identities, contractId, contract) {
+  // A unique key shared only by the disposable APIs makes the session valid across restarts.
+  // Keep both key and credential in memory and out of the evidence comparison.
+  const sessionSecret = randomBytes(48).toString('base64url');
+  const api = {...source, identities, sessionSecret};
+  let session;
+  const identity = identities.denied;
+  const access = () => accessEvidence(source.pool, identity.id);
+  let grantId;
+  await withCommercialApi(api, async ({request, tokenFor}) => {
+    assert.equal((await request('/workspace', {identity})).status, 403);
+    const granted = await request('/api/permissions/user-grants', {
+      method:'POST', body:{userId:identity.id, permissionKey:'commercial.contracts.view'},
+    });
+    assert.equal(granted.status, 200);
+    grantId = granted.body.id;
+    session = {authenticated:false, headers:{Authorization:'Bearer '+tokenFor(identity)}};
+    assert.equal((await request('/workspace', session)).status, 200);
+  });
+  const before = await access();
+  assert.deepEqual(before.personal, [grantId]);
+  assert.equal(before.logouts, 0);
+  await verifyRestoredArchive(source, 'Before access withdrawal', async earlier => {
+    // Only the source accepts requests. Keep the older recovery database offline.
+    await withCommercialApi(api, async ({request}) => {
+      assert.equal((await request('/api/permissions/user-grants/'+grantId, {method:'DELETE'})).status, 200);
+      assert.equal((await request('/workspace', session)).status, 403);
+      assert.equal((await request('/api/auth/logout', {...session, method:'POST'})).status, 200);
+      await assertSignedOut(request, session);
+    });
+    const latest = await access();
+    assert.equal(latest.personal, null);
+    assert.equal(latest.history.length, before.history.length + 1);
+    assert.equal(latest.logouts, 1);
+    assert.deepEqual(await readContractCreationEvidence(earlier.pool, contractId), contract);
+    assert.deepEqual(await readContractCreationEvidence(source.pool, contractId), contract);
+    const stale = await accessEvidence(earlier.pool, identity.id);
+    assert.deepEqual(stale, before);
+    assert.notDeepEqual(stale, latest, 'Do not reopen a restored database missing access withdrawals');
+  });
+  return {state:await access(), sessionSecret, session};
+}
 
 for (const historical082p of [false,true]) await withCommercialDatabase(async source => {
   if (historical082p) {
@@ -42,6 +102,7 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
     contractId = saved.body.id;
   });
   const sourceEvidence = await readContractCreationEvidence(source.pool,contractId);
+  const withdrawal = historical082p ? null : await verifyWithdrawal(source, identities, contractId, sourceEvidence);
   const sampled = await seedDeliverySignals(source.pool);
   const profile = {skills:[{skill:'Synthetic recovery skill',proficiency:'Experienced'}],certifications:[],availabilityNote:null};
   if (historical082p) {
@@ -50,16 +111,19 @@ for (const historical082p of [false,true]) await withCommercialDatabase(async so
       [randomUUID(),commercialFixture.organizationId,commercialFixture.legalEntityId,commercialFixture.ownerId,profile,identities.manager.id]);
   }
   await verifyRestoredArchive(source,historical082p ? '082p archive recovery' : 'Commercial contract recovery',async target => {
+    if (withdrawal) assert.deepEqual(await accessEvidence(target.pool, identities.denied.id), withdrawal.state);
     await verifyConnectionBudget(target);
     await verifyRecoveredSignals(target.pool, sampled);
     assert.deepEqual(await readContractCreationEvidence(target.pool,contractId),sourceEvidence);
     await target.pool.query(`insert into user_permission_grants(user_id,permission_key)
       select $1,unnest($2::text[]) on conflict do nothing`,[identities.reader.id,['audit.view','reports.export']]);
-    await withCommercialApi({...target, identities}, async ({request}) => {
+    await withCommercialApi({...target, identities, sessionSecret:withdrawal?.sessionSecret}, async ({request}) => {
+      if (withdrawal) await assertSignedOut(request, withdrawal.session);
       if (historical082p) assert.deepEqual((await target.pool.query('select profile from workforce_capability_versions')).rows,[{profile}]);
       const read = await request('/contracts/'+contractId,{identity:identities.reader});
       assert.equal(read.status,200);
       assert.equal(read.body.versions[0].value,input.value);
+      // The same reader in a new session must authenticate but lack the withdrawn permission.
       assert.equal((await request('/workspace',{identity:identities.denied})).status,403);
       assert.equal((await request('/workspace',{identity:identities.reader,scope:{
         organizationId:commercialFixture.organizationId,legalEntityId:commercialFixture.otherLegalEntityId,
