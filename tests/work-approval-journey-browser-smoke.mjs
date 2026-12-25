@@ -372,6 +372,19 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             assert.equal((await pool.query('select status from timesheets where id=$1', [timesheetId])).rows[0].status, 'Submitted');
             assert.equal((await decide(stale, 'Synthetic stale first-stage attempt')).status(), 409);
             await panel(stale).getByText('Write not confirmed. Read current history before another attempt.', { exact: true }).waitFor();
+            // A different request already won the stage. Its receipt must not confirm this attempt.
+            const stalePanel = panel(stale);
+            const checkStale = stalePanel.getByRole('button', {name:'Check decision history'});
+            await checkStale.waitFor();
+            assert.ok(await checkStale.evaluate(el => el === document.activeElement));
+            await checkStale.press('Enter');
+            const missing = stalePanel.getByText(/No matching decision in the latest history/);
+            await missing.waitFor();
+            assert.ok(await missing.evaluate(el => el === document.activeElement));
+            assert.equal(await stalePanel.getByRole('button',{name:'Approve current work stage'}).count(),0);
+            assert.equal(await stalePanel.getByText(/Decision recorded · Stage/).count(),0);
+            await stalePanel.getByLabel('Approval instance reference',{exact:true}).fill('');
+            assert.equal(await missing.count(),0);
             await b.goto(url);
             await load(b);
             const finalDecision = await decide(b, 'Synthetic final work approval');
@@ -472,12 +485,34 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 await ap.getByLabel('Approval instance reference',{exact:true}).fill(stalled.id);
                 await ap.getByRole('button',{name:'Load current work approval',exact:true}).click();
                 const reassign=ap.getByRole('region',{name:'Pending stage reviewer reassignment',exact:true});
-                await reassign.getByRole('button',{name:'Inspect pending stage reviewer',exact:true}).click();
-                await reassign.getByText('The current reviewer lost decision authority.',{exact:true}).waitFor();
-                await reassign.getByLabel('Replacement reviewer',{exact:true}).selectOption(identities.requester.id);
+                const inspectReviewer=reassign.getByRole('button',{name:'Inspect pending stage reviewer',exact:true});
+                const unavailable=reassign.getByText('The current reviewer lost decision authority.',{exact:true});
+                const replacement=reassign.getByLabel('Replacement reviewer',{exact:true});
+                const explanation=reassign.getByLabel('Reassignment reason',{exact:true});
+                const transfer=reassign.getByRole('button',{name:'Reassign pending stage',exact:true});
                 const transferReason='Synthetic pending reviewer transfer';
-                await reassign.getByLabel('Reassignment reason',{exact:true}).fill(transferReason);
-                await reassign.getByRole('button',{name:'Reassign pending stage',exact:true}).click();
+                const prepareTransfer=async()=>{
+                    await inspectReviewer.click();
+                    await unavailable.waitFor();
+                    assert.equal(await replacement.inputValue(),'');
+                    assert.equal(await explanation.inputValue(),'');
+                    await replacement.selectOption(identities.requester.id);
+                    await explanation.fill(transferReason);
+                };
+                await prepareTransfer();
+                await setPreviousScope(true);
+                const conflict=a.waitForResponse(r=>new URL(r.url()).pathname===stalledPath+'/reassignments' && r.request().method()==='POST');
+                await transfer.click();
+                assert.equal((await conflict).status(),409);
+                await reassign.getByRole('status').filter({hasText:/Inspect the pending reviewer again/}).waitFor();
+                for(const staleControl of [unavailable,replacement,explanation,transfer])assert.equal(await staleControl.count(),0);
+                await inspectReviewer.press('Enter');
+                await reassign.getByText('The named reviewer has current authority.',{exact:true}).waitFor();
+                assert.equal(await reassign.getByRole('status').count(),0);
+                assert.equal(await transfer.count(),0);
+                await setPreviousScope(false);
+                await prepareTransfer();
+                await transfer.click();
                 await ap.getByRole('region',{name:'Work stage reassignment history',exact:true}).getByText(transferReason,{exact:true}).waitFor();
                 const replacementContext=await contextFor(identities.requester,adminPermissions);
                 try {
@@ -490,11 +525,40 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                     await inbox.getByLabel('Approval instance reference',{exact:true}).fill(stalled.id);
                     await inbox.getByRole('button',{name:'Load current work approval',exact:true}).click();
                     await inbox.getByLabel('Work approval decision reason',{exact:true}).fill('Synthetic replacement completes stage');
-                    const final=page.waitForResponse(r=>new URL(r.url()).pathname===stalledPath+'/decisions' && r.request().method()==='POST');
-                    await inbox.getByRole('button',{name:'Approve current work stage',exact:true}).click();
-                    const response=await final;
-                    assert.equal(response.status(),201,await response.text());
-                    await inbox.getByRole('article',{name:'Recorded work stage receipt',exact:true}).waitFor();
+                    await page.setViewportSize({width:375,height:812});
+                    let saved, posts = 0;
+                    await page.route(url => url.pathname === stalledPath+'/decisions', async route => {
+                        posts++;
+                        const response = await route.fetch();
+                        saved = {status:response.status(), body:await response.json()};
+                        await route.fulfill({status:503,json:{}});
+                    });
+                    const approve = inbox.getByRole('button',{name:'Approve current work stage',exact:true});
+                    await approve.click();
+                    const recovery = inbox.getByRole('button',{name:'Check decision history'});
+                    await recovery.waitFor();
+                    assert.equal(saved.status,201);
+                    assert.equal(await approve.count(),0);
+                    const focused = el => el === document.activeElement && el.getBoundingClientRect().top > 60 &&
+                        el.getBoundingClientRect().bottom < innerHeight && document.documentElement.scrollWidth <= innerWidth;
+                    assert.ok(await recovery.evaluate(focused));
+                    await page.route(url => url.pathname === stalledPath,
+                        route => route.fulfill({status:503,json:{}}), {times:1});
+                    await recovery.press('Enter');
+                    await inbox.getByText(/Current source, policy or stage could not be confirmed/).waitFor();
+                    assert.equal(await approve.count(),0);
+                    assert.ok(await recovery.evaluate(focused));
+                    await recovery.press('Enter');
+                    const result = inbox.getByText('Decision recorded · Stage 2 · Approved. No further action is needed for this decision.');
+                    await result.waitFor();
+                    assert.ok(await result.evaluate(focused));
+                    assert.equal(saved.body.receipt.decision,'Approved');
+                    assert.equal(posts,1);
+                    assert.equal(await recovery.count(),0);
+                    assert.equal(await approve.count(),0);
+                    const history = inbox.getByRole('region',{name:'Immutable work stage history'});
+                    assert.equal(await history.getByRole('article').count(),2);
+                    await history.getByText(/Synthetic replacement completes stage/).waitFor();
                 } finally {await replacementContext.close();}
             } finally {await setPreviousScope(true);}
             assert.equal((await pool.query('select status from timesheets where id=$1',[stalled.timesheetId])).rows[0].status,'Approved');

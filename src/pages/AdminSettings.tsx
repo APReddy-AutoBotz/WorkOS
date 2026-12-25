@@ -10,7 +10,7 @@ import {
   BarChart3, BookOpen, CalendarDays, ClipboardList,
   Clock, Database, Layers, Palette, Save, Settings, ShieldCheck,
 } from 'lucide-react';
-import { ApiClientError, isDemoFallbackAllowed } from '../services/apiClient';
+import { ApiClientError, isDemoFallbackAllowed, resetBackendCheck } from '../services/apiClient';
 import { capturePermissionContext } from '../services/permissionContext';
 import { sameRules } from '../../shared/deployment-business-rules.mjs';
 import { BusinessRuleComparison, type RuleReview } from '../components/admin/BusinessRuleComparison';
@@ -239,7 +239,11 @@ const AdministrationWorkspace = ({onDiscard}: {onDiscard: () => void}) => {
     <div className="admin-workspace space-y-4">
       {loadError ? <>
         <p role="alert">{loadError}</p>
-        <button type="button" className="btn-primary" onClick={() => setLoadAttempt(value => value + 1)}>Retry loading settings</button>
+        <button type="button" className="btn-primary" onClick={() => {
+          if (!isCurrent()) return;
+          resetBackendCheck();
+          setLoadAttempt(value => value + 1);
+        }}>Retry loading settings</button>
       </> : <p role="status">Loading governance settings…</p>}
       {tools}
     </div>

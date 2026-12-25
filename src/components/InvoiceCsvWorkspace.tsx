@@ -288,7 +288,11 @@ const InvoiceCsvEngagement = ({
           setPending(null);
           setLoaded(false);
           setSource(null);
-          setNotice('The operation was refused. Reload before a deliberate new request.');
+          setNotice(
+            e.status === 409 && e.code === 'INVOICE_CSV_SOURCE'
+              ? 'The batch or approval changed. Load invoice export batches again and inspect this batch. If a CSV is available, retrieve it instead of exporting again.'
+              : 'The operation was refused. Reload before a deliberate new request.',
+          );
           return;
         }
         throw e;

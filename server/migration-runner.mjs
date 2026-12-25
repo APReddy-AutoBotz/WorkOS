@@ -179,7 +179,6 @@ export const runMigrations = async ({
         throw error;
       }
       applied.push(BASELINE_MIGRATION_ID);
-      logger.log?.(`Applied migration ${BASELINE_MIGRATION_ID}`);
     } else {
       const recordedChecksum = baseline.rows[0].checksum;
       if (recordedChecksum && recordedChecksum !== baselineChecksum) {
@@ -219,11 +218,12 @@ export const runMigrations = async ({
         throw error;
       }
       applied.push(id);
-      logger.log?.(`Applied migration ${id}`);
     }
 
     await client.query('commit');
     transactionOpen = false;
+    // The entire batch can roll back, including on a deferred constraint at commit.
+    for (const id of applied) logger.log?.(`Applied migration ${id}`);
     return {applied, skipped, status: await getMigrationStatus(client, {rootDir})};
   } catch (error) {
     if (transactionOpen) await client?.query('rollback').catch(() => {});
