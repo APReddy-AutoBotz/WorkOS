@@ -16,6 +16,8 @@ Workers record reviewable daily or weekly work evidence under buyer-configurable
 
 ## Reading hours
 
+In Day view, align all seven daily totals across the week. When space is tight, place the date below the weekday for every day. Preserve the full hours and the selected day when the editor resizes. In both views, name controls using the visible assignment or activity, category and applicable billing request. When lines still share a label, show their position in the current view and include it in the control name. Keep notes, evidence and internal identifiers out of the accessible name.
+
 Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
 
 ## Leaving an unfinished week
@@ -41,6 +43,8 @@ A work entry contains worker, date, engagement/project, optional task/ticket/mil
 A timer is optional and may only create Draft reviewable entries.
 
 ## Submission and correction
+
+Show the return reason before submission history. In daily mode, show all seven dates and the number of entries with hour shortcuts for each date. Keep the chosen day in sync with Work date. Selecting another date must never save, submit, discard hidden edits or change the enabled modes. Never infer a target day from the reviewer's free text.
 
 When a week is returned with feedback, show the reason alongside shortcuts to populated hours in the current view. Identify each by day, date, work context and visible entry number. Moving focus must preserve unsubmitted edits, read-only fields, hidden entries and the selected mode. The reviewer returns the week as a whole. A shortcut does not imply a finding against that individual entry.
 

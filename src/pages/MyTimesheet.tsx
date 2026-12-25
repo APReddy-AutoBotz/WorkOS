@@ -735,6 +735,58 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         change={updateHours} apply={addTime} selectDay={setDailyIndex}
         editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
         advanced={()=>layout.setDetailed(true)}/>}
+      {loaded && status === 'Rejected' && rejectionNote && (
+        <section aria-label="Returned for correction" className="overflow-hidden rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
+          <div className="flex items-start gap-3 bg-rose-50 p-4 sm:p-5">
+            <XCircle aria-hidden="true" size={20} className="shrink-0 text-rose-700" />
+            <div className="min-w-0">
+              <h2 className="font-semibold text-rose-900">Returned for correction</h2>
+              <p className="mt-1 whitespace-pre-wrap text-rose-900">"{rejectionNote}"</p>
+              <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
+            </div>
+          </div>
+          {mode === 'daily' && (
+            <fieldset disabled={!editable()} className="mx-4 my-4 min-w-0 sm:mx-5">
+              <legend className="mb-2 font-semibold text-heading">Choose a day to review</legend>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+                {allDays.map((day, index) => {
+                  const count = rows.filter(row => captureCellPresent(row, index, hourDrafts)).length;
+                  const date = shiftDate(currentWeek, index-2).toLocaleDateString('en-GB', {day:'numeric',month:'short',timeZone:'UTC'});
+                  return <label key={day} className="min-w-0 cursor-pointer">
+                    <input type="radio" name={gridId+'-correction-day'} value={index} checked={dailyIndex === index}
+                      className="peer sr-only" onChange={() => setDailyIndex(index)} />
+                    <span className="block min-h-11 rounded-lg border border-border-light px-1 py-2 text-center text-xs peer-checked:border-primary peer-checked:bg-primary-soft peer-checked:text-primary-strong peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary">
+                      <span className="sr-only">{day} </span>
+                      <span aria-hidden="true">{day.slice(0,3)} </span>{date}
+                      <span className="mt-1 block font-semibold">{count === 1 ? '1 entry' : count+' entries'}</span>
+                    </span>
+                  </label>;
+                })}
+              </div>
+            </fieldset>
+          )}
+          {detailed && correctionTargets.length > 0 && (
+            <div className="p-4 sm:p-5">
+              <h3 className="mb-2 font-semibold text-heading">Jump to hours in this view</h3>
+              <div className="grid max-h-64 gap-2 overflow-y-auto p-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
+                {correctionTargets.map(target => (
+                  <button key={target.id} type="button" disabled={saving} aria-controls={target.id}
+                    onClick={() => focusHours(target.id)}
+                    className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-border-light px-3 py-2 text-left hover:border-primary focus-visible:outline-2 focus-visible:outline-primary">
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-primary-strong">{target.day} · {target.date}</span>
+                      <span className="block text-sm text-heading">{target.label} · Entry {target.rowIndex + 1}</span>
+                    </span>
+                    <span className="min-w-0 font-semibold tabular-nums text-heading">{target.hours === null ? 'Check hours' : target.hours + 'h'}</span>
+                    <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-primary-strong" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {loaded && editable() && weekOpen && (
         <p className="text-sm">Save a draft now. Submission opens on {getWeekEnding(currentWeek)} (UTC).</p>
       )}
@@ -756,38 +808,6 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
             message={notice.message}
             onClose={loaded ? () => setNotice(null) : undefined} />
         </div>
-      )}
-
-      {loaded && status === 'Rejected' && rejectionNote && (
-        <section aria-label="Returned for correction" className="overflow-hidden rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
-          <div className="flex items-start gap-3 bg-rose-50 p-4 sm:p-5">
-            <XCircle aria-hidden="true" size={20} className="shrink-0 text-rose-700" />
-            <div className="min-w-0">
-              <h2 className="font-semibold text-rose-900">Returned for correction</h2>
-              <p className="mt-1 whitespace-pre-wrap text-rose-900">"{rejectionNote}"</p>
-              <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
-            </div>
-          </div>
-          {detailed && correctionTargets.length > 0 && (
-            <div className="p-4 sm:p-5">
-              <h3 className="mb-2 font-semibold text-heading">Jump to hours in this view</h3>
-              <div className="grid max-h-64 gap-2 overflow-y-auto p-1 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
-                {correctionTargets.map(target => (
-                  <button key={target.id} type="button" disabled={saving} aria-controls={target.id}
-                    onClick={() => focusHours(target.id)}
-                    className="flex min-h-11 min-w-0 items-center justify-between gap-2 rounded-xl border border-border-light px-3 py-2 text-left hover:border-primary focus-visible:outline-2 focus-visible:outline-primary">
-                    <span className="min-w-0">
-                      <span className="block font-semibold text-primary-strong">{target.day} · {target.date}</span>
-                      <span className="block text-sm text-heading">{target.label} · Entry {target.rowIndex + 1}</span>
-                    </span>
-                    <span className="min-w-0 font-semibold tabular-nums text-heading">{target.hours === null ? 'Check hours' : target.hours + 'h'}</span>
-                    <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-primary-strong" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
       )}
 
       {detailed && <>

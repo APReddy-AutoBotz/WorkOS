@@ -142,8 +142,8 @@ const emit = async (c, req, v, key, sequence, stage, operationId, reason, o) => 
         const recipientId = randomUUID();
         await c.query('insert into work_approval_recipients(id,event_id,user_id,reasons,in_app,channel_decision)values($1,$2,$3,$4,$5,$6)', [recipientId, id, r.userId, r.reasons, ['Required', 'Enabled'].includes(decision), decision]);
         await enqueueApprovalNoticeChannels(c, req, {
-          eventKey:key,
-            sourceKind:'Work', eventId:id, recipientId, accountId:r.userId, operationId,
+            eventKey:key, sourceKind:'Work', workInstanceId:v.i.id,
+            eventId:id, recipientId, accountId:r.userId, operationId,
             templateId:template.id, locale:template.locale, reasons:r.reasons,
         });
     }
