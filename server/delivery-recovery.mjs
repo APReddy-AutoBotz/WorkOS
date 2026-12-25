@@ -6,7 +6,7 @@ import pg from 'pg';
 import {validateRuntimeEnvironment} from './environment.mjs';
 import {databaseConnectionOptions} from './database-connection.mjs';
 
-// Version 1 covers the public channel queues and their attempt histories.
+// Version 1 covers channel queues, attempts and digest membership.
 // Extend the manifest version when changing this inventory or serialization.
 const channels = [
   'protected_approval_channel', 'work_period_channel', 'approval_stage_channel',
@@ -14,6 +14,23 @@ const channels = [
   'invoice_action_channel', 'approval_completion_channel', 'invoice_success_channel',
   'legacy_notification_channel', 'informational_digest',
 ];
+
+function settledDelivery(channel) {
+  const direct = "t.status in ('Accepted','Suppressed')";
+  // Daily items stay parked even after dispatch. Membership is unique within
+  // each source ledger. An unassigned item or unresolved bundle stays on hold.
+  const member = channel === 'approval_completion_channel' ? 'approval_delivery_id'
+    : channel === 'invoice_success_channel' ? 'invoice_delivery_id' : null;
+  if (!member) return direct;
+  return `${direct} or (
+    t.status='Pending' and t.digest_due_at is not null and t.next_attempt_at='infinity'
+    and exists (
+      select 1 from public.informational_digest_members m
+      join public.informational_digest_deliveries b on b.id=m.bundle_id
+      where m.${member}=t.id and b.status in ('Accepted','Suppressed')
+    )
+  )`;
+}
 
 async function fingerprint(client, hash, table, settled) {
   const {rows: [relation]} = await client.query(
@@ -52,8 +69,7 @@ export async function captureDeliveryRecovery(client) {
     const hash = createHash('sha256').update('channel-recovery-v1\0');
     const result = {version: 1, deliveries: 0, attempts: 0, unsettledDeliveries: 0, unsettledAttempts: 0};
     for (const channel of channels) {
-      const deliveries = await fingerprint(client, hash, channel + '_deliveries',
-        "status in ('Accepted','Suppressed')");
+      const deliveries = await fingerprint(client, hash, channel + '_deliveries', settledDelivery(channel));
       const attempts = await fingerprint(client, hash, channel + '_attempts',
         "settled_at is not null and outcome in ('Accepted','Suppressed','NotDelivered')");
       result.deliveries += deliveries.count;
@@ -61,6 +77,8 @@ export async function captureDeliveryRecovery(client) {
       result.unsettledDeliveries += deliveries.unresolved;
       result.unsettledAttempts += attempts.unresolved;
     }
+    // Include the links that determine settlement without counting them as sends.
+    await fingerprint(client, hash, 'informational_digest_members', 'true');
     return {...result, sha256: hash.digest('hex')};
   } finally {
     await client.query('rollback');

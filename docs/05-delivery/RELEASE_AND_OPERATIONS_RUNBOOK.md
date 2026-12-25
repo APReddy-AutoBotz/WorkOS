@@ -1403,14 +1403,16 @@ If the permission change response is interrupted, use the refreshed role matrix 
 
 ## Compare restored channel deliveries
 
-Keep the API, scheduled jobs and outbound connections off. Quiesce writers on the source for the final capture. Use the same release, PostgreSQL version and schema at both ends. Use a protected database configuration for an authorized operator with full read visibility on the 11 public channel delivery and 11 attempt tables. The command uses the migration connection settings and a read-only snapshot. It scans each ledger in ID order. Allow time for a full scan and rehearse it at deployment scale.
+Keep the API, scheduled jobs and outbound connections off. Quiesce writers on the source for the final capture. Use the same release, PostgreSQL version and schema at both ends. Use a protected database configuration for an authorized operator with full read visibility on the 11 public channel delivery tables, 11 attempt tables and `informational_digest_members`. The command uses the migration connection settings and a read-only snapshot. It scans each ledger in ID order. Allow time for a full scan and rehearse it at deployment scale.
 
 1. At the latest verified source cutoff, run `node server/delivery-recovery.mjs --capture`. Save the single JSON line unchanged in independent, access-controlled storage. Record deployment, database, release, time and recovery point separately. Protect the integrity of both records. Repeat after later activity. A capture can include unresolved work.
 2. Verify the target database and the provenance and currency of the source capture. Run `node server/delivery-recovery.mjs --compare < protected-capture.json` from a shell with byte-preserving input redirection. Never regenerate the reference from the recovery target.
 3. Exit 2 means different records or outstanding work. Investigate pending, sending, failed and unconfirmed deliveries and open or uncertain attempts. Exit 1 means unavailable evidence. Hold recovery on any error, missing or stale evidence, or incomplete output. Obtain a later verified restore point or reconcile through the authorized incident procedure. Preserve receipts and audit history. Repeat before startup.
 4. Exit 0 from comparison means matching records with no outstanding channel states. Even two empty inventories can match. Independently reconcile provider receipts, activity since capture, upstream queues, access decisions and other integrations before authorizing any replay. Duplicate delivery remains possible if the last provider action was never recorded. This command cannot authorize cutover, send messages or change startup. If the tooling is rolled back, keep workers offline and perform the comparison manually.
 
-Run `npm run test:delivery-health` against disposable local PostgreSQL for comparison and failure cases.
+A daily approval or invoice notification can remain pending with an infinite retry date. It counts as settled only when linked to an accepted or suppressed digest. Missing links and unresolved bundles keep the comparison on hold. Counts cover both the original rows and the bundles. A membership change also invalidates the comparison.
+
+Run `npm run test:delivery-health` and `node tests/invoice-export-notification-journey-postgres-smoke.mjs --digest` against disposable local PostgreSQL for comparison and failure cases.
 
 ## Verify restored delivery monitoring
 

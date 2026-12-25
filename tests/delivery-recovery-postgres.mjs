@@ -54,6 +54,37 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   assert.equal(compare(pending, 2).matches, false);
   await pool.query("update legacy_notification_channel_deliveries set body='Changed private body'");
   assert.equal(compare(settled, 2).matches, false);
+  // In this disposable database, model restored states without dispatching.
+  // The digest provider journey separately checks real membership and retries.
+  for (const table of ['approval_completion_channel_deliveries', 'invoice_success_channel_deliveries',
+    'informational_digest_deliveries', 'informational_digest_members']) {
+    await pool.query('alter table ' + table + ' rename to original_' + table);
+    await pool.query('create table ' + table + ' as select * from original_' + table + ' with no data');
+  }
+  await pool.query(`
+    insert into approval_completion_channel_deliveries (id,status,next_attempt_at,digest_due_at)
+      values (gen_random_uuid(),'Pending','infinity',now());
+    insert into invoice_success_channel_deliveries (id,status,next_attempt_at,digest_due_at)
+      values (gen_random_uuid(),'Pending','infinity',now());
+    insert into informational_digest_deliveries (id,status) values (gen_random_uuid(),'Suppressed');
+  `);
+  assert.equal(compare(capture(), 2).unsettledDeliveries, 2, 'Parked without a bundle');
+  await pool.query(`
+    insert into informational_digest_members (id,bundle_id,position,approval_delivery_id)
+      select gen_random_uuid(),b.id,1,d.id from informational_digest_deliveries b, approval_completion_channel_deliveries d;
+    insert into informational_digest_members (id,bundle_id,position,invoice_delivery_id)
+      select gen_random_uuid(),b.id,2,d.id from informational_digest_deliveries b, invoice_success_channel_deliveries d;
+  `);
+  const suppressed = capture();
+  assert.equal(compare(suppressed, 0).unsettledDeliveries, 0);
+  await pool.query('update informational_digest_members set id=gen_random_uuid()');
+  assert.equal(compare(suppressed, 2).matches, false, 'Membership changed with identical counts');
+  await pool.query("update informational_digest_deliveries set status='Unconfirmed'");
+  assert.equal(compare(capture(), 2).unsettledDeliveries, 3);
+  await pool.query("update informational_digest_deliveries set status='Accepted'");
+  assert.equal(compare(capture(), 0).unsettledDeliveries, 0);
+  await pool.query("update invoice_success_channel_deliveries set next_attempt_at=now()");
+  assert.equal(compare(capture(), 2).unsettledDeliveries, 1, 'Immediate work cannot inherit bundle status');
   await pool.query(`insert into legacy_notification_channel_attempts(delivery_id,attempt,provider,outcome,settled_at)
     select delivery_id,2,'mock','Unconfirmed',now() from legacy_notification_channel_attempts limit 1`);
   assert.equal(compare(capture(), 2).unsettledAttempts, 1);
@@ -65,8 +96,13 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     try {
       await client.query('grant select on all tables in schema public to ' + reader);
       await client.query('set role ' + reader);
-      assert.equal((await captureDeliveryRecovery(client)).deliveries, 513);
+      assert.equal((await captureDeliveryRecovery(client)).deliveries, 516);
       await client.query('reset role');
+      await client.query('alter table informational_digest_members enable row level security');
+      await client.query('set role ' + reader);
+      await assert.rejects(captureDeliveryRecovery(client), /Incomplete ledger/);
+      await client.query('reset role');
+      await client.query('alter table informational_digest_members disable row level security');
       await client.query('alter table legacy_notification_channel_deliveries enable row level security');
       await client.query('set role ' + reader);
       await assert.rejects(captureDeliveryRecovery(client), /Incomplete ledger/);

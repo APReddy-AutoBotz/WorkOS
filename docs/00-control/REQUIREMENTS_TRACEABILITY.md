@@ -278,7 +278,7 @@ WOS-INT-002, WOS-OPS-006 and WOS-GOV-005 · [#9](https://github.com/APReddy-Auto
 
 ## Offline delivery comparison
 
-WOS-08, WOS-OPS-005/006, WOS-INT-002 and WOS-NFR-REL-008. The [recovery command](../../server/delivery-recovery.mjs) checks the restored channel ledgers against independent source evidence before API startup. [PostgreSQL checks](../../tests/delivery-recovery-postgres.mjs) cover changed records with matching counts, unsettled work, partial reads and invalid input. [Operator reconciliation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-channel-deliveries) still requires independent provider history.
+WOS-08, WOS-OPS-005/006, WOS-INT-002 and WOS-NFR-REL-008. The [recovery command](../../server/delivery-recovery.mjs) checks the restored channel ledgers against independent source evidence before API startup. [PostgreSQL checks](../../tests/delivery-recovery-postgres.mjs) cover changed records with matching counts, unsettled work, partial reads and invalid input. The [daily digest journey](../../tests/support/informational-digest-test.mjs) also checks parked approval and invoice rows before assembly and after delivery. [Operator reconciliation](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-channel-deliveries) still requires independent provider history.
 
 ## Recovered delivery signals
 
