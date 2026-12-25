@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { approvalUuid } from '../../shared/work-approval.mjs';
 import { captureRateContext, invoiceBatchApprovals } from '../services/invoiceBatchApprovals';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
-import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
+import { InvoiceReviewLines } from './InvoiceReviewLines';
 import {
   executeReviewedInvoices,
   reconcileReviewedInvoice,
@@ -242,15 +242,7 @@ export const ReviewedInvoiceBatch = ({ choices }: { choices: Choice[] }) => {
                   ]?.role ?? 'None'}{' '}
                   · requester {page.approval.requesterUserId} · batch owner {page.approval.ownerUserId}.
                 </p>
-                <ul>
-                  {page.batch.lines.map((x) => (
-                    <li key={x.id}>
-                      Item {x.itemId} · event {x.eventId} ·{' '}
-                      {invoiceReviewLineDescription(x)}{' '}
-                      · {x.currency} {x.amount}
-                    </li>
-                  ))}
-                </ul>
+                <InvoiceReviewLines lines={page.batch.lines} />
                 <label>
                   Decision
                   <select

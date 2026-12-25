@@ -86,6 +86,7 @@ export function enqueueApprovalNoticeChannels(client, req, notice) {
   if (notice.eventKey === approvalCompletionKey)
     return enqueueApprovalCompletionChannels(client, req, {
       kind:notice.sourceKind, recipientId:notice.recipientId, operationId:notice.operationId,
+      sourceId:notice.sourceKind === 'Work' ? notice.workInstanceId : null,
     });
 }
 
@@ -120,12 +121,18 @@ async function projectOptionalNotice(client, req, {
   kind, recipientId = null, sourceId = null, operationId, requireSource = Boolean(recipientId), operationRecovery = false,
 }, ledger) {
   const {organizationId,legalEntityId} = req.organizationScope;
+  // Work completions know both keys. Bind the instance before joining its
+  // transitions and still require the exact recipient. Recovery replays the
+  // original scoped operation, which may cover several recipients.
   const {rows} = await client.query(`select recipient_id,user_id,event_id,operation_id,template_id,locale,reasons,
       created_at::text as policy_as_of from ${ledger.sources}
     where (organization_id,legal_entity_id,source_kind,operation_id)=($1,$2,$3,$4)
-      and ($7::boolean or ($5::uuid is not null and recipient_id=$5) or ($6::uuid is not null and source_id=$6))
+      and ($7::boolean or case when $3 = 'Work'
+        then recipient_id=$5::uuid and source_id=$6::uuid
+        else ($5::uuid is not null and recipient_id=$5) or ($6::uuid is not null and source_id=$6)
+      end)
     order by recipient_id`, [organizationId,legalEntityId,kind,operationId,recipientId,sourceId,operationRecovery]);
-  if (!rows.length && requireSource) throw new Error('Completion receipt unavailable.');
+  if (!rows.length && (requireSource || kind === 'Work')) throw new Error('Completion receipt unavailable.');
   for (const row of rows) {
     await enqueue(client, req, {
       sourceKind:kind, eventId:row.event_id, recipientId:row.recipient_id, accountId:row.user_id,

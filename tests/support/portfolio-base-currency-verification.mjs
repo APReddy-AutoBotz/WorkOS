@@ -119,6 +119,7 @@ export async function verifyPortfolioBaseCurrency({pool, apiRequest, executive, 
       report.getByRole('button', {name:'Load portfolio reconciliation'}).click(),
     ]);
     assert.equal(loaded.status(), 200, await loaded.text());
+    await report.getByText('Control totals and register states', {exact:true}).click();
     const table = report.getByRole('table', {name:'Portfolio billing control totals'});
     await table.getByRole('columnheader', {name:'USD equivalent'}).waitFor();
     const desktop = page.viewportSize();
