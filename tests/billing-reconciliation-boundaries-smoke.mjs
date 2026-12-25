@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   combinePortfolioReconciliation,
+  portfolioSummary,
   readBillingReconciliation,
   readPortfolioReconciliation,
 } from '../server/modules/invoice-drafts/reconciliation.mjs';
@@ -156,6 +157,22 @@ const portfolio = await readPortfolioReconciliation(pagedClient, req, options, {
   source: 'both',
 });
 assert.equal(portfolio.exceptionCount, 501);
+assert.equal(portfolio.summary, undefined);
+const detailed = await readPortfolioReconciliation(pagedClient, req, options, {
+  start: portfolio.start, end: portfolio.end, source: 'both', summary: 'true',
+});
+assert.deepEqual(detailed.summary, [
+  {billingSource:'both', currency:'EUR', charges:1, credits:0, gross:'0.0001', adjustments:'0', net:'0.0001'},
+  {billingSource:'both', currency:'USD', charges:503, credits:0, gross:'0.0503', adjustments:'0', net:'0.0503'},
+]);
+const signed = portfolioSummary();
+signed.add({currency:'USD',amount:'-987.65'});
+signed.add({currency:'USD',amount:'4567.88',lineCount:5});
+signed.add({currency:'JPY',amount:'-9007199254740993',lineCount:2});
+assert.deepEqual(signed.rows('retainer'), [
+  {billingSource:'retainer', currency:'JPY', charges:0, credits:2, gross:'0', adjustments:'-9007199254740993', net:'-9007199254740993'},
+  {billingSource:'retainer', currency:'USD', charges:5, credits:1, gross:'4567.88', adjustments:'-987.65', net:'3580.23'},
+]);
 assert.deepEqual(
   portfolio.controls
     .filter((x) => x.boundary === 'REGISTER_ITEM')

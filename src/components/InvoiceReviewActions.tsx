@@ -3,7 +3,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { canActAtStage } from '../services/canonicalDelegations';
 import type { invoiceBatchApprovals, InvoiceApprovalOperation } from '../services/invoiceBatchApprovals';
 import type { WorkStage } from '../services/workApprovals';
-import { invoiceReviewLineDescription } from './invoiceReviewLineDescription';
+import { InvoiceReviewLines } from './InvoiceReviewLines';
 
 type Inspection = Awaited<ReturnType<typeof invoiceBatchApprovals.inspect>>;
 type Props = {
@@ -101,7 +101,7 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
         <div className="space-y-4 p-5 [overflow-wrap:anywhere]">
           <h3 ref={heading} id={title} tabIndex={-1} className="text-xl font-semibold">{reviewLabel}</h3>
           <div className="rounded-xl bg-slate-100 p-4">
-            <p className="text-sm">Stage {currentStage + 1} of {stages.length} · {canWithdraw ? 'Withdraw' : decision}</p>
+            <p className="text-sm">Stage {currentStage + 1} of {stages.length} · {canWithdraw ? 'Withdraw review' : decision === 'Approved' ? 'Approve stage' : 'Reject batch'}</p>
             <p className="text-2xl font-semibold tabular-nums">{approval.currency} {formatNativeAmount(approval.currency, approval.total)}</p>
             <p>{batch.periodStart} to {batch.periodEnd} · {approval.lineCount} {approval.lineCount === 1 ? 'line' : 'lines'}</p>
           </div>
@@ -114,24 +114,34 @@ export function InvoiceReviewActions({ inspection, canDecide, canWithdraw, disab
             <p className="text-sm font-medium text-slate-600">Reason</p>
             <p className="whitespace-pre-wrap">{trimmed}</p>
           </div>
-          <div className="space-y-1 text-sm text-slate-700">
-            <p>Acting as {activeRole} · {actorUserId}</p>
-            <p>Named reviewer {reviewer.role} · {reviewer.userId}</p>
-            {binding && <p>Delegation {binding.delegationId} · binding {binding.id}</p>}
-            <p>Review {approval.id} · sequence {sequence}</p>
+          <div className="space-y-1 text-sm text-body">
+            {actorUserId === reviewer.userId && activeRole === reviewer.role && !binding ? (
+              <>
+                <p className="font-medium text-heading">Acting as {activeRole} · Named reviewer</p>
+                <p>{actorUserId}</p>
+              </>
+            ) : (
+              <>
+                <p>Acting as {activeRole} · {actorUserId}</p>
+                <p>Named reviewer {reviewer.role} · {reviewer.userId}</p>
+                {binding && <p>Delegation {binding.delegationId} · binding {binding.id}</p>}
+              </>
+            )}
           </div>
-          <details>
-            <summary className="cursor-pointer font-medium">Inspect batch lines · {batch.currency} {formatNativeAmount(batch.currency, batch.total)}</summary>
-            <p className="mt-2 text-sm">Batch {batch.id}</p>
-            <p className="text-sm">Retained lineage {approval.lineageHash}</p>
-            <ul className="divide-y text-sm">
-              {batch.lines.map(line => (
-                <li key={line.id} className="py-2">
-                  {line.currency} {formatNativeAmount(line.currency, line.amount)} · Item {line.itemId} · event {line.eventId} · {invoiceReviewLineDescription(line)}
-                </li>
-              ))}
-            </ul>
+          <details className="border-y border-border-light">
+            <summary className="min-h-11 cursor-pointer py-3 font-medium text-heading focus-visible:outline-2">
+              Inspect batch lines · {batch.currency} {formatNativeAmount(batch.currency, batch.total)}
+            </summary>
+            <InvoiceReviewLines lines={batch.lines} />
+            <details className="border-t border-border-light text-sm text-body">
+              <summary className="min-h-11 cursor-pointer py-3 font-medium text-heading focus-visible:outline-2">
+                Batch references
+              </summary>
+              <p>Batch {batch.id}</p>
+              <p className="mb-3">Retained lineage {approval.lineageHash}</p>
+            </details>
           </details>
+          <p className="text-sm text-body">Review {approval.id} · sequence {sequence}</p>
           <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-wrap justify-end gap-3 border-t border-slate-200 bg-white p-4">
             <button type="button" className="btn-secondary min-h-11" onClick={() => dialog.current?.close()}>Cancel</button>
             <button type="button" disabled={!ready} onClick={confirm}
