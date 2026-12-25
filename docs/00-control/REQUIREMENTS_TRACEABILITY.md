@@ -681,6 +681,10 @@ WOS-ENG-004, WOS-CORE-004/005, WOS-IAM-005, WOS-RES-009 and WOS-TIM-010/011. A s
 
 Terminal closure remains open. A zero count covers the viewer’s records. Acceptance still requires evidence for outstanding obligations across engagement models and reconciliation of balances beyond released purchase orders. [Workforce acceptance issue](https://github.com/APReddy-AutoBotz/WorkOS/issues/6)
 
+## Staged work approval history protection
+
+WOS-APR-006 and WOS-GOV-001. The PostgreSQL work approval suite requires a populated row in each of the eight migration 063 evidence tables, including optional notification failures and acknowledgements. It checks the immutable history trigger and SQLSTATE for both update and delete attempts and verifies the retained row is unchanged.
+
 ## Platform, reporting and approval evidence
 
 WOS-NFR-REL-009. Managed shutdown drains admitted HTTP requests and active worker runs before releasing both database pools. [Shutdown ordering checks](../../tests/runtime-shutdown.test.mjs) · [Production signal check](../../tests/production-identity-smoke.mjs)
