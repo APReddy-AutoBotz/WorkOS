@@ -62,7 +62,7 @@
     "test:session-policy": "node tests/session-policy-postgres-smoke.mjs",
     "test:standard-profile": "node tests/standard-profile-performance.mjs",
     "test:standard-profile-browser": "node tests/standard-profile-browser-performance.mjs",
-    "test:restore": "node tests/postgres-restore-rehearsal.mjs",
+    "test:restore": "node tests/postgres-restore-rehearsal.mjs && node tests/access-recovery-postgres.mjs",
     "test:migrations": "node tests/migration-runner-smoke.mjs",
     "test:terminology-runtime": "node --import tsx tests/terminology-runtime-smoke.mjs",
     "typecheck": "tsc --noEmit",
