@@ -2379,6 +2379,10 @@ API clients can opt into the stage availability field on the request list or sin
 
 After a stage-change refusal, reload the milestone review and inspect the completed decisions before cancelling. API clients send the inspected expectedSequence. A new command without it applies only at sequence zero. Use the original cancellation receipt after a lost response. Deploy the API before the web client. Roll both back together if required.
 
+### Check the two T&M billing views
+
+Select a billing engagement. Use **Load billing evidence and reviews** for that engagement’s calculations and review decisions. Use **Load approved-unbilled register** to see available items across accessible engagements in the active organization and legal entity. The engagement selector does not filter this register. Verify both controls with Tab and Enter at phone and desktop widths.
+
 ### Inspect a T&M snapshot for billing
 
 Select the retained snapshot and expand **Snapshot evidence**. Check the work date and billable amount, the work approval decision, adopted billing rate and contract version. Select the billing review policy and enter the change owner and request reason for this snapshot. Changing the snapshot clears those inputs. The reviewer can open the same evidence when inspecting the request.

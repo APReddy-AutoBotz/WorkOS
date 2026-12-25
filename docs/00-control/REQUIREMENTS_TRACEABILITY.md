@@ -126,6 +126,10 @@ WOS-01, WOS-08 and WOS-09 · WOS-IAM-001/008, WOS-NFR-SEC-001 and WOS-NFR-UX-001
 
 WOS-01, WOS-08 and WOS-09. WOS-IAM-001, WOS-NFR-SEC-001/002/008/009 and WOS-NFR-UX-001/002/005. The [persistent login limiter](../../server/modules/identity-access/persistent-login-rate-limit.mjs) returns a [self-contained recovery page](../../server/modules/identity-access/login-recovery.mjs) for denied browser navigations. [PostgreSQL checks](../../tests/persistent-login-rate-limit-postgres-smoke.mjs) exercise shared limits, unavailable storage and JSON compatibility. The [production identity test](../../tests/production-identity-smoke.mjs) verifies [keyboard recovery](../../tests/support/login-recovery.mjs), the exact wait, no callback disclosure and no automatic retry. See [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-callback-recovery).
 
+## Distinguish T&M billing views
+
+WOS-INV-001 and WOS-NFR-UX-001–002. The [billing journey](../../tests/tm-billing-eligibility-journey-browser-smoke.mjs) checks the keyboard order, scope descriptions, target size and separation of the [two billing views](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-two-tm-billing-views) at 320, 375, 768 and 1440 pixels.
+
 ## Billing reconciliation display
 
 WOS-IAM-005, WOS-RPT-007 and WOS-NFR-SEC-004/005. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) clears both views on a current access refusal. The [browser and PostgreSQL journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) withdraws access during each report read and CSV export and verifies recovery. See the [operating check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
