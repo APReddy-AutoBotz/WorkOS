@@ -6,7 +6,7 @@ import { applyPersistedTerminology, getConfiguredTerminologyValue, productConfig
 import { displayEntityType, termHelpText, termPlural, termPluralTitle, termTitle } from '../src/config/terminology.ts';
 import { getReportExportOptions } from '../src/lib/reportExport.ts';
 import { loadRuntimeTerminology } from '../src/config/RuntimeTerminology.tsx';
-import { clearOrganizationScope, getOrganizationScope, getToken, selectOrganizationScope } from '../src/services/apiClient.ts';
+import { api, clearOrganizationScope, getOrganizationScope, getToken, selectOrganizationScope } from '../src/services/apiClient.ts';
 
 // The real runtime captures the current actor, permissions, token and scope before its first await.
 // Supply an actual synthetic session so failure/ownership tests exercise fetching rather than an early exit.
@@ -289,11 +289,36 @@ try {
   obsolete.resolve(Response.json([target]));
   assert.equal(await discarded,null,'clearing even an empty selection invalidates automatic selection');
   assert.equal(getOrganizationScope(),null);
+  // A refused business request can finish after a different user has signed in.
+  for (const [reason, change] of runtimeContextChanges) {
+    resetRuntimeSession();
+    const reading = deferredRuntime();
+    const body = deferredRuntime();
+    globalThis.fetch = async () => ({status:401, json: () => {
+      reading.resolve();
+      return body.promise;
+    }});
+    const pending = api.get('/api/organization-setup/terminology');
+    await reading.promise;
+    change();
+    const replacement = [...sessionValues];
+    body.resolve({error:'expired'});
+    await assert.rejects(pending, error => error.status === 401);
+    assert.deepEqual([...sessionValues],replacement,reason + ' must survive an earlier 401');
+    assert.equal(window.location.href,'/terminology');
+  }
+  resetRuntimeSession();
+  const beforeRefusal = [...sessionValues];
+  globalThis.fetch = async () => Response.json({error:'forbidden'},{status:403});
+  await assert.rejects(selectOrganizationScope(target), error => error.status === 403);
+  assert.deepEqual([...sessionValues],beforeRefusal);
+  assert.equal(window.location.href,'/terminology');
   resetRuntimeSession();
   globalThis.fetch = async () => Response.json({error:'expired'},{status:401});
   await assert.rejects(selectOrganizationScope(target));
   assert.equal(getToken(),null);
   assert.equal(getOrganizationScope(),null);
+  assert.equal(sessionStorage.getItem('workos_session'),null);
   assert.equal(window.location.href,'/login','a current selection still handles session expiry');
   console.log('Scope validation passed across 12 ownership changes, late 200/401, malformed or foreign scope, replacement choice, clear and expiry.');
 } finally {

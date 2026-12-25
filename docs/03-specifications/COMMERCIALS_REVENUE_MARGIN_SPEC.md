@@ -29,6 +29,12 @@ Billing and confidential worker cost proposals use inclusive UTC dates. When a u
 
 These checks guide entry. The server still checks the current date, scope and latest version on every write. An unconfirmed request must be reconciled through its original receipt. A proposal alone has no effect on valuation or billing.
 
+### Draft client and owner search
+
+On a new contract or engagement, retain the initial list and let an authorized editor search all active clients or owners in the draft’s organization and legal entity. Require both contract view and manage grants. Match literal text in names and return at most 25 choices ordered by name and ID per page. Only match or display an employee code when the editor has workforce viewing permission and can see that worker. Otherwise use the commercial record ID already available to the editor to distinguish repeated names.
+
+A search, page change or cancellation preserves the draft and its selection. Only an explicit choice replaces the selected ID. Discard stale results when the query, draft or session changes. Recheck all write permissions, dates and references on save. WOS-CTR-001, WOS-ENG-002 and WOS-NFR-PERF-005 apply independently of proposal ownership.
+
 ### Choosing a proposal owner
 
 Inspect the selected version before a change. Owner editors with workforce viewing access can search eligible account and role pairs by visible employee name, code or role. Apply the candidate's organization, legal entity, source visibility and management checks, the caller's workforce scope and the existing owner eligibility rule. Only the caller's own eligible account can appear without a visible worker label. Return pages of up to 50 eligible accounts. Filter loaded results locally and indicate when more are available.
@@ -169,6 +175,8 @@ Exported → Billed/Confirmed
 ### Export acceptance
 
 An initial export or delivery may originate only from an `Approved` batch. A failed provider delivery or CSV-artifact generation leaves the batch `Approved`, retains current occupancy and records the failed operation.
+
+After acquiring the batch lock and checking for an authorized replay, a new CSV export must confirm that the batch is still approved. If a competing export already succeeded, return `409 INVOICE_CSV_SOURCE` without creating another artifact or receipt. A source conflict on export or billing confirmation requires fresh inspection. The operator can retrieve the verified CSV or read the retained attestation without making a new submission.
 
 A new export queue, batch selection or source inspection must retire previous approval evidence, schema choice, confirmation, reason, notification status and locally verified bytes before a fresh response is accepted. A failed read must leave the previous export action unavailable. A new retrieval must remove the prior download until verification succeeds. Pending CSV writes retain the original operation for read-only recovery and prevent a new batch selection.
 

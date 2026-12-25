@@ -1,5 +1,7 @@
 # Organization and Setup Specification
 
+On a current session expiry (HTTP 401), clear the tab’s stored profile, access token and workspace selection before returning to sign-in. A delayed refusal from an earlier session or workspace must leave its replacement intact. A denied workspace choice (HTTP 403) keeps the requested workspace closed and permits a fresh access check.
+
 In the scoped workforce directory, selecting a worker changes the list and count to visible direct reports. A zero count describes the authorized view only. A dated worker type starts with the UTC day of the server observation. The administrator can choose another effective date. The server validates the date, authority and assignment history. A verified write receipt survives the follow-up directory read, including a failed read. Clear the confirmation when leaving the selection or changing access context.
 
 Deployment settings saves record the values in effect immediately before the change. A successful save returns its own committed values, including when another authorized request updates the settings concurrently.
@@ -51,6 +53,8 @@ After verifying organization setup access, Administration reads the saved worklo
 Readiness is server-derived from completed records and validated provider/configuration state, not client checkboxes. Sections include organization, legal entity, calendars/periods, roles/initial users, identity, imports, commercial defaults, notifications and production controls.
 
 ## Authorization and audit
+
+If Administration cannot load governance settings, **Retry loading settings** checks service availability again for the current session and scope. Keep business rules unavailable until both the service check and the settings read succeed. Retrying the initial load must never submit settings.
 
 The initial chooser and header verify the organization and legal entity together against a current server response. Only the active selection for the initiating session can replace the stored pair. Each workspace list request has a 12-second deadline, including the response body. Show selection instructions only when choices are available. A failed or timed-out choice at sign-in offers a new access check. A failed header switch offers an explicit reload, preserving the earlier stored selection for revalidation unless the session has expired. Neither path replays a write or resumes an invalidated export. Separately designated audit readers retain their existing scope-free read path.
 

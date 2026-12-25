@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { formatNativeAmount } from '../lib/format';
 import { billingControlFailures } from '../services/billingControlFailures';
 import { reportExportKey } from '../services/invoiceWorkspacePermissions';
 import { canViewInvoiceWorkspace, canReadChargeReport, canReadPortfolioSource, captureRateContext, invoiceDrafts, reconciliationGrants, type ChargeReportSource, type PortfolioCurrencyInput } from '../services/invoiceDrafts';
+import { ApiClientError } from '../services/apiClient';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 
 type Report = Awaited<ReturnType<typeof invoiceDrafts.reconciliation>>;
@@ -28,6 +29,7 @@ const Evidence = ({ label, children }: { label: string; children: ReactNode }) =
 const stateLabel = (value: string) => value.replaceAll('_', ' ').toLowerCase();
 
 export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[]; sectionId?: string }) => {
+  const eligibilityHint = useId();
   const [engagement, setEngagement] = useState('');
   const selected=choices.find(choice=>(choice.selectionId ?? choice.id)===engagement);
   const chargeLabel=selected?.source==='fixed-fee'?'Fixed-fee':selected?.source==='retainer'?'Retainer':selected?.source==='service-units'?'Managed-service unit':'Managed-service period';
@@ -66,6 +68,17 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
   }, []);
+  const reportFailure = (run: number, error: unknown, fallback: string) => {
+    if (generation.current !== run) return;
+    if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) {
+      // The two reports share authority. A refusal on either makes both results unsafe to retain.
+      clear();
+      setEngagement('');
+      setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
+      return;
+    }
+    setMessage(fallback);
+  };
   const reportContext = () => {
     if (current.current) {
       if (isRateContextCurrent(current.current)) return current.current;
@@ -108,9 +121,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
         start, end, source, context, agingAfter, compareCurrency ? currencyInput : undefined,
       );
       if (generation.current === run) setPortfolio(value);
-    } catch {
-      if (generation.current === run)
-        setMessage('Portfolio reconciliation could not be confirmed. Check access and reload.');
+    } catch (error) {
+      reportFailure(run, error, 'Portfolio reconciliation could not be confirmed. Check access and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -134,11 +146,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       }
       const result = await invoiceDrafts.reconciliation(engagement, context);
       if (generation.current === run) setReport(result);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'The scoped reconciliation could not be confirmed. Check access or report size and reload.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'The scoped reconciliation could not be confirmed. Check access or report size and reload.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -165,11 +174,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage(`Report export recorded. Reference ${result.requestId}; SHA-256 ${result.sha256}.`);
-    } catch {
-      if (generation.current === run)
-        setMessage(
-          'Export could not be confirmed. Check audit history and reload before another explicit request.',
-        );
+    } catch (error) {
+      reportFailure(run, error, 'Export could not be confirmed. Check audit history and reload before another explicit request.');
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -187,11 +193,15 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           <div className="space-y-4 p-4 sm:p-6">
           <fieldset disabled={busy} className="min-w-0">
             <legend>Portfolio reconciliation</legend>
+            <p id={eligibilityHint} className="mb-3">
+              Choose the dates when items became eligible for billing. Work completed in one week can become eligible in a later week.
+            </p>
             <div className="billing-fields">
             <label>
               Eligible from{' '}
               <input
                 type="date"
+                aria-describedby={eligibilityHint}
                 value={start}
                 onChange={(e) => {
                   setPortfolio(null);
@@ -203,6 +213,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               Eligible through{' '}
               <input
                 type="date"
+                aria-describedby={eligibilityHint}
                 value={end}
                 onChange={(e) => {
                   setPortfolio(null);
@@ -338,7 +349,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                 <p>Ask the finance owner to inspect the affected engagements for this source and date range before exporting.</p>
               )}
               {portfolio.controls.length === 0 ? (
-                <p>No visible eligibility events in this period.</p>
+                <p role="status">
+                  No visible items became eligible in this period. Check the selected sources and dates.
+                  {portfolio.source === 'time_and_materials' && ' For an individual item, check its eligibility date under Engagement reconciliation below.'}
+                </p>
               ) : (
                 <>
                   <div className="portfolio-controls">
@@ -467,24 +481,70 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
           </div>
           {balances && selected?.source && canReadChargeReport(selected.source) && <section aria-label={chargeLabel+' billing balances'} className="space-y-4">
             <h3>Registered {selected.source==='fixed-fee'?'installments':'charges'} and credits</h3>
-            {balances.balances.length ? <ControlTable label="Register balance table">
-              <caption>Current register balances by currency and billing state</caption>
-              <thead><tr>{['Currency','State',selected.source==='fixed-fee'?'Installments':'Charges','Credits','Gross charges','Credit amount','Net amount'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-              <tbody>{balances.balances.map(row=><tr key={row.currency+row.status}>
-                <td>{row.currency}</td><td>{row.status}</td><td>{row.charges}</td><td>{row.credits}</td>
-                <td>{formatNativeAmount(row.currency, row.gross)}</td>
-                <td>{formatNativeAmount(row.currency, row.adjustments)}</td>
-                <td>{formatNativeAmount(row.currency, row.net)}</td>
-              </tr>)}</tbody>
-            </ControlTable> : <p>No registered charges or credits for this engagement.</p>}
-            {balances.controls.length>0 && <ControlTable label="Engagement control table">
-              <caption>{chargeLabel} reconciliation controls by currency</caption>
-              <thead><tr>{['Currency','Boundary','Expected records','Observed records','Net amount','Exceptions'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-              <tbody>{balances.controls.map(row=><tr key={row.currency+row.boundary}>
-                <td>{row.currency}</td><td>{row.boundary}</td><td>{row.expected}</td><td>{row.observed}</td>
-                <td>{formatNativeAmount(row.currency, row.amount)}</td><td>{row.exceptions}</td>
-              </tr>)}</tbody>
-            </ControlTable>}
+            {balances.balances.length ? (
+              <div className="portfolio-controls">
+                <label className="portfolio-wide">
+                  <input type="checkbox" /> Use wide balance table
+                </label>
+                <dl aria-label="Register balances" className="portfolio-compact">
+                  {balances.balances.map(row => (
+                    <div key={row.currency + row.status}>
+                      <dt>
+                        {row.status}
+                        <span>{selected.source === 'fixed-fee' ? 'Installments' : 'Charges'} {row.charges}</span>
+                        <span>Credits {row.credits}</span>
+                      </dt>
+                      <dd>
+                        <span>Net amount</span>
+                        <strong>{row.currency} {formatNativeAmount(row.currency, row.net)}</strong>
+                        <span>Gross {formatNativeAmount(row.currency, row.gross)}</span>
+                        <span>Credit amount {formatNativeAmount(row.currency, row.adjustments)}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <ControlTable label="Register balance table">
+                  <caption>Current register balances by currency and billing state</caption>
+                  <thead><tr>{['Currency','State',selected.source==='fixed-fee'?'Installments':'Charges','Credits','Gross charges','Credit amount','Net amount'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+                  <tbody>{balances.balances.map(row=><tr key={row.currency+row.status}>
+                    <td>{row.currency}</td><td>{row.status}</td><td>{row.charges}</td><td>{row.credits}</td>
+                    <td>{formatNativeAmount(row.currency, row.gross)}</td>
+                    <td>{formatNativeAmount(row.currency, row.adjustments)}</td>
+                    <td>{formatNativeAmount(row.currency, row.net)}</td>
+                  </tr>)}</tbody>
+                </ControlTable>
+              </div>
+            ) : <p>No registered charges or credits for this engagement.</p>}
+            {balances.controls.length > 0 && (
+              <div className="portfolio-controls">
+                <label className="portfolio-wide">
+                  <input type="checkbox" /> Use wide engagement control table
+                </label>
+                <dl aria-label={chargeLabel + ' reconciliation controls'} className="portfolio-compact">
+                  {balances.controls.map(row => (
+                    <div key={row.currency + row.boundary}>
+                      <dt>
+                        {row.boundary}
+                        <span>Exceptions {row.exceptions}</span>
+                      </dt>
+                      <dd>
+                        <strong>{row.currency} {formatNativeAmount(row.currency, row.amount)}</strong>
+                        <span>Observed records {row.observed}</span>
+                        <span>Expected records {row.expected}</span>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <ControlTable label="Engagement control table">
+                  <caption>{chargeLabel} reconciliation controls by currency</caption>
+                  <thead><tr>{['Currency','Boundary','Expected records','Observed records','Net amount','Exceptions'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+                  <tbody>{balances.controls.map(row=><tr key={row.currency+row.boundary}>
+                    <td>{row.currency}</td><td>{row.boundary}</td><td>{row.expected}</td><td>{row.observed}</td>
+                    <td>{formatNativeAmount(row.currency, row.amount)}</td><td>{row.exceptions}</td>
+                  </tr>)}</tbody>
+                </ControlTable>
+              </div>
+            )}
           </section>}
           {report && (
             <div className="space-y-3">
@@ -544,6 +604,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
                     <p><strong>{item.currency} {formatNativeAmount(item.currency, item.amount)}</strong> · {stateLabel(item.status)}</p>
                     <dl>
                       <Evidence label="Register item">{item.itemId} v{item.itemVersion}</Evidence>
+                      <Evidence label="Eligibility date"><time dateTime={item.eligibleOn}>{item.eligibleOn}</time></Evidence>
                       <Evidence label="Eligibility event">{item.eventId} v{item.eventVersion}</Evidence>
                       <Evidence label="Source">{'milestoneId' in item ? item.milestoneId ?? item.snapshotId : item.snapshotId}</Evidence>
                       <Evidence label="Eligibility approval">{item.eligibilityApprovalId}</Evidence>
