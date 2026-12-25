@@ -2427,6 +2427,8 @@ An access denial on the register also clears the engagement and portfolio reconc
 
 ### T&M billing review cancellation
 
+In T&M billing eligibility, inspect a pending review marked **Needs attention**. Check the snapshot, current policy and owner access. Restoring a lost owner scope does not revive the old review. A billing manager can cancel with a reason, reload and request a separate review if the source is eligible. Verify the original shows Cancelled, the new review has zero decisions and the register stays unchanged until final approval. To roll back this guidance alone, restore the previous frontend. Retain all review and cancellation history.
+
 After a billing stage changes, reload the engagement, inspect the current review and enter a new reason if cancellation is still intended. API clients send the inspected expectedSequence. Older callers omitting it can cancel at sequence zero or replay their original accepted command. Deploy the API before the web client and roll both back together if needed.
 
 ### Recover a commercial candidate review
