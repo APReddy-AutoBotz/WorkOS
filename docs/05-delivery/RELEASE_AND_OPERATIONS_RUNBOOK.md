@@ -34,6 +34,10 @@ Verify a lost acknowledgement with one recorded transition, then verify a stale 
 
 Inspect a pending week in the approvals inbox and in batch review. Check that each date stays intact and the note and references belong to the same entry at phone width. Widen the panel and compare the table against the same submission. If any evidence is unreadable, pause the decision and verify it on a wider screen. Restore the previous client if needed. This display change requires no database rollback.
 
+## Review submitted and approved hours
+
+In an isolated employee session, submit a week with a reference and a safe evidence link. Open Week details with Enter. Check the seven totals, exact hours, notes and evidence against the saved work. Collapse with Space. Repeat after approval and verify that changing views sends no timesheet writes. Check at 320 pixels and desktop width. No save, delete or edit controls should appear for either status. A returned week must still allow correction. If a regression hides evidence, restore the previous web build and verify the same saved week without resubmitting it. On the weekly closing date, run `npm run test:actual-work-journey` against a disposable database. After approval the employee should see the corrected 1.5h entry and a 6.5h total in both views. On other dates this journey edits a separate open draft.
+
 ## Recover a refused work approval route
 
 Ask the employee to choose **Save Draft** and check for confirmation. Before retrying submission, verify each reviewer's active account, held role, inbox access and scope for the worker. A project manager stage requires a project that reviewer manages in the submitted week. Include an internal-only week in the pilot. If the route cannot cover that week, have the policy owner review the routing. Keep the actual work unchanged.

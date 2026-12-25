@@ -50,6 +50,10 @@ When a week is returned with feedback, show the reason alongside shortcuts to po
 
 Submission validates all entries atomically and creates the required approval. Rejection reasons are visible. Correction preserves prior submissions/decisions; locked-period changes require protected reopen policy and audit.
 
+## Reviewing a saved week
+
+For a submitted or approved week, Day and Week show hours as text. The current capture policy still determines which views are available. Without a mode, the employee can review the weekly summary. Week details shows all seven daily totals and dated entries, even from Day. Keep distinct notes, references, evidence links, sources, recorded classifications and billing requests separate. Include preserved entries in totals and identify them separately. Viewing these records does not start an edit or submit work. Retained submission history remains a separate explicit request.
+
 ## Utilization
 
 Actual utilization uses approved productive work and configured inclusion rules divided by effective available capacity. Approved leave/holidays reduce availability exactly once and never enter the numerator; Draft, rejected, absence-reference or otherwise excluded categories do not silently count.

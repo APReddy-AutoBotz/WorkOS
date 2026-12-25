@@ -250,6 +250,66 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await region.getByRole('button',{name:'Confirm removal of '+visit,exact:true}).click();
       assert.equal(await region.getByText(/^Entry [12] of 2$/).count(),0);
       assert.equal(Number(await region.getByRole('textbox',{name:/^Internal tooling hours for /}).inputValue()),1.25);
+      const entries=page.getByRole('region',{name:'Time entries'});
+      const writes=[];
+      page.on('request',request=>{
+        if (new URL(request.url()).pathname==='/api/timesheets' && request.method()!=='GET') writes.push(request.method());
+      });
+      const checkReview=async enabled=>{
+        // Project the two read-only statuses without mutating submission history.
+        for (const [status,reason] of [['Submitted','under review'],['Approved','approved']]) {
+          const projectStatus=async route=>{
+            const response=await route.fetch();
+            const weeks=await response.json();
+            await route.fulfill({response,json:weeks.map(week=>({...week,status}))});
+          };
+          await page.route('**/api/timesheets',projectStatus);
+          await page.reload();
+          await page.getByText('Week total · 4h',{exact:true}).waitFor();
+          const verifyLocked=async()=>{
+            assert.equal(await page.getByText(/No capture modes enabled/).count(),0);
+            assert.equal(await page.getByText('This week is '+reason+'. Hours are read-only.',{exact:true}).count(),1);
+            for (const label of ['Add time','Save Draft','Review week','Submit for Approval','Detailed editor','Compact editor']) assert.equal(await button(label).count(),0);
+          };
+          await verifyLocked();
+          const details=page.locator('details').filter({has:page.getByText('Week details',{exact:true})});
+          const toggle=details.locator('summary');
+          if (enabled) {
+            await button('Day').click();
+            // Collapsed week details retain a second copy of each note and amount.
+            for (const value of ['Courtesy follow-up','1.25h','2h','0.75h']) {
+              await entries.getByText(value,{exact:true}).filter({visible:true}).waitFor();
+            }
+            assert.equal(await entries.locator('input,select,textarea').count(),0);
+            await button('Week').click();
+          }
+          await week.getByText('4h',{exact:true}).first().waitFor();
+          assert.equal(await entries.locator('input,select,textarea,button').count(),0);
+          await toggle.press('Enter');
+          await details.getByText('Improved the internal reporting tool',{exact:true}).waitFor();
+          assert.equal(await details.getByRole('article').count(),3);
+          assert.equal(await details.locator('input,select,textarea,button').count(),0);
+          for (const [note,request,hours] of [
+            ['Covered the contracted support window','Billing requested','2h'],
+            ['Courtesy follow-up','No billing requested','0.75h'],
+          ]) {
+            const item=details.getByRole('article').filter({hasText:note});
+            for (const value of ['Priority support',request,hours]) await item.getByText(value,{exact:true}).waitFor();
+          }
+          for (const width of [320,375,768,1280]) {
+            await page.setViewportSize({width,height:812});
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+            assert.ok(await week.evaluate(el=>el.scrollWidth<=el.clientWidth));
+            assert.ok(await details.evaluate(el=>el.scrollWidth<=el.clientWidth));
+          }
+          if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/'+status+'-'+enabled+'.png',fullPage:true});
+          await toggle.press('Space');
+          await details.getByRole('article').first().waitFor({state:'hidden'});
+          await verifyLocked();
+          await page.unroute('**/api/timesheets',projectStatus);
+        }
+      };
+      await checkReview(true);
       // Keep the real saved week, but project an entity without a capture policy.
       await page.route('**/api/v1/work-capture-modes',async route=>{
         const response=await route.fetch();
@@ -257,7 +317,6 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       });
       await page.reload();
       await page.getByText(/No capture modes enabled/).waitFor();
-      const entries=page.getByRole('region',{name:'Time entries'});
       await entries.getByText('Internal tooling',{exact:true}).first().waitFor();
       await fitsWeek(375, false);
       assert.equal(await entries.getByText('Priority support',{exact:true}).count(),2);
@@ -267,31 +326,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       await button('Detailed editor').click();
       await button('Compact editor').click();
       await entries.getByText('4h',{exact:true}).first().waitFor();
-      // Project the two read-only statuses without mutating submission history.
-      for (const [status,reason] of [['Submitted','under review'],['Approved','approved']]) {
-        const projectStatus=async route=>{
-          const response=await route.fetch();
-          const weeks=await response.json();
-          await route.fulfill({response,json:weeks.map(week=>({...week,status}))});
-        };
-        await page.route('**/api/timesheets',projectStatus);
-        await page.reload();
-        await entries.getByText('4h',{exact:true}).first().waitFor();
-        const verifyLocked=async()=>{
-          assert.equal(await page.getByText(/No capture modes enabled/).count(),0);
-          assert.equal(await page.getByText('This week is '+reason+'. Hours are read-only.',{exact:true}).count(),1);
-          for (const label of ['Add time','Save Draft','Review week','Submit for Approval']) assert.equal(await button(label).count(),0);
-        };
-        await verifyLocked();
-        await entries.getByText('View assignment, category and source details.',{exact:true}).waitFor();
-        assert.equal(await entries.locator('input:not([readonly])').count(),0);
-        await button('Detailed editor').click();
-        await button('Compact editor').waitFor();
-        await verifyLocked();
-        assert.equal(await page.getByText(/Use the note button/).count(),0);
-        assert.equal(await page.getByRole('combobox',{name:'Capture mode'}).count(),0);
-        await page.unroute('**/api/timesheets',projectStatus);
-      }
+      await checkReview(false);
+      assert.deepEqual(writes,[]);
       assert.deepEqual(errors,[]);
     } finally {
       await browser?.close();
