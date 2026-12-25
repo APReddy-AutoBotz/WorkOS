@@ -926,6 +926,22 @@ export const invoiceDrafts = {
       return bad();
     return out.data;
   },
+  owners: async (c: RateContext, engagementId: string, period: boolean, search: string, after?: string) => {
+    const query = new URLSearchParams({engagementId, period: String(period), search});
+    if (after) query.set('after', after);
+    const raw = await call('GET', '/owner-choices?' + query, c, 'prepare');
+    const page = z.object({
+      ...envelope, engagementId: z.literal(engagementId), period: z.literal(period), search: z.literal(search),
+      users: z.array(z.object({id: uuid, name: id, code: id, roles: z.array(id).min(1)}).strict()).max(25),
+      nextAfter: uuid.nullable(),
+    }).strict().safeParse(raw);
+    if (!page.success) return bad();
+    const {users, nextAfter} = page.data;
+    if (users.some((user, i) => user.id <= (i ? users[i - 1].id : after ?? '') ||
+        new Set(user.roles).size !== user.roles.length) ||
+        (nextAfter && (users.length !== 25 || users.at(-1)?.id !== nextAfter))) return bad();
+    return {users, nextAfter};
+  },
   list: async (c: RateContext | null, after?: string) => {
     if (after && !uuid.safeParse(after).success) return bad();
     const raw = await call(

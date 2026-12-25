@@ -4,6 +4,7 @@ import { milestoneBilling } from '../services/milestoneBilling';
 import { useEffect, useRef, useState } from 'react';
 import { validInvoiceDraft, invoiceItemMatches } from '../../shared/invoice-batch-draft.mjs';
 import { InvoiceCancellationReview } from './InvoiceCancellationReview';
+import { InvoiceOwnerPicker, type InvoiceOwner } from './InvoiceOwnerPicker';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,
@@ -59,8 +60,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     [periodStart, setPeriodStart] = useState(''),
     [periodEnd, setPeriodEnd] = useState(''),
     [periodBasis, setPeriodBasis] = useState(''),
-    [ownerId, setOwnerId] = useState(''),
-    [ownerRole, setOwnerRole] = useState(''),
+    [owner, setOwner] = useState<InvoiceOwner | null>(null),
     [reason, setReason] = useState(''),
     [confirmedChoice, setConfirmedChoice] = useState<Choice | null>(null),
     [pending, setPending] = useState<InvoiceDraftOperation | null>(null),
@@ -75,8 +75,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     setPeriodStart('');
     setPeriodEnd('');
     setPeriodBasis('');
-    setOwnerId('');
-    setOwnerRole('');
+    setOwner(null);
     setReason('');
     setConfirmedChoice(null);
   };
@@ -128,7 +127,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
       window.removeEventListener('storage', check);
     };
   }, []);
-  const run = async (operation: 'load' | 'inspect' | 'more' | 'write' | 'receipt', fn: (c: RateContext) => Promise<void>) => {
+  const run = async (operation: 'load' | 'inspect' | 'more' | 'owners' | 'write' | 'receipt', fn: (c: RateContext) => Promise<void>) => {
     if (inFlight.current) return;
     if (context.current && !isRateContextCurrent(context.current)) {
       clear('Account, role or scope changed. Reload.');
@@ -167,6 +166,8 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
         }
       } else if (status === 401 || status === 403) {
         clear('Invoice access could not be confirmed. Check your role and scope, then reload.');
+      } else if (operation === 'owners') {
+        setNotice('Owner search is unavailable. Check the engagement and try again.');
       } else if (operation === 'inspect' && status === 404) {
         clearReview();
         setNotice('This invoice draft is no longer available. Reload the list to choose another draft.');
@@ -261,6 +262,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
           : 'Operation recorded. Reload the current draft and register before another action.');
       } catch (e) {
         if (e instanceof ApiClientError && [400, 403, 409, 422].includes(e.status)) {
+          if (op.type === 'batch') setOwner(null);
           setPending(null);
           setLoaded(false);
           setBatches([]);
@@ -311,8 +313,8 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     periodStart,
     periodEnd,
     periodBasis,
-    ownerUserId: ownerId,
-    ownerRole,
+    ownerUserId: owner?.id ?? '',
+    ownerRole: owner?.role ?? '',
   };
   const needsEligibility = isContractCharge(choice?.sourceType) || choice?.sourceType === 'MILESTONE_ACCEPTANCE';
   const draftIssue = !draft ? 'Choose an engagement.'
@@ -321,6 +323,7 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
     : periodStart > periodEnd ? 'The end date must be on or after the start date.'
     : needsEligibility && periodBasis !== 'ELIGIBLE_DATE' ? 'Select Eligibility date for this engagement.'
     : !periodBasis ? 'Choose a period basis.'
+    : !owner ? 'Select a batch owner.'
     : !validInvoiceDraft(draft) ? 'Check the owner user ID, role and draft details.'
     : reason.trim().length < 3 || reason.trim().length > 1000 ? 'Enter a reason of 3 to 1,000 characters.'
     : !confirmed ? 'Confirm the client, contract and currency.' : '';
@@ -503,23 +506,12 @@ export const InvoiceDraftWorkspace = ({ choices, sectionId }: { choices: Choice[
                         <option value="ELIGIBLE_DATE">Eligibility date</option>
                       </select>
                     </label>
-                    <label>
-                      Batch owner user ID
-                      <input
-                        aria-label="Invoice owner user ID"
-                        value={ownerId}
-                        onChange={(e) => setOwnerId(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Batch owner role
-                      <input
-                        aria-label="Invoice owner role"
-                        value={ownerRole}
-                        onChange={(e) => setOwnerRole(e.target.value)}
-                      />
-                    </label>
                   </div>
+                  {choice && <div key={engagementId}>
+                    <InvoiceOwnerPicker engagementId={choice.id}
+                      period={choice.sourceType === 'MANAGED_SERVICE_PERIOD'} owner={owner}
+                      change={setOwner} read={task => run('owners', task)}/>
+                  </div>}
                   <label className="block">
                     Draft reason
                     <input

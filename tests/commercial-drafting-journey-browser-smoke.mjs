@@ -434,9 +434,15 @@ const verifyCommercialDrafting = async reversalScenario => {
     const loadDrafts=()=>desk.getByRole('button',{name:'Load drafts and available items'}).click();
     await loadDrafts();
     await desk.getByLabel('Invoice engagement').selectOption(engagement.result.id);
+    const fixedOwners=await apiRequest('/api/v1/invoice-drafts/owner-choices?'+new URLSearchParams({
+      engagementId:engagement.result.id,period:'false',search:'',
+    }),{identity:identities.reader});
+    assert.equal(fixedOwners.status,200);
+    assert.ok(fixedOwners.body.users.every(user=>user.id===identities.reader.id));
     await desk.getByLabel('Invoice period start').fill(today);
     await desk.getByLabel('Invoice period end').fill(today);
     await desk.getByLabel('Invoice period basis').selectOption('ELIGIBLE_DATE');
+    await desk.getByRole('button',{name:'Enter a known owner'}).click();
     await desk.getByLabel('Invoice owner user ID').fill(identities.reader.id);
     await desk.getByLabel('Invoice owner role').fill('Employee');
     await desk.getByLabel('Invoice draft reason').fill('Prepare the approved installment');
@@ -461,7 +467,7 @@ const verifyCommercialDrafting = async reversalScenario => {
     };
     await inspectFixed();
     assert.equal(await desk.getByLabel('Invoice engagement').inputValue(), '');
-    assert.equal(await desk.getByLabel('Invoice owner user ID').inputValue(), '');
+    assert.equal(await desk.getByRole('group',{name:'Batch owner',exact:true}).count(), 0);
     assert.equal(await desk.getByLabel('Invoice draft reason').inputValue(), '');
     assert.equal(await desk.getByRole('checkbox', { name: 'Confirm the displayed client, contract and currency' }).isChecked(), false);
     assert.ok(await desk.getByRole('button', { name: 'Create invoice Draft' }).isDisabled());
@@ -1882,9 +1888,14 @@ const verifyCommercialDrafting = async reversalScenario => {
       const loadDrafts=()=>desk.getByRole('button',{name:'Load drafts and available items'}).click();
       await loadDrafts();
       await desk.getByLabel('Invoice engagement').selectOption(prefix==='period'?'period:'+engagementId:engagementId);
+      const ownersPath='/api/v1/invoice-drafts/owner-choices?'+new URLSearchParams({
+        engagementId,period:String(prefix==='period'),search:'',
+      });
+      assert.equal((await apiRequest(ownersPath,{identity:finance})).status,200);
       await desk.getByLabel('Invoice period start').fill(today);
       await desk.getByLabel('Invoice period end').fill(today);
       await desk.getByLabel('Invoice period basis').selectOption('ELIGIBLE_DATE');
+      await desk.getByRole('button',{name:'Enter a known owner'}).click();
       await desk.getByLabel('Invoice owner user ID').fill(finance.id);
       await desk.getByLabel('Invoice owner role').fill(reviewRole);
       await desk.getByLabel('Invoice draft reason').fill('Prepare the approved contract charge');
@@ -1936,6 +1947,7 @@ const verifyCommercialDrafting = async reversalScenario => {
       assert.deepEqual((await apiRequest(otherPath+'/available-'+availablePath,{identity:finance})).body.items,[]);
       const withoutAuthority=await apiRequest('/api/v1/invoice-drafts/batches/'+batchId,{identity:identities.reader});
       assert.equal(withoutAuthority.status,403);
+      assert.equal((await apiRequest(ownersPath,{identity:identities.reader})).status,403);
       assert.equal((await apiRequest('/api/v1/invoice-drafts/batches',{identity:identities.reader})).body.batches.some(row=>row.id===batchId),false);
       assert.equal(line.evidence.reviewId,reviewId);
 

@@ -704,6 +704,12 @@ The same suite checks the [period comparison](../../src/components/admin/Financi
 
 Reverting the client removes the review step. It cannot undo a financial transition. If the outcome is uncertain, inspect the period and audit history before considering a new action. Closed periods cannot reopen.
 
+## Select a batch owner
+
+Select the invoice engagement. Choose **Find owners** to browse, or enter part of a name or employee code before searching. Each page lists up to 25 visible accounts. Check the employee code and select the intended role. Use **Change owner** to start again. Owners are checked again when the draft is created.
+
+An empty page is distinct from an unavailable search. Check workforce visibility, the active account and role, legal entity, ownership and source permissions before changing access. **Enter a known owner** preserves the existing path for an approved account ID and role outside the visible list. Do not expand workforce access to populate this list. For rollback, restore the previous frontend before the previous server. No database changes are required.
+
 ## Prepare another invoice draft
 
 In **Invoice-ready draft batches**, choose the engagement before filling the period, basis, owner and reason. Switching engagements resets those inputs. Check the displayed client, contract and currency. The form identifies missing or invalid inputs before creation.

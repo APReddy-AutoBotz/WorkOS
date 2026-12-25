@@ -24,6 +24,10 @@ WOS-INV-002, WOS-INV-003, WOS-INV-005, WOS-COM-015, WOS-OPS-003, WOS-NFR-PERF-00
 
 WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/BillingReconciliation.tsx) and controls keep amounts beside counts in narrow panels. The [commercial browser check](../../tests/support/compact-charge-journey.mjs) verifies keyboard switching and matches the compact rows to the tables. See the [reconciliation checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#billing-reconciliation-display).
 
+## Invoice owner selection
+
+WOS-IAM-005, WOS-INV-002 and WOS-NFR-UX-001/002/005. [Scoped account discovery](../../server/modules/invoice-drafts/owner-choices.mjs) feeds the [invoice owner picker](../../src/components/InvoiceOwnerPicker.tsx). The [owner journey](../../tests/support/invoice-owner-journey.mjs) checks permissions, visibility, paging and keyboard selection. See [selecting a batch owner](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#select-a-batch-owner).
+
 ## Inspect milestone invoice drafts
 
 WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-draft-access) applies once per milestone batch inspection. [Source checks](../../tests/milestone-invoice-source-smoke.mjs) cover query counts and worker scope. The [invoice journey](../../tests/milestone-invoice-postgres-smoke.mjs) verifies revocation on empty and populated drafts. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-draft-access).
