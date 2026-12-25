@@ -104,8 +104,11 @@ await withCommercialDatabase(async source => {
     await current.pool.query("update users set status='Inactive' where id=$1", [reader.id]);
     compare(current, latest, ['accounts']);
     const inactive = run(current, ['--capture']);
-    await current.pool.query(`insert into invoice_reviewer_link_changes(account_id,generation)
-      select $1, coalesce(max(generation),0)+1 from invoice_reviewer_link_changes where account_id=$1`, [reader.id]);
+    // Restore the same account fields through the application binding triggers.
+    await current.pool.query('update users set employee_record_id=$1 where id=$2', [f.ownerId, reader.id]);
+    await current.pool.query('update users set employee_record_id=null where id=$1', [reader.id]);
+    const history = await current.pool.query('select generation from invoice_reviewer_link_changes where account_id=$1', [reader.id]);
+    assert.equal(history.rowCount, 2);
     compare(current, inactive, ['accounts']);
   });
 
