@@ -16,6 +16,8 @@ Workers record reviewable daily or weekly work evidence under buyer-configurable
 
 ## Reading hours
 
+In Day view, align all seven daily totals across the week. When space is tight, place the date below the weekday for every day. Preserve the full hours and the selected day when the editor resizes. In both views, name controls using the visible assignment or activity, category and applicable billing request. When lines still share a label, show their position in the current view and include it in the control name. Keep notes, evidence and internal identifiers out of the accessible name.
+
 Use the full decimal quantity for weekly, row and visible daily totals. Keep units attached to the value. Let the summary use the space available inside the editor, including when a sidebar is open. At narrow widths, put the row total below the entry fields and keep save and submission controls reachable. Very long quantities may wrap when a single value exceeds the entire available line. Do not round, truncate or hide digits to fit.
 
 ## Leaving an unfinished week
