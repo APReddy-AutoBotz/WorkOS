@@ -28,6 +28,10 @@ WOS-RPT-007 and WOS-NFR-UX-001/002. [Engagement balances](../../src/components/B
 
 WOS-IAM-005, WOS-INV-002 and WOS-NFR-UX-001/002/005. [Scoped account discovery](../../server/modules/invoice-drafts/owner-choices.mjs) feeds the [invoice owner picker](../../src/components/InvoiceOwnerPicker.tsx). The [owner journey](../../tests/support/invoice-owner-journey.mjs) checks permissions, visibility, paging and keyboard selection. See [selecting a batch owner](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#select-a-batch-owner).
 
+## Continue after a confirmed invoice change
+
+WOS-INV-001, WOS-INV-002, WOS-INV-003, WOS-NFR-UX-001 and WOS-NFR-UX-005. The [invoice workspace](../../src/components/InvoiceDraftWorkspace.tsx) follows the [confirmed change rules](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#continue-a-saved-invoice-draft). The [draft journey](../../tests/invoice-draft-journey-browser-smoke.mjs) verifies read-only recovery, selection outside the first page and line updates. [Commercial](../../tests/commercial-drafting-journey-browser-smoke.mjs) and [milestone](../../tests/milestone-invoice-postgres-smoke.mjs) journeys cover charge availability and denied refresh. See the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#prepare-another-invoice-draft).
+
 ## Inspect milestone invoice drafts
 
 WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access](../03-specifications/COMMERCIALS_REVENUE_MARGIN_SPEC.md#milestone-draft-access) applies once per milestone batch inspection. [Source checks](../../tests/milestone-invoice-source-smoke.mjs) cover query counts and worker scope. The [invoice journey](../../tests/milestone-invoice-postgres-smoke.mjs) verifies revocation on empty and populated drafts. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-milestone-draft-access).
