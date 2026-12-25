@@ -8,6 +8,12 @@ An administrator can search the loaded directory by worker name or code and show
 
 Explain the project and direct-report requirements of the selected reviewers before adoption. Showing a held role does not establish eligibility for a particular week. The server checks scope and permissions at submission and decision time.
 
+## Check an unconfirmed work decision
+
+If the reviewer loses a decision response, focus the history check and hide the previous decision controls. This check reads the same approval under current permissions. Confirm only a retained transition matching the attempted request, actor, role, source, stage sequence, decision and reason in the same owner scope. A different request may have completed the stage. Never resubmit automatically.
+
+After an unavailable read, the reviewer can try the check again. Opening a different record, leaving the workspace or changing scope clears the in-memory check. Current server evidence determines whether another decision is available.
+
 ## Review retained work
 
 Individual and batch reviewers must see each submitted date, work context, exact hours, source billability, notes and available references together in the original order. Keep each date on one line. On narrow panels stack the fields within each entry and retain their accessible column headings. Changing the available width must preserve the current submission, decision and evidence links.

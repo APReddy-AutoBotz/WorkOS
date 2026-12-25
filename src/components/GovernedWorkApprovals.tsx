@@ -389,8 +389,28 @@ export const GovernedWorkApprovalInbox = () => {
         setCorrectionEvidence(null);setReopenReason('');setReopenReceipt(null);setPendingReopen(null);setRetryReopen(false);
     };
     const clearList = () => { setRows(null); setNext(null); };
-    const clearInspection = () => { setPage(null); setReason(''); setReceipt(null); clearCorrection(); };
+    // A lost response is reconciled by an authorized read, never by an automatic second decision.
+    const [attempt, setAttempt] = useState<{
+        instanceId: string; ownerKey: string; sourceToken: string; requestId: string;
+        actorId: string; activeRole: string; sequence: number; decision: WorkDecisionReceipt['decision']; reason: string;
+    } | null>(null);
+    const [decisionCheck, setDecisionCheck] = useState('');
+    const checkButton = useRef<HTMLButtonElement>(null);
+    const checkResult = useRef<HTMLParagraphElement>(null);
+    const recorded = useRef<HTMLElement>(null);
+    const clearInspection = (keepAttempt = false) => {
+        setPage(null); setReason(''); setReceipt(null); clearCorrection(); setDecisionCheck('');
+        if (!keepAttempt) setAttempt(null);
+    };
     const lease = useApprovalLease(() => { clearList(); setSelected(''); clearInspection(); });
+    const needsCheck = Boolean(attempt && (lease.phase === 'uncertain' || lease.phase === 'blocked'));
+    useEffect(() => {
+        const target = needsCheck ? checkButton.current : decisionCheck ? checkResult.current : receipt ? recorded.current : null;
+        if (target) {
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: 'center' });
+        }
+    }, [needsCheck, decisionCheck, receipt]);
     const list = (after: string | null = null) => lease.run('read', false, async (c, live) => {
         clearInspection();
         clearList();
@@ -401,12 +421,23 @@ export const GovernedWorkApprovalInbox = () => {
         }
     });
     const load = (id = selected) => lease.run('read', false, async (c, live) => {
-        clearInspection();
+        const pending = attempt?.instanceId === id ? attempt : null;
+        clearInspection(Boolean(pending));
         clearList();
         const out = await workApprovals.instance(id, c);
-        if (live()) {
-            setSelected(id);
-            setPage(out);
+        if (!live()) return;
+        setSelected(id);
+        setPage(out);
+        setAttempt(null);
+        if (pending && pending.ownerKey === out.ownerKey && pending.actorId === out.actorUserId &&
+            pending.activeRole === c?.activeRole && pending.sourceToken === out.instance.sourceToken) {
+            const found = out.instance.transitions.find(row =>
+                row.instanceId === pending.instanceId && row.requestId === pending.requestId &&
+                row.actorId === pending.actorId && row.activeRole === pending.activeRole &&
+                row.sequence === pending.sequence && row.decision === pending.decision && row.reason === pending.reason);
+            setDecisionCheck(found
+                ? `Decision recorded · Stage ${found.stage + 1} · ${found.decision}. No further action is needed for this decision.`
+                : 'No matching decision in the latest history. Review the current stage before acting.');
         }
     });
     const inspectCorrection = () => {
@@ -456,12 +487,24 @@ export const GovernedWorkApprovalInbox = () => {
             if (live()) setPage(source);
         });
     };
-    const decide = (decision: 'Approved' | 'Rejected') => { if (!page || !lease.isOwned())
-        return; const captured = page, key = crypto.randomUUID(); void lease.run('decide', true, async (c, live) => { setPage(null); setReceipt(null); const out = await workApprovals.decide(captured, decision, reason, key, c); if (live()) {
-        setReceipt(out.receipt);
-        setReason('');
-        lease.setNotice('Decision receipt recorded. Reload the instance for its current stage.');
-    } }); };
+    const decide = (decision: 'Approved' | 'Rejected') => {
+        if (!page || !lease.isOwned()) return;
+        const captured = page, key = crypto.randomUUID();
+        void lease.run('decide', true, async (c, live) => {
+            setPage(null); setReceipt(null); setDecisionCheck(''); setReason('');
+            if (c) setAttempt({
+                instanceId: captured.instance.id, ownerKey: captured.ownerKey, sourceToken: captured.instance.sourceToken,
+                requestId: key, actorId: captured.actorUserId, activeRole: c.activeRole,
+                sequence: captured.instance.state.sequence + 1, decision, reason: reason.trim(),
+            });
+            const out = await workApprovals.decide(captured, decision, reason, key, c);
+            if (live()) {
+                setAttempt(null);
+                setReceipt(out.receipt);
+                lease.setNotice('Decision receipt recorded. Reload the instance for its current stage.');
+            }
+        });
+    };
     const withdraw = (reason:string) => {
         if (!page || !lease.isOwned()) return;
         const captured = page;
@@ -495,6 +538,16 @@ export const GovernedWorkApprovalInbox = () => {
                     </p>
                     : !page && 'Load approvals for this scope or enter an approval reference below.')}
         </div>
+        {needsCheck && attempt && <div className="rounded-lg border border-border-light bg-bg-secondary p-3 space-y-2">
+            <p>This check reads the latest stage without sending another decision.</p>
+            <button ref={checkButton} type="button" onClick={() => void load(attempt.instanceId)}>
+                Check decision history
+            </button>
+        </div>}
+        {decisionCheck && <p ref={checkResult} tabIndex={-1}
+            className="scroll-mt-24 rounded-lg bg-primary-soft p-3 font-semibold text-primary-strong focus:outline focus:outline-primary">
+            {decisionCheck}
+        </p>}
         {rows?.map(r => <article key={r.id} aria-label={`Approval source ${r.id}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-3">
             <div className="min-w-0">
                 <h3>{r.worker.name} · {r.worker.code}</h3>
@@ -542,7 +595,7 @@ export const GovernedWorkApprovalInbox = () => {
         </article>}
     </section>}
  <TimesheetWithdrawalControl key={v.id+':'+v.state.sequence} page={page} disabled={lease.waiting} onWithdraw={withdraw}/>{v.stageReminders?.map(r=><p key={r.stage}>Stage {r.stage+1} reminder delivered {r.deliveredAt}{r.readAt ? ` · Read ${r.readAt}` : ''}</p>)}{v.overdueDeliveries?.map(d=><p key={d.stage}>Overdue stage {d.stage+1} · Due {d.dueAt} · {d.status} · Delivery attempts {d.attempts}</p>)}{canDecide && <fieldset disabled={lease.waiting || lease.phase === 'uncertain'}><legend>Decision for your named current stage</legend><label>Work approval decision reason<input aria-label="Work approval decision reason" maxLength={1000} value={reason} onChange={e => setReason(e.target.value)}/></label><button disabled={!reason.trim()} onClick={() => decide('Approved')}>Approve current work stage</button><button disabled={!reason.trim()} onClick={() => decide('Rejected')}>Reject current work stage</button></fieldset>}<CanonicalDelegationEvidence bindings={v.delegations} transitions={v.transitions}/><section aria-label="Immutable work stage history">{v.transitions.map(t => <article key={t.id} aria-label={`Work stage decision ${t.sequence}`}><p>Stage {t.stage + 1} · {t.decision} · {t.activeRole} · {t.createdAt}</p><p>{t.reason} · Recorded outcome {t.outcome.status}</p></article>)}</section>{v.notificationFailures.map(f => <p key={f.sequence} role="status">Informational notification unavailable for decision {f.sequence}; the valid work outcome remains recorded. {f.code}</p>)}<details><summary>Audit references</summary><p>Instance {v.id} · Work {v.timesheetId} · Submission {v.submissionId} · Source {v.sourceToken} · Policy {v.policy.id}</p>{v.policy.stages.map((s, i) => <p key={i}>Stage {i + 1} · Named account {s.userId} · Role {s.role}</p>)}</details></article>}
- {receipt && <article aria-label="Recorded work stage receipt" className="rounded border p-3"><p>Decision {receipt.sequence} · Stage {receipt.stage + 1} · {receipt.decision} · Recorded outcome {receipt.outcome.status}</p><p>{receipt.reason} · {receipt.createdAt}</p><p>This is a retained receipt; reload for current state.</p></article>}</section>;
+ {receipt && <article ref={recorded} tabIndex={-1} aria-label="Recorded work stage receipt" className="rounded border p-3 focus:outline focus:outline-primary"><p>Decision {receipt.sequence} · Stage {receipt.stage + 1} · {receipt.decision} · Recorded outcome {receipt.outcome.status}</p><p>{receipt.reason} · {receipt.createdAt}</p><p>This is a retained receipt; reload for current state.</p></article>}</section>;
 };
 export const GovernedWorkApprovals = () => <><WorkApprovalPolicyEditor /><WorkReopenPolicyEditor /><GovernedWorkApprovalInbox /></>;
 export const CanonicalApprovalInbox = () => {

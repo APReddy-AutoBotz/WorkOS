@@ -24,6 +24,12 @@ Load the policy, then use the saved version as a draft when changing coverage. S
 
 Verify both a project week and an internal week for each proposed reviewer route. Reverting the client restores the previous picker. It cannot undo an adopted policy. Use a later effective version for any correction.
 
+## Check an interrupted work decision
+
+In Approvals Inbox, choose **Check decision history** after an unconfirmed work decision. If the read fails, repeat the check. A recorded result identifies the saved stage and decision. If no match appears, inspect the current reviewer, pending stage and history before acting. After navigation or a scope change, reopen the approval and inspect its history manually.
+
+Verify a lost acknowledgement with one recorded transition, then verify a stale attempt against another reviewer's decision. Neither check should send another decision. Restoring the prior client keeps the audit trail and manual history lookup.
+
 ## Check retained work on small screens
 
 Inspect a pending week in the approvals inbox and in batch review. Check that each date stays intact and the note and references belong to the same entry at phone width. Widen the panel and compare the table against the same submission. If any evidence is unreadable, pause the decision and verify it on a wider screen. Restore the previous client if needed. This display change requires no database rollback.
