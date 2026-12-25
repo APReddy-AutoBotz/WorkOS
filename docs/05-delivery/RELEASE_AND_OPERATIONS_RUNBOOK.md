@@ -872,9 +872,11 @@ Rollback restores the previous frontend bundle without changing records. Preserv
 
 ## Check expired tabs
 
-On an isolated deployment, open a second tab from a signed-in employee workspace. Confirm both show the same authorized selection. Sign out in one tab and wait for the server acknowledgment. Reload the other tab and verify that it returns to sign-in with no profile, token or workspace selection. Check presence only. Never copy storage values. Verify one logout audit record. Repeat after explicit session revocation. An idle tab may still display its last response until it checks access.
+On an isolated deployment, open a second tab from a signed-in workspace. Leave a form unsaved there. Sign out in the first tab and wait for the server acknowledgment. The second tab should return to sign-in without manual reload, saving the form or prompting to keep editing. Check only for the presence of the token, profile and workspace selection. All three must be absent. For this single shared session, expect one logout audit entry. A later notice must leave an independently signed-in tab and its edits intact.
 
-Run `npm run test:session-logout-browser` against disposable PostgreSQL and `npm run test:terminology-runtime` for delayed responses. Verify an earlier refusal leaves a newer session intact. A refused workspace choice must keep that workspace closed. If reverting the frontend, close all tabs before device handover and confirm session revocation separately.
+Run `npm run test:session-logout-browser` against disposable PostgreSQL and `npm run test:terminology-runtime` for delayed responses, restored-page events, superseded checks and unavailable service. To verify actual memory restoration separately, check the browser's persisted page event on Back. A full navigation does not exercise this case.
+
+The notice is best effort. An idle screen can retain its last response if browser storage is unavailable, the tab misses the event, the check times out or access is revoked administratively. A failed logout delivery leaves server revocation unconfirmed. Close all tabs before handing over the device and verify revocation separately. After rollback to the earlier frontend, reload other tabs to check their access.
 
 ## Verify workspace selection recovery
 

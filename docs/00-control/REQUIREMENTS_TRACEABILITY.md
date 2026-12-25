@@ -1,5 +1,9 @@
 # WorkOS Requirements Traceability
 
+## Sign out across open tabs
+
+WOS-IAM-005/008 and WOS-NFR-SEC-003. After a confirmed sign-out the [session service](../../src/services/authService.ts) asks open tabs to check their own access. The [application](../../src/App.tsx) retires expired workspaces before redirecting. [Browser handover](../../tests/session-logout-browser-smoke.mjs) and [late responses](../../tests/terminology-runtime-smoke.mjs) cover unsaved work, replacement sessions and [recovery limits](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).
+
 ## Clear expired tab profiles
 
 WOS-IAM-005/008 and WOS-NFR-SEC-003. The [API client](../../src/services/apiClient.ts) clears expired profile data with the token and workspace. [Two-tab sign-out](../../tests/session-logout-browser-smoke.mjs), [delayed responses](../../tests/terminology-runtime-smoke.mjs) and [ordinary reads and writes](../../tests/organization-profile-service-smoke.mjs) verify [session recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs).

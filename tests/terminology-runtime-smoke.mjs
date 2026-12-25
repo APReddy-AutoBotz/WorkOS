@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { watchSessionEnd } from '../src/services/authService.ts';
 import {syntheticCredential} from './support/synthetic-values.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -289,6 +290,89 @@ try {
   obsolete.resolve(Response.json([target]));
   assert.equal(await discarded,null,'clearing even an empty selection invalidates automatic selection');
   assert.equal(getOrganizationScope(),null);
+  // A cross-tab message is a hint only. Never trust another tab's identity
+  // and never let a late check retire a new login, role or workspace.
+  const events = new EventTarget();
+  window.addEventListener = events.addEventListener.bind(events);
+  window.removeEventListener = events.removeEventListener.bind(events);
+  const notify = () => events.dispatchEvent(Object.assign(new Event('storage'), {
+    key:'workos:check-session',newValue:'signed-out',
+  }));
+  const restore = persisted => events.dispatchEvent(Object.assign(new Event('pageshow'), {persisted}));
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  let expired = 0;
+  const stop = watchSessionEnd(() => { expired++; });
+  const checks = [];
+  let reply;
+  globalThis.fetch = (url, options) => {
+    checks.push({url, options});
+    return reply.promise;
+  };
+  resetRuntimeSession();
+  restore(false);
+  events.dispatchEvent(Object.assign(new Event('storage'), {key:'workos:check-session',newValue:null}));
+  assert.equal(checks.length,0);
+  for (const [reason,change] of runtimeContextChanges) {
+    resetRuntimeSession();
+    reply = deferredRuntime();
+    const count = checks.length;
+    notify();
+    assert.equal(checks.length,count+1);
+    const {url,options} = checks.at(-1);
+    assert.equal(url,'/api/auth/organization-scopes');
+    assert.equal(options.credentials,'omit');
+    assert.equal(options.cache,'no-store');
+    assert.equal(options.redirect,'error');
+    assert.deepEqual(options.headers,{Authorization:'Bearer '+getToken()});
+    change();
+    const replacement = [...sessionValues];
+    reply.resolve(new Response(null,{status:401}));
+    await settle();
+    assert.deepEqual([...sessionValues],replacement,'late handover refusal after '+reason);
+    assert.equal(expired,0);
+  }
+  resetRuntimeSession();
+  const retained = [...sessionValues];
+  for (const status of [200,403,503,null]) {
+    reply=deferredRuntime();
+    notify();
+    if (status) reply.resolve(new Response(null,{status}));
+    else reply.reject(new TypeError('Offline'));
+    await settle();
+    assert.deepEqual([...sessionValues],retained);
+    assert.equal(expired,0);
+  }
+  const earlier = reply = deferredRuntime();
+  notify();
+  const superseded = checks.at(-1).options.signal;
+  reply=deferredRuntime();
+  restore(true);
+  assert.ok(superseded.aborted);
+  earlier.resolve(new Response(null,{status:401}));
+  await settle();
+  assert.equal(expired,0);
+  reply.resolve(new Response(null,{status:401}));
+  await settle();
+  assert.equal(expired,1);
+  assert.equal(getToken(),null);
+  assert.equal(getOrganizationScope(),null);
+  assert.equal(sessionStorage.getItem('workos_session'),null);
+  const loggedOutCount = checks.length;
+  notify();
+  assert.equal(checks.length,loggedOutCount);
+  resetRuntimeSession();
+  reply = deferredRuntime();
+  notify();
+  stop();
+  assert.ok(checks.at(-1).options.signal.aborted);
+  reply.resolve(new Response(null,{status:401}));
+  await settle();
+  notify();
+  restore(true);
+  assert.equal(checks.length,loggedOutCount+1);
+  assert.equal(expired,1);
+  assert.deepEqual([...sessionValues],retained);
+
   // A refused business request can finish after a different user has signed in.
   for (const [reason, change] of runtimeContextChanges) {
     resetRuntimeSession();
