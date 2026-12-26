@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {z} from 'zod';
+import * as z from 'zod';
 import {api, checkBackend, getOrganizationScope, getToken, isDemoFallbackAllowed} from './apiClient';
 import {authService} from './authService';
 import {canFetchScopedWorkspaceData} from './accessControl';

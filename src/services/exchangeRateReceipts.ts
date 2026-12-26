@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 import {currency, preview, revision} from '../../shared/configured-exchange-rates.mjs';
 import {decimalQuantity} from '../../shared/work-hours.mjs';
 import type {OrganizationScope} from './apiClient';

@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 import {delegationBindingSchema,type DelegationBinding} from './canonicalDelegations';
 
 const timestamp = z.string().datetime({offset:true});

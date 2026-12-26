@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { z } from 'zod';
+import * as z from 'zod';
 import { FinancialPeriodOutcome, samePeriod, type PeriodCheck } from './FinancialPeriodOutcome';
 import { api, ApiClientError } from '../../services/apiClient';
 import {

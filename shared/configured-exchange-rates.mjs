@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 
 export const currency = z.string().regex(/^[A-Z]{3}$/);
 const rateOn = z.string().date();

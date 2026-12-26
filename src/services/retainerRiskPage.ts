@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 
 const source = {
   contractId: z.string().min(1), number: z.string().min(1),

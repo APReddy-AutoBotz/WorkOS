@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 import {scheduledPolicy} from '../../shared/service-valuation-policy.mjs';
 import {canonicalHours,decimalQuantity} from '../../shared/work-hours.mjs';
 

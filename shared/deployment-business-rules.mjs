@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 
 // The business rules form owns only these six values. Currency and timesheet
 // limits can be maintained by other callers and must survive a form save.

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { validTmEligibilityPolicy, tmEligibilityState } from '../../shared/tm-billing-eligibility.mjs';
 import { canonicalHours } from '../../shared/work-hours.mjs';
 import { api, ApiClientError } from './apiClient';
