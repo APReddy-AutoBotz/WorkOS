@@ -359,9 +359,13 @@ export const employeeService = {
     const list = await employeeService.getAll();
     return list.find(e => e.id === id);
   },
-  save: async (emp: Employee): Promise<void> => {
+  save: async (emp: Employee, editingProfile = false): Promise<void> => {
     if (await checkBackend()) {
-      await api.post('/api/employees', {
+      if (editingProfile && !emp.profileRevision) {
+        throw new ApiClientError('Profile revision unavailable', {status: 409, code: 'PROFILE_REVISION_UNAVAILABLE'});
+      }
+      await api.post(editingProfile ? '/api/employees/profile' : '/api/employees', {
+        expected_profile_revision: editingProfile ? emp.profileRevision : undefined,
         employee_id: emp.employeeId,
         name: emp.name,
         email: emp.email,

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ApiClientError } from '../../services/apiClient';
 import { Save, X, Info, Loader2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Employee, CountryDirector, RoleDefinition, CatalogItem } from '../../types';
@@ -10,6 +11,26 @@ import { productConfig } from '../../config/productConfig';
 import { term, termPluralTitle, termTitle } from '../../config/terminology';
 const BUSINESS_UNITS = ['DACH', 'South Europe', `${productConfig.organizationName} AI`, 'NEXUS', 'Other'];
 const REGION_OPTIONS = ['India', 'Sri Lanka', 'USA', 'United Kingdom', 'Turkey', 'Switzerland', 'Spain', 'Germany', 'France', 'Italy', 'Egypt', 'DACH', 'South Europe', `${productConfig.organizationName} AI`, 'NEXUS', 'Other'];
+
+// Related controls must be reviewed together. Never carry a draft across a
+// lifecycle transition, even when only a different field was edited.
+const editGroups: (keyof Employee)[][] = [
+  ['name'], ['email'], ['designation'], ['department'], ['businessUnit'], ['country', 'region'],
+  ['reportingManagerId'], ['mappedCountryDirectorIds', 'primaryCountryDirectorId'],
+  ['standardWeeklyHours', 'capacityType'], ['status', 'joiningDate', 'exitDate', 'contractType'],
+];
+
+function reconcileProfile(original: Employee, draft: Partial<Employee>, latest: Employee) {
+  if (original.status !== latest.status || original.employeeId !== latest.employeeId) return null;
+  const result = {...latest};
+  for (const group of editGroups) {
+    const values = (row: Partial<Employee>) => JSON.stringify(group.map(field => row[field]));
+    if (values(draft) === values(original) || values(draft) === values(latest)) continue;
+    if (values(latest) !== values(original)) return null;
+    for (const field of group) Object.assign(result, {[field]:draft[field]});
+  }
+  return result;
+}
 
 export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employee; onClose: () => void; onSave: () => void }) => {
   const [formData, setFormData] = useState<Partial<Employee>>({
@@ -42,6 +63,49 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string>('');
+  const [original, setOriginal] = useState(employee);
+  const [conflict, setConflict] = useState<'review' | 'discard' | null>(null);
+  const [review, setReview] = useState('');
+  const notice = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (formError || review) notice.current?.focus();
+  }, [formError, review]);
+
+  const reloadProfile = async () => {
+    if (!original || loading) return;
+    setLoading(true);
+    try {
+      const directory = await employeeService.getDirectory();
+      const latest = directory.find(person => person.id === original.id);
+      if (!latest?.profileRevision) {
+        setFormError('The profile is no longer available. Close this form and reload the directory.');
+        return;
+      }
+      const discard = conflict === 'discard';
+      const next = discard ? latest : reconcileProfile(original, formData, latest);
+      if (!next) {
+        setConflict('discard');
+        setFormError('The edits overlap or employment status changed. Copy any changes you need before discarding your draft.');
+        return;
+      }
+      const manager = directory.find(person => person.id === next.reportingManagerId);
+      const change = original.reportingManagerId !== latest.reportingManagerId
+        ? ` Current ${term('manager')}: ${manager?.name ?? (latest.reportingManagerId ? 'unavailable' : 'unassigned')}.`
+        : '';
+      setReview((discard ? 'Saved profile loaded. Your draft was discarded.' : 'Latest profile loaded with your edits. Review before saving.') + change);
+      setOriginal(latest);
+      setEmployees(directory);
+      setFormData(next);
+      setConflict(null);
+      setErrors({});
+      setFormError('');
+    } catch {
+      setFormError('Could not reload this profile. Nothing was saved. Try again or cancel.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -93,7 +157,9 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading || conflict) return;
     setFormError('');
+    setReview('');
     if (!validate()) return;
 
     setLoading(true);
@@ -106,10 +172,20 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
         dataToSave.primaryCountryDirectorId,
         ...(dataToSave.mappedCountryDirectorIds || [])
       ].filter(Boolean)));
-      await employeeService.save(dataToSave);
+      await employeeService.save(dataToSave, Boolean(original));
       onSave();
       onClose();
     } catch (error) {
+      if (original && error instanceof ApiClientError &&
+          (error.code === 'PROFILE_REVISION_UNAVAILABLE' || [404, 405].includes(error.status))) {
+        setFormError('Profile editing is unavailable on this server. Copy your changes and contact your administrator.');
+        return;
+      }
+      if (original && error instanceof ApiClientError && error.code === 'EMPLOYEE_PROFILE_CHANGED') {
+        setConflict('review');
+        setFormError('This profile changed. Nothing was saved. Review the latest profile to keep edits that do not overlap.');
+        return;
+      }
       console.error(error);
       setFormError(error instanceof Error ? error.message : `${termTitle('employee')} could not be saved.`);
     } finally {
@@ -132,18 +208,18 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
   };
 
   return (
-    <div className="bg-white rounded-2xl shadow-2xl border border-border-light overflow-hidden max-w-2xl w-full mx-auto">
+    <div className="flex flex-col max-h-[calc(100dvh-2rem)] bg-white rounded-2xl shadow-2xl border border-border-light overflow-hidden max-w-2xl w-full mx-auto">
       <div className="px-8 py-6 border-b border-border-light flex items-center justify-between bg-gray-50/50">
         <div>
           <h3 className="text-xl font-bold text-heading tracking-tight">{employee ? `Edit ${termTitle('employee')}` : `Onboard ${termTitle('employee')}`}</h3>
           <p className="text-xs text-body opacity-60 font-medium">Register or update a resource in the global directory.</p>
         </div>
-        <button onClick={onClose} className="p-2 hover:bg-gray-200 rounded-full transition-colors">
+        <button onClick={onClose} aria-label="Close profile" className="p-2 hover:bg-gray-200 rounded-full transition-colors">
           <X size={20} />
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="p-8 space-y-10 max-h-[70vh] overflow-y-auto custom-scrollbar">
+      <form onSubmit={handleSubmit} inert={loading || undefined} className="min-h-0 p-4 sm:p-8 space-y-10 max-h-[70vh] overflow-y-auto custom-scrollbar">
         {/* Section: General Info */}
         <section className="space-y-6">
           <div className="flex items-center gap-2 pb-2 border-b border-gray-50">
@@ -166,6 +242,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
               <input
                 type="text"
                 value={formData.employeeId}
+                readOnly={Boolean(original)}
                 onChange={(e) => setFormData({ ...formData, employeeId: e.target.value })}
                 placeholder="BL-XXX"
                 className={cn("w-full bg-slate-50 border rounded-xl px-4 py-2.5 text-xs outline-none transition-all shadow-sm font-mono", errors.employeeId ? "border-danger" : "border-slate-200 focus:border-primary")}
@@ -397,17 +474,22 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
         </section>
       </form>
 
-      <div className="px-8 py-6 border-t border-border-light bg-gray-50/80 flex items-center justify-end gap-4">
-        {formError && <p className="mr-auto text-xs font-bold text-danger">{formError}</p>}
+      <div className="shrink-0 px-4 py-4 sm:px-8 border-t border-border-light bg-gray-50/80 flex flex-wrap items-center justify-end gap-3">
+        {(formError || review) && <p ref={notice} tabIndex={-1} role={formError ? 'alert' : 'status'}
+          className="basis-full text-sm rounded-lg px-3 py-2 leading-5 bg-primary-soft text-primary-strong">
+          {formError || review}
+        </p>}
         <button type="button" onClick={onClose} className="text-xs font-bold uppercase tracking-widest text-slate-dark hover:text-primary transition-colors">Cancel</button>
-        <button
+        {conflict ? <button type="button" onClick={reloadProfile} disabled={loading} className="btn-primary min-h-11 px-4 text-sm">
+          {loading ? 'Loading…' : conflict === 'review' ? 'Review latest' : 'Discard and reload'}
+        </button> : <button
           onClick={handleSubmit}
           disabled={loading}
           className="btn-primary flex items-center gap-2 min-h-11 px-8 text-sm shadow-sm"
         >
           {loading ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
           {employee ? 'Save Changes' : 'Update Registry'}
-        </button>
+        </button>}
       </div>
     </div>
   );

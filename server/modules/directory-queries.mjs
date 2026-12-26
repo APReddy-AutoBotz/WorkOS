@@ -1,4 +1,17 @@
+import {createHash} from 'node:crypto';
 import {allocationReadScope} from './work-capture/allocation-read-scope.mjs';
+
+// Match the fields written by the profile editor. Provider links, reporting
+// metrics and timestamps change independently and are never replayed by it.
+export function employeeProfileRevision(row) {
+  return createHash('sha256').update(JSON.stringify([
+    row.organization_id, row.legal_entity_id, row.id, row.employee_id, row.name, row.email,
+    row.designation, row.department, row.country, row.region, row.business_unit,
+    row.reporting_manager_id, row.primary_country_director_id, row.mapped_country_director_ids,
+    row.status, row.utilization_eligible, row.joining_date, row.exit_date,
+    row.standard_weekly_hours, row.capacity_type, row.contract_type, row.leave_policy_id,
+  ])).digest('hex');
+}
 
 export function employeeDirectoryQuery(req, employeeDirectoryScope, {datesAsText = false} = {}) {
   const {params, where} = employeeDirectoryScope(req);

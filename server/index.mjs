@@ -134,7 +134,7 @@ import {dataQualityExport, dataQualityIssueType} from './modules/reports/data-qu
 import {clientMasterExport} from './modules/reports/client-master-export.mjs';
 import {worklogAuditExport} from './modules/reports/worklog-audit-export.mjs';
 import {catalogDirectoryExport} from './modules/reports/catalog-directory-export.mjs';
-import {allocationDirectoryQuery,employeeDirectoryQuery,projectDirectoryQuery} from './modules/directory-queries.mjs';
+import {allocationDirectoryQuery,employeeDirectoryQuery,employeeProfileRevision,projectDirectoryQuery} from './modules/directory-queries.mjs';
 import {clientDirectoryQuery} from './modules/clients/client-directory.mjs';
 import {
   plannedUtilizationExport, utilizationRosterToken, utilizationAnalysisExport,
@@ -1816,10 +1816,18 @@ const employeeDirectoryScope = req => {
 
 app.get('/api/employees', requireDatabase, requireAuth, requirePermission('employees.view'), (req, res) => {
   const {sql, params} = employeeDirectoryQuery(req, employeeDirectoryScope);
-  return run(res, sql, params);
+  return run(res, sql, params, rows => rows.map(row => ({...row, profile_revision: employeeProfileRevision(row)})));
 });
 
-app.post('/api/employees', requireDatabase, requireAuth, requirePermission('employees.manage'), async (req, res) => {
+app.post('/api/employees', requireDatabase, requireAuth, requirePermission('employees.manage'),
+  (req, res) => saveEmployee(req, res, {requireRevision: false}));
+// Older servers ignore unrecognized fields on the general upsert. Use a
+// separate route so a tab opened before rollback cannot lose its precondition.
+app.post('/api/employees/profile', requireDatabase, requireAuth, requirePermission('employees.manage'),
+  (req, res) => saveEmployee(req, res, {requireRevision: true}));
+
+async function saveEmployee(req, res, {requireRevision}) {
+  const revision = z.string().regex(/^[a-f0-9]{64}$/);
   const schema = z.object({
     id: z.string().min(1).optional(),
     employee_id: z.string().min(1),
@@ -1843,6 +1851,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     entra_object_id: z.string().optional().nullable(),
     teams_user_id: z.string().optional().nullable(),
     provider_link_intent: z.literal('manage').optional(),
+    expected_profile_revision: requireRevision ? revision : revision.optional(),
     roles: z.array(z.enum(['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'])).optional(),
     initial_password: z.string().min(6).optional(),
     status: z.enum(['Active', 'On Leave', 'Exited']).default('Active'),
@@ -1862,6 +1871,17 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       'select * from employees where employee_id = $1 and organization_id = $2 and legal_entity_id = $3 for update',
       [parsed.data.employee_id, req.organizationScope.organizationId, req.organizationScope.legalEntityId],
     )).rows[0];
+    if (parsed.data.expected_profile_revision !== undefined) {
+      const {sql, params} = employeeDirectoryQuery(req, employeeDirectoryScope);
+      const current = previous && (await client.query(
+        `select * from (${sql}) scoped where id=$${params.length + 1}`, [...params, previous.id],
+      )).rows[0];
+      if (!current || employeeProfileRevision(current) !== parsed.data.expected_profile_revision) {
+        await client.query('rollback');
+        res.status(409).json({code: 'EMPLOYEE_PROFILE_CHANGED', error: 'The profile changed or is no longer available. Nothing was saved.'});
+        return;
+      }
+    }
     if (!previous) {
       const otherLegalEntityEmployee = (await client.query(
         'select id from employees where employee_id = $1 and organization_id = $2 and legal_entity_id is distinct from $3 for update',
@@ -2107,7 +2127,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
   } finally {
     client.release();
   }
-});
+}
 
 app.delete('/api/employees/:id', requireDatabase, requireAuth, requirePermission('employees.manage'), async (req, res) => {
   const schema = z.object({

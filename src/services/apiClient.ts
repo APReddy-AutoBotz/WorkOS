@@ -291,7 +291,10 @@ export const api = {
 
 // ─── Response normalizers (snake_case → camelCase) ────────────────────────────
 
-export const normalizeEmployee: (r: Record<string, unknown>) => Employee = normalizeEmployeeDirectoryRow;
+export const normalizeEmployee = (r: Record<string, unknown>): Employee => ({
+  ...normalizeEmployeeDirectoryRow(r),
+  profileRevision: typeof r.profile_revision === 'string' ? r.profile_revision : undefined,
+});
 
 export const normalizeUtilizationReportEmployee = (r: Record<string, unknown>): UtilizationReport['rows'][number] => ({
   latestApprovedWeek: r.latest_approved_week ? String(r.latest_approved_week).slice(0, 10) : null,
