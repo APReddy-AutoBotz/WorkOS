@@ -13,10 +13,11 @@ type Props = Parameters<typeof suggestWork>[1] & {
   teamsPreview?: string | null;
   workerId?: string;
   categoryDays: CategoryDay[];
+  onShowDay?: (day: number) => void;
   onApply: (items: ReviewedEntry[]) => void;
 };
 
-export function WeeklyQuickEntry({teamsPreview, workerId, onApply, categoryDays, ...options}: Props) {
+export function WeeklyQuickEntry({teamsPreview, workerId, onShowDay, onApply, categoryDays, ...options}: Props) {
   const [text, setText] = useState('');
   const [handoff,setHandoff] = useState(teamsPreview ? 'loading' : '');
   useEffect(() => {
@@ -56,7 +57,9 @@ export function WeeklyQuickEntry({teamsPreview, workerId, onApply, categoryDays,
     setCodesByLine({});
     setAdded(false);
   };
-  const exampleDay = ['Sat','Sun','Mon','Tue','Wed','Thu','Fri'][options.visibleDays[0]];
+  const hidden = teamsPreview && handoff === 'ready' && preview && 'error' in preview ? preview.hiddenDay : null;
+  const days = ['Sat','Sun','Mon','Tue','Wed','Thu','Fri'];
+  const exampleDay = days[options.visibleDays[0]];
   const codes = [...new Set(options.projects.map(p => p.code).filter(Boolean))];
   return (
     <details open={teamsPreview ? true : undefined} className="rounded-2xl border border-border-light bg-white px-4 py-3">
@@ -79,7 +82,10 @@ export function WeeklyQuickEntry({teamsPreview, workerId, onApply, categoryDays,
         </label>
         <div aria-live="polite">
           {added && <p>Added to the editor. Review the rows and save your changes.</p>}
-          {preview && ('error' in preview ? <p>{preview.error}</p> : <>
+          {hidden && <p>{onShowDay
+            ? 'Open this date in daily entry to review your hours.'
+            : 'Daily entry is unavailable for '+hidden.date+'. Ask your administrator about recording weekend work.'}</p>}
+          {preview && ('error' in preview ? !hidden && <p>{preview.error}</p> : <>
             <ul className="divide-y divide-border-light">{lines.map(({item,choices,category,required,unavailable},index) => (
               <li key={item.date + ':' + item.project?.id} className="flex flex-wrap justify-between gap-2 py-2">
                 <span>{item.date} · {item.project ? item.project.name + ' (' + item.project.code + ')' : 'Internal'}
@@ -99,6 +105,9 @@ export function WeeklyQuickEntry({teamsPreview, workerId, onApply, categoryDays,
           </>)}
         </div>
         <div className="flex flex-wrap gap-2">
+          {hidden && onShowDay && <button type="button" className="btn-primary" onClick={() => onShowDay(hidden.day)}>
+            Show {days[hidden.day]} {hidden.date}
+          </button>}
           {preview && 'items' in preview && ready && <button type="button" className="btn-primary" onClick={() => {
             onApply(lines.map(({item,category}) => ({...item,category})));
             changeText('');

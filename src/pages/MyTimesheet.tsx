@@ -568,6 +568,17 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     setHourDrafts(drafts);
     setNotice(null);
   };
+  const quickReview = useRef<HTMLElement>(null);
+  const showPreviewDay = (day: number) => {
+    if (!teamsPreview || !editable() || !modes?.enabledModes.includes('daily') ||
+        !Number.isInteger(day) || day < 0 || day > 6 || toIsoDate(shiftDate(currentWeek,day-2)) > serverDate) return;
+    // Keep keyboard focus here as the editor rechecks the link for the newly visible date.
+    quickReview.current?.focus();
+    setActiveRemark(null);
+    setMode('daily');
+    setDailyIndex(day);
+  };
+
   const applyQuickEntries = (items: ReviewedEntry[]) => {
     if (!editable() || isFutureWeek || hasInvalidHours) return;
     const additions = items.map(({day,project,hours,reference,category}) => {
@@ -848,13 +859,16 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         {loaded&&!mode&&<p role="status">No capture modes enabled. Ask an authorized administrator to configure modes explicitly.</p>}
       </section>
       {editable() && !isFutureWeek && !hasInvalidHours &&
-        <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}><WeeklyQuickEntry
-          teamsPreview={teamsPreview} workerId={currentUserId}
-          weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects} categoryDays={categoryDays}
-          dayHours={day => sumHours(rows.map(row => captureCellHours(row,day,hourDrafts)))}
-          occupied={(day,id) => rows.some(row => (id === null ? row.workType === 'Non-client Work' : row.projectId === id)
-            && captureCellPresent(row,day,hourDrafts))}
-          onApply={applyQuickEntries}/></Fragment>}
+        <section aria-label={teamsPreview ? 'Quick entry review' : undefined} ref={quickReview} tabIndex={teamsPreview ? -1 : undefined}>
+          <WeeklyQuickEntry key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}
+            teamsPreview={teamsPreview} workerId={currentUserId}
+            onShowDay={modes?.enabledModes.includes('daily') ? showPreviewDay : undefined}
+            weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects} categoryDays={categoryDays}
+            dayHours={day => sumHours(rows.map(row => captureCellHours(row,day,hourDrafts)))}
+            occupied={(day,id) => rows.some(row => (id === null ? row.workType === 'Non-client Work' : row.projectId === id)
+              && captureCellPresent(row,day,hourDrafts))}
+            onApply={applyQuickEntries}/>
+        </section>}
       <fieldset disabled={!editable()} className="min-w-0">
         <legend className="sr-only">Work entries</legend>
         <table aria-label="Work entries" className="entry-table block w-full text-left">
