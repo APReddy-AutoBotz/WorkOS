@@ -417,6 +417,8 @@ Before retaining a daily elapsed value or cumulative effort value, verify weekly
 
 #### Sign a fixed-fee period statement
 
+Use **Previous signed statement** to review an earlier version. Expand **Signed balances and source records** to see the evidence for that signature. History is read-only. **Return to current period** retrieves the latest balances and signature before you make another decision.
+
 Choose the end date of a weekly, monthly or fiscal reporting period in the fixed-fee engagement. In **Inspect period statement**, finance can compare the verified opening and closing management balances and inspect their source records. A designated signer can enter a reason and sign once the reporting period is financially locked or closed. If the closing balance is lower, enter a separate reduction explanation before signing the negative movement. After an audited reopening and a new lock, a new signed version preserves the original.
 
 [Back to tasks](#working-in-workos)

@@ -72,5 +72,23 @@ export async function verifyFeeStatement({pool,request,post,today,engagement,ide
     correlation_id:signedResponse.response.headers.get('x-correlation-id'),
     old_value:statementState(one.saved),new_value:statementState(signed.saved)}]);
   assert.deepEqual((await get(1)).saved,one.saved);
+  if (exposure) {
+    const desk=exposure.getByRole('region',{name:'Fixed-fee period statement'});
+    const sign=desk.getByRole('button',{name:'Sign period statement'});
+    const current=desk.getByText('Signed version 2 · GBP '+amount+' · '+signed.saved.reason);
+    await desk.getByRole('button',{name:'Inspect period statement'}).click();
+    await current.waitFor();
+    assert.equal(await sign.count(),0);
+    await desk.getByRole('button',{name:'Previous signed statement'}).press('Enter');
+    await desk.getByText('Signed version 1 · GBP '+amount+' · '+one.saved.reason).waitFor();
+    assert.equal(await sign.count(),0,'History must not offer another signature for the current revision');
+    assert.equal(await desk.getByLabel('Statement sign-off reason').count(),0);
+    assert.equal(await desk.getByText(/Period movement/).count(),0,'Live balances must not appear as historical evidence');
+    await desk.getByText('Signed balances and source records').click();
+    await desk.getByText(new RegExp('Revision '+one.saved.report.period.revision+'$')).waitFor();
+    await desk.getByRole('button',{name:'Return to current period'}).press('Enter');
+    await current.waitFor();
+    assert.equal(await sign.count(),0);
+  }
   await reopen();
 }
