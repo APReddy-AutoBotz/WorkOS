@@ -183,17 +183,53 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
         values ('Admin','employees.manage',true)
         on conflict(role_name,permission_key) do update set enabled=true`);
-      await pool.query(`update employees set entra_object_id='synthetic-before', teams_user_id='synthetic-before',
+      await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,
+        primary_country_director_id,status,organization_id,legal_entity_id)
+        values ('synthetic-lead','TEST-LEAD','Synthetic Lead','lead@example.test','Manager','Delivery','US',
+        'director-commercial','Active',$1,$2)`,[f.organizationId,f.legalEntityId]);
+      await pool.query(`update employees set reporting_manager_id='synthetic-lead',
+        entra_object_id='synthetic-before', teams_user_id='synthetic-before',
         standard_weekly_hours=40 where id=$1`,[f.ownerId]);
       await page.goto(fixture.url+'/employees');
       await page.getByPlaceholder(checks[0].search,{exact:true}).fill(worker.employee_id);
+      await page.getByTitle('Quick Edit',{exact:true}).waitFor();
+      const requests=[];
+      const observe=req=>requests.push([req.method(),new URL(req.url()).pathname]);
+      page.on('request',observe);
+      const pending=Promise.withResolvers();
+      await page.route('**/api/employees',async route=>{
+        await pending.promise;
+        await route.fulfill({status:503,json:{error:'synthetic lookup failure'}});
+      });
       await page.getByTitle('Quick Edit',{exact:true}).click();
       const save = page.getByRole('button',{name:'Save Changes',exact:true});
       await save.waitFor();
+      assert.equal(await page.locator('form option').filter({hasText:'Unassigned'}).count(),0,
+        'Never label an existing manager unassigned during loading');
+      const manager=page.getByRole('combobox',{name:/Reporting Manager/i});
+      assert.equal(await manager.locator('option:checked').textContent(),'Loading…');
+      assert.ok(await manager.isDisabled());
+      assert.ok(await save.isDisabled());
       const updatedName = 'Synthetic updated profile';
       const nameInput = page.locator('form input[type=text]').first();
       assert.equal(await nameInput.inputValue(),worker.name);
       await nameInput.fill(updatedName);
+      pending.resolve();
+      await page.getByRole('alert').filter({hasText:/could not load/i}).waitFor();
+      await page.unroute('**/api/employees');
+      assert.ok(await manager.isDisabled());
+      assert.match(await manager.locator('option:checked').innerText(),/unavailable/i);
+      assert.ok(await save.isDisabled());
+      await nameInput.evaluate(input=>input.form.requestSubmit());
+      await page.getByRole('button',{name:'Retry loading options'}).click();
+      await manager.and(page.locator(':focus')).waitFor();
+      assert.equal(await manager.inputValue(),'synthetic-lead');
+      assert.equal(await nameInput.inputValue(),updatedName);
+      assert.ok(await save.isEnabled());
+      page.off('request',observe);
+      assert.ok(requests.filter(([,path])=>path==='/api/employees').length>=2);
+      assert.deepEqual(requests.filter(([method,path])=>method==='POST' ||
+        ['/api/timesheets','/api/allocations','/api/projects','/api/settings'].includes(path)),[]);
       const profilePath='/api/employees/profile';
       const edit = async button => {
         const response = page.waitForResponse(r=>new URL(r.url()).pathname===profilePath && r.request().method()==='POST');
@@ -234,6 +270,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.match(update.expected_profile_revision,/^[a-f0-9]{64}$/);
       assert.notEqual(update.expected_profile_revision,stale.request().postDataJSON().expected_profile_revision);
       assert.equal(update.department,'Synthetic Delivery');
+      assert.equal(update.reporting_manager_id,'synthetic-lead');
       assert.equal(Object.hasOwn(update,'entra_object_id'),false);
       assert.equal(Object.hasOwn(update,'teams_user_id'),false);
       assert.equal(saved.status(),200);
@@ -242,8 +279,21 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       await save.waitFor({state:'hidden'});
       await page.reload();
       await page.getByPlaceholder(checks[0].search,{exact:true}).fill(worker.employee_id);
+      await page.getByTitle('Quick Edit',{exact:true}).waitFor();
+      await page.route('**/api/employees',async route=>{
+        const response=await route.fetch();
+        const rows=await response.json();
+        await route.fulfill({response,json:rows.filter(item=>item.id!=='synthetic-lead')});
+      });
       await page.getByTitle('Quick Edit',{exact:true}).click();
       await save.waitFor();
+      await manager.locator('option:checked').filter({hasText:/current manager unavailable/i}).waitFor({state:'attached'});
+      assert.equal(await manager.inputValue(),'synthetic-lead');
+      assert.ok(await manager.locator('option:checked').isDisabled());
+      await page.unroute('**/api/employees');
+      await page.getByRole('button',{name:'Cancel',exact:true}).click();
+      await page.getByTitle('Quick Edit',{exact:true}).click();
+      await manager.locator('option:checked').filter({hasText:'Synthetic Lead'}).waitFor({state:'attached'});
       await nameInput.fill('Other draft');
       await pool.query("update employees set name='Current name' where id=$1",[f.ownerId]);
       assert.equal((await edit(save)).status(),409);

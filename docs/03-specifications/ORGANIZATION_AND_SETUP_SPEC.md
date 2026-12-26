@@ -110,6 +110,8 @@ If the directory has no revision or the API lacks the conditional route, the for
 
 Review latest reloads the directory. Separate edits carry forward for review. Changes to the same field or related controls require an explicit choice to discard the draft and reload, or cancel. A changed employee code or employment status always requires that choice. Reviewing or discarding never saves. A subsequent save checks the latest revision again.
 
+Reporting choices come from the scoped directory and profile catalogs. While these load, reporting controls and saving are disabled. A failed lookup keeps the draft available for retry. Retry refreshes choices only and never advances the profile revision. An unavailable current assignment must be distinguishable from an unassigned worker.
+
 ### Access review
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
