@@ -77,7 +77,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  assert.equal(latestResult.includedHoursExact,'3.5');
  assert.equal(latestResult.eligibleAvailableHoursExact,null);
  const employeeSummary=worker.getByRole('region',{name:'Latest approved work utilization',exact:true});
+ const plan=worker.getByRole('region',{name:'Current planned load',exact:true});
+ const verifyPeriods=async()=>{
+   assert.equal(await worker.getByText('Utilization State',{exact:true}).count(),0);
+   assert.equal(await plan.getByText('Daily plan',{exact:true}).count(),1);
+   assert.equal(await employeeSummary.getByText('Latest approved week',{exact:true}).count(),1);
+   assert.equal(await employeeSummary.locator('.status-badge').count(),0);
+ };
  await employeeSummary.getByText('Unavailable',{exact:true}).waitFor();
+ await verifyPeriods();
  const answers=worker.getByRole('region',{name:'Ask about my week'});
  const verifyExplanation=async region=>{
    await region.getByText('Total approved',{exact:true}).waitFor();
@@ -94,7 +102,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await verifyExplanation(answers);
  for(const width of [320,768,1280,1440]){
    await worker.setViewportSize({width,height:900});
-   for(const region of [answers,employeeSummary]){
+   for(const region of [answers,employeeSummary,plan]){
      assert.ok(await region.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
    }
    if(width>=768){
@@ -104,6 +112,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  await worker.setViewportSize({width:1800,height:1300});
  await worker.getByRole('button',{name:'Work & Utilization',exact:true}).click();
  await verifyExplanation(employeeSummary);
+ await verifyPeriods();
  await worker.getByRole('button',{name:'Overview',exact:true}).click();
  const hold=Promise.withResolvers(),waiting=Promise.withResolvers(),latestPath='**/api/v1/my-actual-work/latest';
  await worker.route(latestPath,async route=>{

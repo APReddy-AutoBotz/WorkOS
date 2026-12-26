@@ -14,6 +14,8 @@ The overview reports the arithmetic mean of the measured worker percentages and 
 
 Weekly actuals in the planning and utilization report APIs use the most recent currently approved timesheet with a week ending on or before the source date. Forecast allocation uses the horizon end independently. This cutoff compares work dates. Historical approval status at the time of the report is outside this calculation.
 
+In both employee views, label the daily plan separately from the latest approved week. Show the plan classification beside a measured planned load only. A day without eligible hours can still follow a fully measured approved week.
+
 Employee self-service uses the latest currently approved week ending on or before the server's UTC date. For the seven dates through that week end, it uses the same approved category inclusion and effective eligible available capacity as the governed selected-period report. The summary shows the range and known hour totals. An absent approved week, incomplete evidence, zero eligible capacity and a measured zero are distinct outcomes.
 
 Overview, Work & Utilization and the answer to “My utilization” use the same employee-bound result. When the approved week has incomplete records, show known totals and explain verified gaps in plain language. Include both missing categories and incomplete capacity coverage when both apply. Direct the employee to ask an administrator to review the dates. Suppress period details and guidance when the read fails or the employee or scope changes.

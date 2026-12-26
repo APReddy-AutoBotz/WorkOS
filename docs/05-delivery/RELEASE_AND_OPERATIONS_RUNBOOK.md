@@ -3173,6 +3173,8 @@ Open **Personal Actions** on the employee hub to resume the current Friday draft
 
 ### Employee actual utilization
 
+Open Overview and Work & Utilization on a day with no eligible hours. Check that the daily plan shows “Not applicable” once and that the latest approved week retains its own dates and result. On a working day, confirm that any load classification appears with the daily plan. To reconcile different percentages, compare included hours against eligible capacity for the employee, then billable hours against configured weekly hours on the management dashboard.
+
 The employee overview and **Work & Utilization** show the latest approved week's date range, approved included hours and effective eligible available hours. Choose **Refresh actual utilization** after an approval or capacity correction. Use the selected-period panel to inspect another range. An unavailable result needs complete dated capacity and approved category evidence. A code revert restores the previous employee display and preserves all source, approval and retained report evidence. This change requires zero migrations.
 
 ### Project contribution and retained exports

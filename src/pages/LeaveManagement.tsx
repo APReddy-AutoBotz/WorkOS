@@ -334,7 +334,7 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
 
   const plannedLoad = describePlannedLoad(employeePlannedLoad.state, employee?.id, currentAllocations);
   const utilStatus = plannedLoad.percentage === null
-    ? {label:plannedLoad.value,variant:'neutral' as const}
+    ? null
     : getUtilLabel(plannedLoad.percentage, state.settings);
   const availableLeaveDays = balances.reduce((sum, balance) => sum + balance.availableDays, 0);
   const startOrContinue = actionPage && (!currentTimesheet || currentTimesheet.status === 'Draft');
@@ -498,9 +498,17 @@ export const ESSHome = ({ initialSection = 'overview' }: { initialSection?: EssS
   );
 };
 
-const AllocationLoad = ({summary,reload}: {summary: PlannedLoadSummary; reload: () => Promise<void>}) => (
+const AllocationLoad = ({summary, status, reload}: {
+  summary: PlannedLoadSummary;
+  status: ReturnType<typeof getUtilLabel> | null;
+  reload: () => Promise<void>;
+}) => (
   <section aria-label="Current planned load" className="space-y-1 text-sm">
-    <div className="flex justify-between gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+      <p className="text-xs font-semibold text-primary-strong">Daily plan</p>
+      {status && <Badge variant={status.variant}>{status.label}</Badge>}
+    </div>
+    <div className="flex flex-wrap justify-between gap-2">
       <h4 className="font-semibold">Planned load</h4><strong>{summary.value}</strong>
     </div>
     {summary.percentage !== null && <div className="h-2 overflow-hidden rounded-full bg-gray-100">
@@ -516,6 +524,7 @@ const EmployeeActualDetails = ({summary,reload}: {
   reload: () => Promise<void>;
 }) => (
   <section aria-label="Latest approved work utilization" className="space-y-2 text-sm" aria-live="polite">
+    <p className="text-xs font-semibold text-primary-strong">Latest approved week</p>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="font-semibold">Actual utilization</h4><strong>{summary.value}</strong>
     </div>
@@ -555,22 +564,18 @@ const EssOverview = ({
   reloadPlannedLoad: () => Promise<void>;
   actualUtilization: ReturnType<typeof describeEmployeeActual>;
   reloadActual: () => Promise<void>;
-  utilStatus: ReturnType<typeof getUtilLabel>;
+  utilStatus: ReturnType<typeof getUtilLabel> | null;
   actionItems: EssActionItem[];
   workActions: ReturnType<typeof useOwnWorkActions>;
   workActionCount: number | null;
 }) => (
   <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.2fr_0.8fr]">
     <div className="space-y-6">
-      <Card title="Today at a Glance" subtitle="Allocation, timesheet, and availability signals derived from the source records." headerVariant="secondary">
+      <Card title="My work at a glance" headerVariant="secondary">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="col-span-full rounded-2xl border border-border-light bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-light pb-3">
-              <p className="text-sm font-semibold text-primary-strong">Utilization State</p>
-              <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
-            </div>
-            <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-5">
-              <AllocationLoad summary={plannedLoad} reload={reloadPlannedLoad} />
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-5">
+              <AllocationLoad summary={plannedLoad} status={utilStatus} reload={reloadPlannedLoad} />
               <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
             </div>
           </div>
@@ -752,7 +757,7 @@ const EssWorkPanel = ({
   reloadPlannedLoad: () => Promise<void>;
   actualUtilization: ReturnType<typeof describeEmployeeActual>;
   reloadActual: () => Promise<void>;
-  utilStatus: ReturnType<typeof getUtilLabel>;
+  utilStatus: ReturnType<typeof getUtilLabel> | null;
   currentTimesheet?: CurrentWorkWeek | null;
   currentWeekEnding?: string;
 }) => (
@@ -760,14 +765,11 @@ const EssWorkPanel = ({
     <div className="space-y-6">
       <Card title="Utilization Snapshot" headerVariant="secondary">
         <div className="space-y-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Current Role</p>
-              <p className="mt-1 text-sm font-bold text-heading">{employee.designation}</p>
-            </div>
-            <Badge variant={utilStatus.variant}>{utilStatus.label}</Badge>
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Current Role</p>
+            <p className="mt-1 text-sm font-bold text-heading">{employee.designation}</p>
           </div>
-          <AllocationLoad summary={plannedLoad} reload={reloadPlannedLoad} />
+          <AllocationLoad summary={plannedLoad} status={utilStatus} reload={reloadPlannedLoad} />
           <EmployeeActualDetails summary={actualUtilization} reload={reloadActual} />
         </div>
       </Card>
