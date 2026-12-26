@@ -69,8 +69,8 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
   const notice = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
-    if (conflict || review) notice.current?.focus();
-  }, [conflict, review]);
+    if (formError || review) notice.current?.focus();
+  }, [formError, review]);
 
   const reloadProfile = async () => {
     if (!original || loading) return;
@@ -176,6 +176,11 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
       onSave();
       onClose();
     } catch (error) {
+      if (original && error instanceof ApiClientError &&
+          (error.code === 'PROFILE_REVISION_UNAVAILABLE' || [404, 405].includes(error.status))) {
+        setFormError('Profile editing is unavailable on this server. Copy your changes and contact your administrator.');
+        return;
+      }
       if (original && error instanceof ApiClientError && error.code === 'EMPLOYEE_PROFILE_CHANGED') {
         setConflict('review');
         setFormError('This profile changed. Nothing was saved. Review the latest profile to keep edits that do not overlap.');
@@ -237,7 +242,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
               <input
                 type="text"
                 value={formData.employeeId}
-                  readOnly={Boolean(original)}
+                readOnly={Boolean(original)}
                 onChange={(e) => setFormData({ ...formData, employeeId: e.target.value })}
                 placeholder="BL-XXX"
                 className={cn("w-full bg-slate-50 border rounded-xl px-4 py-2.5 text-xs outline-none transition-all shadow-sm font-mono", errors.employeeId ? "border-danger" : "border-slate-200 focus:border-primary")}
@@ -471,7 +476,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
 
       <div className="shrink-0 px-4 py-4 sm:px-8 border-t border-border-light bg-gray-50/80 flex flex-wrap items-center justify-end gap-3">
         {(formError || review) && <p ref={notice} tabIndex={-1} role={formError ? 'alert' : 'status'}
-          className={cn('basis-full text-sm rounded-lg px-3 py-2 leading-5', conflict || review ? 'bg-primary-soft text-primary-strong' : 'text-danger')}>
+          className="basis-full text-sm rounded-lg px-3 py-2 leading-5 bg-primary-soft text-primary-strong">
           {formError || review}
         </p>}
         <button type="button" onClick={onClose} className="text-xs font-bold uppercase tracking-widest text-slate-dark hover:text-primary transition-colors">Cancel</button>

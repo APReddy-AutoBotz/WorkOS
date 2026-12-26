@@ -194,12 +194,30 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       const nameInput = page.locator('form input[type=text]').first();
       assert.equal(await nameInput.inputValue(),worker.name);
       await nameInput.fill(updatedName);
+      const profilePath='/api/employees/profile';
       const edit = async button => {
-        const response = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/employees' && r.request().method()==='POST');
+        const response = page.waitForResponse(r=>new URL(r.url()).pathname===profilePath && r.request().method()==='POST');
         await button.click();
         return response;
       };
       const readName = async () => (await pool.query('select name from employees where id=$1',[f.ownerId])).rows[0].name;
+      // A rollback can happen while an editor is open. Never retry the
+      // conditional edit on the older, unconditional employee endpoint.
+      const writes=[];
+      const track = req => {
+        if (req.method()==='POST' && new URL(req.url()).pathname.startsWith('/api/employees')) {
+          writes.push(new URL(req.url()).pathname);
+        }
+      };
+      page.on('request',track);
+      await page.route('**'+profilePath,route=>route.fulfill({status:404,body:'Not found'}),{times:1});
+      assert.equal((await edit(save)).status(),404);
+      const unavailable = page.getByRole('alert').filter({hasText:/Profile editing is unavailable on this server/});
+      await unavailable.and(page.locator(':focus')).waitFor();
+      assert.equal(await nameInput.inputValue(),updatedName);
+      assert.equal(await readName(),worker.name);
+      assert.deepEqual(writes,[profilePath]);
+      page.off('request',track);
       const review = page.getByRole('button',{name:'Review latest'});
       await pool.query("update employees set department='Synthetic Delivery' where id=$1",[f.ownerId]);
       const stale = await edit(save);
@@ -211,10 +229,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(await nameInput.inputValue(),updatedName);
       assert.equal(await readName(),worker.name,'Review must never submit the draft');
       await pool.query("update employees set entra_object_id=null, teams_user_id='synthetic-current' where id=$1",[f.ownerId]);
-      const [saved] = await Promise.all([
-        page.waitForResponse(r=>new URL(r.url()).pathname==='/api/employees' && r.request().method()==='POST'),
-        save.click(),
-      ]);
+      const saved = await edit(save);
       const update = saved.request().postDataJSON();
       assert.match(update.expected_profile_revision,/^[a-f0-9]{64}$/);
       assert.notEqual(update.expected_profile_revision,stale.request().postDataJSON().expected_profile_revision);
@@ -249,12 +264,15 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
         return rows.body.find(item=>item.id===f.ownerId).profile_revision;
       };
       const revision=await latest();
-      const replace=(name,options={})=>request(employeePath,{method:'POST',
+      const replace=(name,options={})=>request(profilePath,{method:'POST',
         body:{...update,name,expected_profile_revision:revision},...options});
       assert.equal((await replace('Other entity',{scope:otherScope})).status,409);
       assert.equal((await replace('No session',{authenticated:false})).status,401);
       assert.equal((await replace('No access',{identity:identities.denied})).status,403);
       assert.equal((await replace('Invalid',{body:{...update,expected_profile_revision:''}})).status,400);
+      assert.equal((await replace('Missing',{body:{...update,expected_profile_revision:undefined}})).status,400);
+      assert.equal((await replace('New',{body:{...update,employee_id:'SYN-NO-CREATE',expected_profile_revision:revision}})).status,409);
+      assert.equal((await pool.query("select 1 from employees where employee_id='SYN-NO-CREATE'")).rowCount,0);
       assert.equal(await readName(),'Current name');
       const competing=await Promise.all([replace('First edit'),replace('Second edit')]);
       assert.deepEqual(competing.map(x=>x.status).sort(),[200,409]);
