@@ -153,6 +153,22 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.deepEqual(await preferences(),[prefs],'preview after opt-out cannot restore the destination');
       assert.equal((await pool.query("select count(*)::int n from personal_teams_receipts where intent='brief'")).rows[0].n,1);
       assert.equal((await pool.query("select * from audit_logs where entity_type='PersonalTeamsSubscription'")).rowCount,3);
+
+      const spoken=activity('I worked 90 minutes on AT1 today #ISS-1');
+      assert.equal(await post(spoken),200);
+      assert.equal(await post(spoken),200);
+      assert.equal(await count('personal_teams_previews'),2,'one normalized preview despite activity replay');
+      const {rows:[relative]}=await pool.query('select receipt_id from personal_teams_previews where expires_at>now()');
+      const link='/api/v1/my-teams-preview/'+relative.receipt_id;
+      assert.equal((await request(link)).status,403);
+      const normalized=await request(link,reader);
+      const weekday=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][new Date(today+'T00:00:00Z').getUTCDay()];
+      assert.deepEqual(normalized.body,{employeeId:f.ownerId,weekEnding:end,entry:'log '+weekday+' 1.5h on AT1 #ISS-1'});
+      assert.ok(!JSON.stringify((await pool.query("select * from personal_teams_receipts where intent='entry'")).rows).includes('ISS-1'));
+      await receivePersonalMessage(interactive,ask('log 10 minutes on AT1 today'));
+      assert.match(replies.at(-1).text,/cannot be expressed exactly/);
+      assert.doesNotMatch(replies.at(-1).text,/teamsPreview/);
+      assert.equal(await count('personal_teams_previews'),2,'never persist an inexact duration');
       assert.equal(await count('timesheets'),before);
   });
 });

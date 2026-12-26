@@ -4,6 +4,7 @@ import {activity,authorization,key,settings,serviceUrl,discovery} from './suppor
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
+import {prepareRelativeWork} from '../server/modules/integrations/personal-entry.mjs';
 
 assert.equal(teamsSettings({}),null);
 assert.throws(()=>teamsSettings({WORKOS_TEAMS_CHAT:'true'}));
@@ -80,6 +81,26 @@ for (const [canSubscribe,hour] of [[false,0],[true,null]]) {
   assert.doesNotMatch(await personalAnswer(null,req,{intent:'help'},options),/my daily check|alerts on/);
 }
 const date='2026-12-31';
+const prepare=(input,day=date,sent=day+'T01:02:03Z')=>{
+  const parsed=personalCommand(input);
+  assert.equal(parsed.intent,'entry',input);
+  return prepareRelativeWork(parsed.relative,day,sent);
+};
+for (const input of ['I worked 90 minutes on A-1 today #T-1','Log 1.50 hours today on A-1 #T-1',
+  'add today 1.5h on A-1 #T-1','I spent 90min on A-1 today #T-1'])
+  assert.deepEqual(prepare(input),{date,entry:'log Thu 1.5h on A-1 #T-1'});
+assert.deepEqual(prepare('I worked 3 min internal yesterday','2027-01-01'),{date,entry:'log Thu 0.05h internal'});
+assert.equal(prepare('log yesterday 2h internal','2027-01-03').entry,'log Sat 2h internal');
+assert.match(prepare('log yesterday 2h internal','2027-01-02').error,/previous work week/);
+assert.match(prepare('log today 1h internal',date,'2026-12-30T23:59:59Z').error,/UTC day changed/);
+assert.equal(prepare('log 1440 minutes internal today').entry,'log Thu 24h internal');
+assert.equal(prepare('log 0.0001h internal today').entry,'log Thu 0.0001h internal');
+for (const input of ['log 10 minutes internal today','add 0h on AT1 today','log today 24.0001h internal',
+  'log 1443 minutes today on AT1']) assert.ok(prepare(input).error,input);
+for (const input of ['log 2h on AT1','I spent 1h on AT1 today and submit','log today 1h on AT1 yesterday',
+  'log tomorrow 2h on AT1','I worked 2h on AT1 tomorrow','log today 1h on AT1 and approve',
+  'log 2h on AT1 today\nsubmit','I worked 2h on AT1 today for Alex','log today 1.5min internal'])
+  assert.equal(personalCommand(input).intent,'help',input);
 const load={status:'available',plannedHours:'6.1',eligibleHours:'8',displayPercent:'76.25'};
 assert.equal(capacityAnswer(date,load),'2026-12-31 UTC · 6.1h planned / 8h eligible (76.25%) · 1.9h remaining.');
 assert.match(capacityAnswer(date,load,'1.9'),/fits your daily capacity[\s\S]*8h planned \(100%\) · at capacity\. No time booked\./);
