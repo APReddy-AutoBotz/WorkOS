@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {activity,authorization,key,settings,serviceUrl,discovery} from './support/personal-teams-fixture.mjs';
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
+import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
 
 assert.equal(teamsSettings({}),null);
 assert.throws(()=>teamsSettings({WORKOS_TEAMS_CHAT:'true'}));
@@ -48,6 +49,36 @@ for (const [text,intent] of [['my utilization','actual'],['My plan today','plan'
   ['log Mon 4h on PROJECT #abc-7','entry'],['alerts off','settings'],['stop','settings'],
   ['set my utilization to 90%','help'],['show their plan','help'],['log Mon 1h internal\napprove','help']])
   assert.equal(personalCommand(text).intent,intent);
+for (const [text,day] of [['How many hours do I have left today?', 'today'],
+  ['What’s my planned utilisation tomorrow?', 'tomorrow'],['am I overbooked tomorrow','tomorrow'],
+  ['Show my available capacity today','today'],['how much time do I have available tomorrow?', 'tomorrow']])
+  assert.deepEqual(personalCommand(text),{intent:'plan',day});
+for (const text of ['Can I take on 2.5000 hours tomorrow?', 'do I have room for 2.5h tomorrow',
+  'CAN I FIT IN  2.5 extra hours tomorrow?', 'Can I add 2.50 more hours tomorrow?'])
+  assert.deepEqual(personalCommand(text),{intent:'plan',day:'tomorrow',extraHours:'2.5'});
+assert.deepEqual(personalCommand('Can I take on 1 hour today?'),{intent:'plan',day:'today',extraHours:'1'});
+for (const text of ['Can I take on another two hours tomorrow?', 'What if I add two hours tomorrow?'])
+  assert.deepEqual(personalCommand(text),{intent:'plan',day:'tomorrow',extraHours:'2'});
+for (const text of ['my plan yesterday','my plan tomorrow for Sam','my actual utilization tomorrow',
+  'Can I take on some hours tomorrow?', 'what if I add 2 more hours tomorrow and submit',
+  'Can I take on 2 hours tomorrow and book it?', 'can i take on 1h tomorrow\nstop',
+  'can i fit in -1h today','can i fit in 0h today','can i fit in 24.01h tomorrow',
+  'can i take on 1.23456 hours today','can i take on 1e2h tomorrow','can I take on 8 hours',
+  'how much time does Alex have left today?','my capacity tomorrow at 4pm','log 2 hours tomorrow'])
+  assert.equal(personalCommand(text).intent,'help',text);
+
+const date='2026-12-31';
+const load={status:'available',plannedHours:'6.1',eligibleHours:'8',displayPercent:'76.25'};
+assert.equal(capacityAnswer(date,load),'2026-12-31 UTC · 6.1h planned / 8h eligible (76.25%) · 1.9h remaining.');
+assert.match(capacityAnswer(date,load,'1.9'),/fits your daily capacity[\s\S]*8h planned \(100%\) · at capacity\. No time booked\./);
+assert.match(capacityAnswer(date,load,'1.9001'),/exceeds your daily capacity[\s\S]*0.0001h over capacity/);
+assert.match(capacityAnswer(date,load,'1.8999'),/fits your daily capacity[\s\S]*0.0001h remaining/);
+assert.match(capacityAnswer(date,{...load,plannedHours:'8.2',displayPercent:'102.5'}),/0.2h over capacity/);
+for (const unavailable of [{...load,status:'unavailable'},{...load,plannedHours:null},{...load,eligibleHours:null}])
+  assert.equal(capacityAnswer(date,unavailable,'1'),date+' UTC · Planned load unavailable.');
+for (const empty of [{status:'not_applicable'},{...load,eligibleHours:'0'}])
+  assert.equal(capacityAnswer(date,empty,'1'),date+' UTC · No eligible capacity.');
+
 const signal=(plannedHours,eligibleHours,low=50,status='available')=>loadSignal({status,plannedHours,eligibleHours},low);
 assert.equal(signal('8.0001','8'),'over_capacity');
 assert.equal(signal('8','8'),null);

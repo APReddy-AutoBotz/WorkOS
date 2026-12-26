@@ -32,6 +32,8 @@ Employee self-service shows current planned load for the UTC date from the serve
 
 Reports identify bench, underload, overload, unstaffed demand and roll-off using explicit thresholds and as-of dates.
 
+A verified personal Teams conversation can show the worker's own remaining capacity for today or tomorrow in UTC. A question about adding hours compares the exact hypothetical planned total with eligible hours for that date. It shows the expected load and remaining or excess hours. Missing scoped inputs and nonpositive capacity prevent a fit decision. The answer grants no authority, checks no particular meeting slot and creates no booking or work entry.
+
 ## Lifecycle and history
 
 Worker exit, assignment end and project closure identify dependencies. Ending/editing an assignment does not rewrite approved work, utilization history or commercial snapshots.
