@@ -104,6 +104,10 @@ Quick Edit and the employee profile form submit only profile data. They omit Ent
 
 Older browsers sent both hidden identifiers on every profile save. For an existing employee, `POST /api/employees` refuses a request containing both `entra_object_id` and `teams_user_id`, including nulls, with HTTP 409 `EMPLOYEE_PROFILE_RELOAD_REQUIRED` unless the caller explicitly sets `provider_link_intent` to `manage`. A combined update requires current security administrator authority. The intent grants no permissions. Entra changes still require identity integration authority and module release. New employees, single-provider updates and imports retain their existing contracts. This check detects the old request format and does not compare revisions of other profile fields.
 
+**Concurrent profile edits.** Quick Edit and the detail editor keep the employee code fixed and submit the directory's `profile_revision` as `expected_profile_revision`. The API checks the current scoped employee and director assignments under the employee lock before writing. A mismatch or unavailable record returns HTTP 409 `EMPLOYEE_PROFILE_CHANGED` without changing the record. The revision excludes independently managed provider links, timestamps and calculated metrics. It grants no access. Existing API writers that omit the precondition keep their prior behavior.
+
+Review latest reloads the directory. Separate edits carry forward for review. Changes to the same field or related controls require an explicit choice to discard the draft and reload, or cancel. A changed employee code or employment status always requires that choice. Reviewing or discarding never saves. A subsequent save checks the latest revision again.
+
 ### Access review
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.

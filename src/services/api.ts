@@ -359,9 +359,13 @@ export const employeeService = {
     const list = await employeeService.getAll();
     return list.find(e => e.id === id);
   },
-  save: async (emp: Employee): Promise<void> => {
+  save: async (emp: Employee, editingProfile = false): Promise<void> => {
     if (await checkBackend()) {
+      if (editingProfile && !emp.profileRevision) {
+        throw new Error('Reload the directory before editing this profile. Nothing was saved.');
+      }
       await api.post('/api/employees', {
+        expected_profile_revision: editingProfile ? emp.profileRevision : undefined,
         employee_id: emp.employeeId,
         name: emp.name,
         email: emp.email,

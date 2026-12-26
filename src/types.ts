@@ -688,6 +688,7 @@ export interface CatalogItem {
 }
 
 export interface Employee {
+  profileRevision?: string;
   id: string;
   employeeId: string; // Corporate ID
   name: string;

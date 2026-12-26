@@ -194,17 +194,73 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       const nameInput = page.locator('form input[type=text]').first();
       assert.equal(await nameInput.inputValue(),worker.name);
       await nameInput.fill(updatedName);
+      const edit = async button => {
+        const response = page.waitForResponse(r=>new URL(r.url()).pathname==='/api/employees' && r.request().method()==='POST');
+        await button.click();
+        return response;
+      };
+      const readName = async () => (await pool.query('select name from employees where id=$1',[f.ownerId])).rows[0].name;
+      const review = page.getByRole('button',{name:'Review latest'});
+      await pool.query("update employees set department='Synthetic Delivery' where id=$1",[f.ownerId]);
+      const stale = await edit(save);
+      assert.equal(stale.status(),409);
+      assert.equal((await stale.json()).code,'EMPLOYEE_PROFILE_CHANGED');
+      assert.equal(await readName(),worker.name);
+      await review.click();
+      await save.waitFor();
+      assert.equal(await nameInput.inputValue(),updatedName);
+      assert.equal(await readName(),worker.name,'Review must never submit the draft');
       await pool.query("update employees set entra_object_id=null, teams_user_id='synthetic-current' where id=$1",[f.ownerId]);
       const [saved] = await Promise.all([
         page.waitForResponse(r=>new URL(r.url()).pathname==='/api/employees' && r.request().method()==='POST'),
         save.click(),
       ]);
       const update = saved.request().postDataJSON();
+      assert.match(update.expected_profile_revision,/^[a-f0-9]{64}$/);
+      assert.notEqual(update.expected_profile_revision,stale.request().postDataJSON().expected_profile_revision);
+      assert.equal(update.department,'Synthetic Delivery');
       assert.equal(Object.hasOwn(update,'entra_object_id'),false);
       assert.equal(Object.hasOwn(update,'teams_user_id'),false);
       assert.equal(saved.status(),200);
       const current = await pool.query('select name,entra_object_id,teams_user_id from employees where id=$1',[f.ownerId]);
       assert.deepEqual(current.rows,[{name:updatedName,entra_object_id:null,teams_user_id:'synthetic-current'}]);
+      await save.waitFor({state:'hidden'});
+      await page.reload();
+      await page.getByPlaceholder(checks[0].search,{exact:true}).fill(worker.employee_id);
+      await page.getByTitle('Quick Edit',{exact:true}).click();
+      await save.waitFor();
+      await nameInput.fill('Other draft');
+      await pool.query("update employees set name='Current name' where id=$1",[f.ownerId]);
+      assert.equal((await edit(save)).status(),409);
+      await review.click();
+      const discard = page.getByRole('button',{name:'Discard and reload'});
+      await discard.waitFor();
+      assert.equal(await nameInput.inputValue(),'Other draft');
+      assert.equal(await readName(),'Current name');
+      await discard.click();
+      await save.waitFor();
+      assert.equal(await nameInput.inputValue(),'Current name');
+      assert.equal(await readName(),'Current name');
+
+      const employeePath='/api/employees';
+      const latest=async () => {
+        const rows=await request(employeePath);
+        assert.equal(rows.status,200);
+        return rows.body.find(item=>item.id===f.ownerId).profile_revision;
+      };
+      const revision=await latest();
+      const replace=(name,options={})=>request(employeePath,{method:'POST',
+        body:{...update,name,expected_profile_revision:revision},...options});
+      assert.equal((await replace('Other entity',{scope:otherScope})).status,409);
+      assert.equal((await replace('No session',{authenticated:false})).status,401);
+      assert.equal((await replace('No access',{identity:identities.denied})).status,403);
+      assert.equal((await replace('Invalid',{body:{...update,expected_profile_revision:''}})).status,400);
+      assert.equal(await readName(),'Current name');
+      const competing=await Promise.all([replace('First edit'),replace('Second edit')]);
+      assert.deepEqual(competing.map(x=>x.status).sort(),[200,409]);
+      assert.equal(competing.find(x=>x.status===409).body.code,'EMPLOYEE_PROFILE_CHANGED');
+      assert.equal(await readName(),competing.find(x=>x.status===200).body.name);
+      assert.notEqual(await latest(),revision);
     } finally {
       await browser?.close();
       await fixture.close();
