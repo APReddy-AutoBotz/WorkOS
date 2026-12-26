@@ -4,6 +4,8 @@ After the server acknowledges sign-out, send an account-free notice to other tab
 
 If the browser blocks the storage needed for production sign-in, offer recovery before starting another identity redirect. If either the token or the profile fails to save, clear the incomplete tab session and keep the workspace closed. Never fall back to persistent token storage. Retry checks availability only. Starting sign-in requires a separate user action.
 
+Check that the tab can still save data when the provider becomes ready and when the user activates the sign-in link. If storage becomes unavailable after the link appears, cancel navigation, explain how to recover and focus **Try again**. Keep the requested workspace available for the next explicit sign-in.
+
 On a current session expiry (HTTP 401), clear the tab’s stored profile, access token and workspace selection before returning to sign-in. A delayed refusal from an earlier session or workspace must leave its replacement intact. A denied workspace choice (HTTP 403) keeps the requested workspace closed and permits a fresh access check.
 
 In the scoped workforce directory, selecting a worker changes the list and count to visible direct reports. A zero count describes the authorized view only. A dated worker type starts with the UTC day of the server observation. The administrator can choose another effective date. The server validates the date, authority and assignment history. A verified write receipt survives the follow-up directory read, including a failed read. Clear the confirmation when leaving the selection or changing access context.
