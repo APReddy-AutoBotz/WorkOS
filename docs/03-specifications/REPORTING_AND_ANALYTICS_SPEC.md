@@ -120,6 +120,8 @@ Reports query authoritative records and versioned commercial evidence. Operation
 
 If a current reconciliation read or export returns HTTP 401, 403 or 404, clear the portfolio, engagement result, charge balances, engagement selection and both export reasons. Tell the user how to refresh access. Late replies from an earlier scope must leave the new view intact. A transport failure during export still requires checking audit history before another request.
 
+A failed portfolio read removes the previous result and download action. For HTTP 400 or 422, return focus to Load portfolio reconciliation and explain how to recover after a release change. For temporary failures, offer a read retry. Keep these instructions by the load control and preserve the filters. Do not reload the browser, repeat an export or infer a permission change from a rejected query.
+
 Commercial reconciliation follows only this lineage:
 
 ```text
