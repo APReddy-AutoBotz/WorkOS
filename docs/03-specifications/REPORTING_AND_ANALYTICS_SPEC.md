@@ -206,3 +206,9 @@ Imported legacy reports remain compatibility views until control totals and role
 For WOS-RPT-001 and WOS-RES-004, the planning workspace shows server-calculated client hours at the resource report date. The planning browser journey checks the date and unavailable state.
 
 For WOS-RPT-007 and WOS-IAM-005, buyers can explicitly grant executive readers access to fixed-fee, retainer, managed-service unit and managed-service period reconciliation by engagement and portfolio. Each model has its own opt-in read permission. The reports use the existing scoped invoice view prerequisites and expose signed totals for charges and credits. Report export requires the separate export permission. Finance users with existing charge issuance authority retain report access. Migration 232 registers the retainer and managed-service grants without assigning them to existing users or roles.
+
+## Refresh a changed project contribution
+
+When the server refuses retention because the report sources changed, clear the outdated calculation, worker rows and export controls. Keep the selected dates. Explain why a new observation is needed and offer **Reload project contribution**. If the removed controls had focus, guide keyboard users to reload. Respect focus that has moved elsewhere.
+
+Reload is a read. Review the new figures before entering a new retention reason. Confirmed reports remain in scoped history with their original contents. An uncertain save outcome still requires reconciliation of the original request.

@@ -21,6 +21,8 @@ window.fetch = async (input, init) => new Promise(resolve => {calls.push({url: S
 const settle = async (outcome: string) => {
   const request = pending.shift(); if (!request) throw Error('No pending synthetic project request');
   const reply = (body: unknown, status = 200) => request.resolve(new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}}));
+  if (outcome === 'source-changed') return reply({code: 'PROJECT_EVIDENCE_SOURCE_CHANGED', error: 'Synthetic private failure detail'}, 409);
+  if (outcome === 'other-conflict') return reply({code: 'OTHER_CONFLICT', error: 'Synthetic private failure detail'}, 409);
   if (['retained', 'committed-unconfirmed'].includes(outcome)) {
     const input = JSON.parse(String(request.init?.body)), id = crypto.randomUUID();
     csv = projectContributionCsv(scope, observation);

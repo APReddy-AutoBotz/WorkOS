@@ -3181,6 +3181,10 @@ Open **Project contribution** on Project Detail and select a reporting period. T
 
 View access uses the current project and employee scope. Export access also requires the report export permission. Enter a reason to retain the report and download its CSV. If the save result is uncertain, check the original request from the same account, role and legal entity. Obtain a fresh report if its source token has changed. History and artifact retrieval recheck the current project and each retained worker before returning evidence.
 
+If the data changed before the report could be saved, check that the previous figures and export controls disappear. Use **Reload project contribution** for the same dates, review the updated capacity and included hours, then decide whether to retain the new result. Use **Load retained report history** to retrieve an earlier confirmed export. If the original save is unconfirmed, reconcile it before making another request.
+
+Run `npm run test:project-contribution-journey` with disposable PostgreSQL and Chromium to verify a calendar change, read-only reload, historical download and access withdrawal. Reverting the refresh UI leaves the server refusal and retained records intact.
+
 Apply migration 197 before starting the new application. A rollback to the previous application removes access to the new screens and endpoints. Keep migration 197, retained CSV artifacts, and the related audit records when rolling back.
 
 ### Commercial approval prompts before submission
