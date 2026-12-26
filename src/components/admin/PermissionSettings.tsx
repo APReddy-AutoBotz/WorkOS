@@ -165,6 +165,8 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
   }).slice(0, 50);
   const selectedUser = filteredUsers.find(user => user.id === selectedUserId) || filteredUsers[0];
   const userGrants = (config?.userGrants || []).filter(grant => selectedUser && grant.userId === selectedUser.id);
+  const reviewingContracts = grantSelection?.key === 'commercial.contracts.view' ||
+    userGrants.some(grant => grant.permissionKey === 'commercial.contracts.view');
   const roleSettings = config?.rolePermissions || [];
   const previewUserId = selectedUser?.status === 'Active' ? selectedUser.id : undefined;
   const previewRole = selectedUser?.roles.find(role => role === selectedPreviewRole) ?? selectedUser?.roles[0];
@@ -612,7 +614,13 @@ export const PermissionSettings = ({ onNotice }: PermissionSettingsProps) => {
                   {selectedUser.status !== 'Active' ? (
                     <p className="text-xs text-slate-500">This account is inactive.</p>
                   ) : !previewRole ? (
-                    <p className="text-xs text-slate-500">No directly assigned roles. Entra group roles are resolved at sign-in.</p>
+                    <>
+                      <p className="text-sm text-slate-600">No directly assigned roles. Entra group roles are resolved at sign-in.</p>
+                      {reviewingContracts && <p role="status" className="rounded-lg border-s-4 border-primary bg-primary-soft p-3 text-sm">
+                        <strong className="block text-heading">Contract access needs a direct role</strong>
+                        An Entra group role alone cannot open commercial drafts. Check the account’s direct role and legal entity before changing permissions.
+                      </p>}
+                    </>
                   ) : (
                     <>
                       <label className="block mb-3 text-xs font-semibold text-heading">
