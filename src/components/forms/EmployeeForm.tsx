@@ -60,6 +60,13 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
   const [departments, setDepartments] = useState<CatalogItem[]>([]);
   const [countries, setCountries] = useState<CatalogItem[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [optionsState, setOptionsState] = useState<'loading' | 'failed' | 'ready'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const optionsReady = optionsState === 'ready';
+  const placeholder = optionsState === 'loading' ? 'Loading…' : 'Unavailable';
+  const reportingId = React.useId();
+  const managerSelect = useRef<HTMLSelectElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string>('');
@@ -116,7 +123,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
           adminService.getRoleDefinitions(),
           adminService.getDepartments(),
           adminService.getCountries(),
-          employeeService.getAll(),
+          employeeService.getDirectory(),
         ]);
         if (!mounted) return;
         setCds(directorData);
@@ -124,13 +131,20 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
         setDepartments(departmentData);
         setCountries(countryData);
         setEmployees(employeeData);
-      } catch (error) {
-        console.error('Failed to load employee form options', error);
+        setOptionsState('ready');
+      } catch {
+        if (mounted) setOptionsState('failed');
       }
     };
     loadOptions();
     return () => { mounted = false; };
-  }, []);
+  }, [attempt]);
+
+  useEffect(() => {
+    if (attempt && document.activeElement === document.body) {
+      (optionsReady ? managerSelect : retryButton).current?.focus();
+    }
+  }, [attempt, optionsReady, optionsState]);
 
   const departmentOptions = Array.from(new Set([
     ...departments.map(item => item.name),
@@ -157,7 +171,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading || conflict) return;
+    if (loading || conflict || !optionsReady) return;
     setFormError('');
     setReview('');
     if (!validate()) return;
@@ -278,7 +292,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
         </section>
 
         {/* Section: Reporting & Mapping */}
-        <section className="space-y-6">
+        <fieldset disabled={!optionsReady} className="min-w-0 space-y-6">
           <div className="flex items-center gap-2 pb-2 border-b border-gray-50">
              <div className="w-1.5 h-4 bg-primary rounded-full"></div>
              <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Reporting & Mapping</h4>
@@ -353,24 +367,33 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
                 ))}
              </div>
             <div className="space-y-1 mt-4">
-                <label className="text-xs font-bold text-heading uppercase tracking-wider">{`Primary ${productConfig.terminology.regionalOwner}`}</label>
+                <label htmlFor={reportingId + '-primary'} className="text-xs font-bold text-heading uppercase tracking-wider">{`Primary ${productConfig.terminology.regionalOwner}`}</label>
                 <select
-                  value={formData.primaryCountryDirectorId}
+                  id={reportingId + '-primary'}
+                  disabled={!optionsReady}
+                  value={optionsReady ? formData.primaryCountryDirectorId || '' : ''}
                   onChange={(e) => setFormData({ ...formData, primaryCountryDirectorId: e.target.value })}
                   className={cn("w-full bg-white border rounded-xl px-4 py-2.5 text-xs outline-none transition-all cursor-pointer shadow-sm", errors.cd ? "border-danger" : "border-border-light focus:border-primary")}
                 >
-                  <option value="">Select Primary Director</option>
+                  <option value="">{optionsReady ? `Select primary ${term('regionalOwner')}` : placeholder}</option>
+                  {optionsReady && formData.primaryCountryDirectorId && !cds.some(cd => cd.id === formData.primaryCountryDirectorId) &&
+                    <option disabled value={formData.primaryCountryDirectorId}>Current {term('regionalOwner')} unavailable</option>}
                   {cds.map(cd => <option key={cd.id} value={cd.id}>{cd.name}</option>)}
                 </select>
              </div>
              <div className="space-y-1">
-                <label className="text-xs font-bold text-heading uppercase tracking-wider">Reporting {termTitle('manager')}</label>
+                <label htmlFor={reportingId} className="text-xs font-bold text-heading uppercase tracking-wider">Reporting {termTitle('manager')}</label>
                 <select
-                  value={formData.reportingManagerId || ''}
+                  id={reportingId}
+                  ref={managerSelect}
+                  disabled={!optionsReady}
+                  value={optionsReady ? formData.reportingManagerId || '' : ''}
                   onChange={(e) => setFormData({ ...formData, reportingManagerId: e.target.value || undefined })}
                   className="w-full bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs outline-none transition-all cursor-pointer shadow-sm focus:border-primary"
                 >
-                  <option value="">Unassigned</option>
+                  <option value="">{optionsReady ? 'Unassigned' : placeholder}</option>
+                  {optionsReady && formData.reportingManagerId && !availableManagers.some(item => item.id === formData.reportingManagerId) &&
+                    <option disabled value={formData.reportingManagerId}>Current {term('manager')} unavailable</option>}
                   {availableManagers.map(item => <option key={item.id} value={item.id}>{item.name} ({item.employeeId})</option>)}
                 </select>
                 {errors.reportingManagerId && <p className="text-[10px] text-danger font-bold mt-1">{errors.reportingManagerId}</p>}
@@ -382,7 +405,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
                 </p>
              </div>
           </div>
-        </section>
+        </fieldset>
 
         {/* Section: Operational */}
         <section className="space-y-6">
@@ -475,6 +498,14 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
       </form>
 
       <div className="shrink-0 px-4 py-4 sm:px-8 border-t border-border-light bg-gray-50/80 flex flex-wrap items-center justify-end gap-3">
+        {optionsState === 'loading' && <p role="status" className="mr-auto text-sm">Loading profile options…</p>}
+        {optionsState === 'failed' && <div className="basis-full flex flex-wrap items-center justify-between gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary-strong">
+          <p role="alert">Could not load profile options. Your edits are still here.</p>
+          <button type="button" ref={retryButton} className="min-h-11 font-semibold underline" onClick={() => {
+            setOptionsState('loading');
+            setAttempt(value => value + 1);
+          }}>Retry loading options</button>
+        </div>}
         {(formError || review) && <p ref={notice} tabIndex={-1} role={formError ? 'alert' : 'status'}
           className="basis-full text-sm rounded-lg px-3 py-2 leading-5 bg-primary-soft text-primary-strong">
           {formError || review}
@@ -484,7 +515,7 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
           {loading ? 'Loading…' : conflict === 'review' ? 'Review latest' : 'Discard and reload'}
         </button> : <button
           onClick={handleSubmit}
-          disabled={loading}
+          disabled={loading || !optionsReady}
           className="btn-primary flex items-center gap-2 min-h-11 px-8 text-sm shadow-sm"
         >
           {loading ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
