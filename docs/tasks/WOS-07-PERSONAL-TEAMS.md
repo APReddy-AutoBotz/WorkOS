@@ -8,7 +8,7 @@ Install the approved app in personal scope. Open a private chat and send one mes
 
 | Send | Result |
 | --- | --- |
-| `my utilization` | The latest completed approved week, dates, included hours and eligible capacity. Zero capacity, unavailable data and no approved week are separate outcomes. |
+| `my utilization`, `Explain my utilization` or `How is my utilisation calculated?` | See the dates, approved hours, hours included or excluded by category, any hours awaiting verification and eligible capacity for the latest completed approved week. |
 | `my plan today` or `my plan tomorrow` | UTC date, planned and eligible hours, planned percentage and the exact hours remaining or over capacity. |
 | `How many hours do I have left today?` | Your unallocated daily capacity after existing assignments. |
 | `Can I take on 2.5 hours tomorrow?` or `What if I add two hours today?` | See whether the additional hours fit, your projected planned load and any shortfall. This question never books time. |
@@ -21,6 +21,12 @@ Install the approved app in personal scope. Open a private chat and send one mes
 | `stop` | Turn off both optional checks and clear the saved delivery address. Mandatory notifications continue. |
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
+
+### Understanding your approved week
+
+Ask `Explain my utilization` in your personal chat. For example, if you have 16.25 approved hours and the saved work categories exclude 2.25 hours, 14 hours count. With 56 eligible hours, utilization is 25%. Billability is a separate decision. For a daily planning question use `my plan today`.
+
+The assistant uses the most recent currently approved week ending on or before today's UTC date. Check the dates in the reply. A measured 0% means there were no included hours against positive eligible capacity. With no eligible hours the percentage does not apply. If evidence is incomplete, check the confirmed totals and ask your administrator to review the dates. If there is no approved week, the reply shows the cutoff date.
 
 ### Preparing a work entry in your own words
 
@@ -100,6 +106,12 @@ The digest selects one unfinished week in the last 35 days, including today. It 
 - The ledger stores scoped account, employee, binding fingerprint, operation, intent, signal types, delivery state and timestamps. It excludes chat text, provider tokens and reply content. A recognized work line alone is kept separately for up to 15 minutes of access. Physical cleanup resumes when the optional worker runs. Microsoft chat and backups follow buyer retention. Only subscribed users have a saved connector address. Preference changes record before and after flags. Apply buyer retention and access controls to these tables and backups.
 - For a pilot, verify a rejected group message, revoked mapping, sign-in, preview, explicit save, duplicate delivery, no alert on full leave, and a single combined message for an eligible worker. Confirm `stop` takes effect before the next check. Rotate the bot secret and verify again. Do not count a mock delivery as tenant acceptance.
 - Disable the deployment flag and restart, or revoke the Teams module release for the organization. For a full rollback redeploy the prior build under the normal schema compatibility procedure. Keep the three additive tables and receipts. No saved work requires conversion. Remove the package and revoke the dedicated credential when decommissioning. Clear obsolete preview text and conversation references under the buyer's retention procedure.
+
+### Verify and roll back approved utilization answers
+
+Compare `my utilization` and `Explain my utilization` with the same employee's approved week in the workspace. Verify a week with excluded hours and one with missing category and capacity records. Confirm no percentage appears for the incomplete week. A request for another employee or a particular month should return help. A revoked link should deliver nothing. A repeated activity must yield just one accepted `actual` receipt. No approval, export, subscription or entry should change.
+
+The explanation uses the existing employee query, permissions and receipt. It requires no new model, grant, setting or migration. Existing installations can type either question. To roll back, restore the previous API and web build and the previous menu if updated. The saved work stays unchanged.
 
 ### Rehearse and roll back capacity answers
 

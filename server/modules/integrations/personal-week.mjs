@@ -1,5 +1,6 @@
 import {weekQuestion} from '../../../shared/week-question.mjs';
 import {relativeWork} from './personal-entry.mjs';
+import {approvedAnswer,asksAboutActual} from './personal-actual.mjs';
 import {capacityAnswer,capacityQuestion,planText} from './personal-capacity.mjs';
 import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
 import {shiftCapacityDate} from '../../../shared/worker-capacity.mjs';
@@ -18,6 +19,7 @@ export function personalCommand(text) {
   if (relative) return {intent:'entry',relative};
   if (/^(?:log|add) (?:sat(?:urday)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?) \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
     return {intent:'entry',entry:text};
+  if (asksAboutActual(text)) return {intent:'actual'};
   return capacityQuestion(text) ?? {intent:weekQuestion(text) ?? 'help'};
 }
 
@@ -57,15 +59,11 @@ export async function personalAnswer(c,req,command,options) {
       if (command.previewChecks) return previewDailyCheck(c,req,options);
       return await workSummary(c,req,today)+'\n'+origin+'/timesheets';
     case 'actual': {
-      const {period} = await readLatestActual(c,req,{id},options.buildEmployeeScopeWhere);
-      if (!period) return 'No approved week through '+today+'.';
-      const r = period.result;
-      return 'Approved utilization · '+r.startsOn+' to '+r.endsOn+'\n'+(r.percentage
-        ? r.percentage.displayPercent+'% · '+r.includedHoursExact+'h included / '+r.eligibleAvailableHoursExact+'h eligible'
-        : r.status === 'not_applicable' ? 'No eligible capacity.' : 'Unavailable for this period.')+'\n'+origin;
+      const latest = await readLatestActual(c,req,{id},options.buildEmployeeScopeWhere);
+      return approvedAnswer(latest,id)+'\n'+origin;
     }
     default:
-      return 'Try “my utilization”, “my plan today” or “what’s pending?”.\n'+
+      return 'Try “Explain my utilization”, “my plan today” or “what’s pending?”.\n'+
         'Ask “Can I take on 2 hours tomorrow?” to check daily capacity without booking time.\n'+
         'Try “log Mon 4h on PROJECT” or “I worked 90 minutes on AT1 today”. Review in the app before saving.'+
         (hour === null || !req.canSubscribe ? '' :
