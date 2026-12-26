@@ -3338,6 +3338,8 @@ If the panel reports changed records, finish or cancel the open edit first. Relo
 
 ## Check worklog activity choices
 
+Open **Add time** in Day and Week for dates without assignments or internal activities. Confirm the picker explains the limited choices before typing. Clear an unmatched search and select the remaining client option by keyboard. Cancel, then switch to a week with assignments. The guidance should disappear even when a search finds no match. If choices are missing, verify the worker’s assignment dates and the activities allowed by the effective catalog. Never substitute unassigned client work for a missing assignment.
+
 At 320, 375, 768 and 1280 CSS pixels, open Week with more than one recorded activity. Check each recorded day and its hours without scrolling sideways. Confirm that editable days still offer their existing actions and that the seven daily totals and week total match after switching views. Check an approved week for read-only values.
 
 Run npm run test:work-category-journey with the disposable local PostgreSQL and Chromium test setup. Verify both permitted capture modes and the saved activity, hours and billing choice after reload. With no capture policy, confirm saved hours remain visible across the week, the detailed view is reachable and new entry and save actions are unavailable.
