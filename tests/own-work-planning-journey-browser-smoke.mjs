@@ -134,6 +134,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(currentLoad.workerId,f.ownerId);
    await plannedLoad.getByText(currentLoad.displayPercent===null
      ? (currentLoad.status==='not_applicable'?'Not applicable':'Unavailable') : currentLoad.displayPercent+'%',{exact:true}).waitFor();
+   assert.equal(await plannedLoad.locator('.status-badge').count(),currentLoad.displayPercent===null ? 0 : 1);
+   assert.equal(await plannedLoad.getByText('Daily plan',{exact:true}).count(),1);
    await p.getByRole('link',{name:'My workspace',exact:true}).click();
    await p.getByTestId('canonical-ess').waitFor();
    for(let i=0;i<20;i++)await allocate('synthetic-own-journey-page-'+String(i).padStart(2,'0'));await load();assert.equal(await own.getByRole('list',{name:'My period assignments',exact:true}).getByRole('listitem').count(),20);const next=p.waitForResponse(r=>new URL(r.url()).pathname===route);await own.getByRole('button',{name:'Next own assignments',exact:true}).click();assert.equal((await next).status(),200);await own.getByRole('button',{name:'First own period pages',exact:true}).waitFor();assert.equal(await own.getByRole('list',{name:'My period assignments',exact:true}).getByRole('listitem').count(),2);await own.getByRole('button',{name:'First own period pages',exact:true}).click();await own.getByRole('button',{name:'Next own assignments',exact:true}).waitFor();
