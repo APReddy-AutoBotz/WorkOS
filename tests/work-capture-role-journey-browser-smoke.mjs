@@ -173,6 +173,28 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    }
    await fridayCell.fill('25');
    await fridayJump.getByText('Check hours').waitFor();
+   const action=name=>worker.getByRole('button',{name,exact:true});
+   await action('Compact editor').click();
+   const compact=worker.getByRole('region',{name:'Time entries'});
+   await correction.getByText('"'+reason+'"',{exact:true}).waitFor();
+   assert.ok(await correction.evaluate(el=>Boolean(el.compareDocumentPosition(
+     document.querySelector('[aria-label="Time entries"]')) & Node.DOCUMENT_POSITION_FOLLOWING)));
+   await compact.getByText('Jump to hours in this view',{exact:true}).press('Enter');
+   const invalidJump=compact.getByRole('button',{name:/Fri .*Check hours/});
+   await invalidJump.press('Enter');
+   assert.equal(await worker.evaluate(()=>document.activeElement.value),'25');
+   assert.ok(await action('Review week').isDisabled());
+   await action('Day').click();
+   await compact.getByRole('button',{name:/^Mon .*1 entry/}).press('Enter');
+   await assertFits(true);
+   const compactMonday=compact.getByRole('button',{name:/^Mon .*Entry 1 .*Synthetic assigned role project/});
+   await compactMonday.press('Enter');
+   assert.equal(await worker.evaluate(()=>document.activeElement.value),exact);
+   assert.ok(await action('Save Draft').isDisabled(),'hidden invalid Friday blocks daily save');
+   assert.equal(workerWrites.length,beforeJump);
+   await action('Week').click();
+   await action('Detailed editor').click();
+   assert.equal(await fridayCell.inputValue(),'25');
    await monday.click();
    const monCell = worker.getByLabel('Monday hours for entry 1',{exact:true});
    assert.ok(await monCell.evaluate(el => el === document.activeElement));
@@ -212,9 +234,13 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await correction.getByRole('button').count(),0);
    assert.equal(workerWrites.length,beforeJump);
    await worker.getByLabel('Work date',{exact:true}).selectOption('2');
-   await monCell.fill('0.50000000000000001');
    await remarks(corrected,'https://example.test/evidence/corrected','TASK-ROLE-2');
    await worker.getByLabel('Capture mode',{exact:true}).selectOption('weekly');
+   await action('Compact editor').click();
+   await compact.getByRole('textbox',{name:/hours for Mon/}).fill('0.50000000000000001');
+   await action('Review week').click();
+   await worker.getByRole('dialog',{name:'Review week'}).getByText('Review week · 0.50000000000000001h').waitFor();
+   assert.equal(workerWrites.length,beforeJump);
    const second=await mutate(worker,'Submit for Approval');
    await worker.getByText('Timesheet submitted for review.',{exact:true}).waitFor();
    assert.equal(second.id,headerId);

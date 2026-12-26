@@ -1,7 +1,7 @@
-import {type ReactElement, useEffect, useRef, useState} from 'react';
+import {type ReactElement, useEffect, useId, useRef, useState} from 'react';
 import {MessageSquare, Plus, Trash2} from 'lucide-react';
 import {sumHours} from '../../shared/work-hours.mjs';
-import {captureCellHours, captureCellPresent} from '../services/workCaptureGrid';
+import {canonicalCaptureHourInput, captureCellHours, captureCellPresent} from '../services/workCaptureGrid';
 import {onDate,type Target} from '../services/workEntryPlan';
 import type {AssignedWork} from '../services/weeklyAssistant';
 import type {CategoryDay} from '../services/workCategories';
@@ -30,6 +30,7 @@ type Props = {
   rows: Row[]; drafts: Record<string,string>; projects: AssignedWork[]; catalogs: CategoryDay[];
   today: string; days: number[]; disabled: boolean; opening: boolean; total: string;
   confirmation?: {message:string; dismiss:()=>void};
+  correction?: {focusHours: (id:string) => void};
   totals: string[]; save: () => void; submit: () => void; canSave: boolean; dirty:boolean;
   details: (button: HTMLButtonElement,id:string,day:number) => void;
   remove: (id:string,day:number) => void; change: (id:string,day:number,value:string) => void;
@@ -75,6 +76,8 @@ function distinguishLines(lines: Cell[][]) {
 }
 
 export function WorklogEntries(p:Props) {
+  const grid = useId();
+  const hoursId = (line:number, day:number) => p.correction ? `${grid}-hours-${line}-${day}` : undefined;
   const [adding,setAdding] = useState<{days:number[];initial?:Target}>();
   const [review,setReview] = useState(false);
   const [removing,setRemoving] = useState<string>();
@@ -98,7 +101,7 @@ export function WorklogEntries(p:Props) {
     groups.set(key,lines);
   }
   const lines = distinguishLines([...groups.values()].flat());
-  const cell = (entry:Cell) => {
+  const cell = (entry:Cell, line:number) => {
     const {day,row,hours} = entry;
     const name = controlName(entry);
     if (p.weekDetails) return <strong className="text-heading tabular-nums [overflow-wrap:anywhere]">{hours}h</strong>;
@@ -108,7 +111,7 @@ export function WorklogEntries(p:Props) {
     const valid = row.workType !== 'Project Work' || onDate(p.projects,row.projectId,p.catalogs[day].date).length;
     const action = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border-light px-1 hover:bg-bg-secondary';
     return <div className={'flex min-w-0 flex-wrap items-center py-1 '+(daily?'gap-2':'gap-1')}>
-      <input className="entry-control w-[5rem] flex-1 px-1 text-center font-semibold tabular-nums read-only:bg-bg-secondary"
+      <input id={hoursId(line,day)} className="entry-control w-[5rem] flex-1 px-1 text-center font-semibold tabular-nums read-only:bg-bg-secondary"
         aria-label={name+' hours for '+labels[day]} inputMode="decimal" value={p.drafts[id] ?? hours} onFocus={event=>event.currentTarget.select()}
         readOnly={!p.editable || !!saved} onChange={event=>p.change(row.id,day,event.target.value)}/>
       {p.editable && <button aria-label={'Details for '+name+' on '+labels[day]} title={more || 'Edit details'}
@@ -149,10 +152,12 @@ export function WorklogEntries(p:Props) {
     {daily && <div className="@container grid grid-cols-7 divide-x divide-border-light border-b border-border-light bg-bg-secondary">
       {labels.map((label,i)=>{
         const [weekday,date] = label.split(' ');
+        const count = p.correction && p.rows.filter(row=>captureCellPresent(row,i,p.drafts)).length;
         return <button key={label} aria-pressed={i===p.days[0]} disabled={p.disabled}
           onClick={()=>p.selectDay(i)} className="flex min-w-0 flex-col border-b-2 border-transparent px-px py-3 text-center text-xs aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary-strong @[28rem]:text-sm">
           <span>{weekday} <span className="block tabular-nums @[22rem]:inline">{date}</span></span>
           <strong className="mt-1 tabular-nums [overflow-wrap:anywhere]">{p.totals[i]}h</strong>
+          {count !== undefined && <span className="mt-1 text-xs [overflow-wrap:anywhere]">{count} {count===1?'entry':'entries'}</span>}
         </button>;
       })}
     </div>}
@@ -161,11 +166,34 @@ export function WorklogEntries(p:Props) {
       {p.editable && <button className="entry-add text-primary-strong" disabled={p.invalid || p.disabled || !p.days.some(i=>p.catalogs[i].date<=p.today)}
         onClick={()=>setAdding({days:p.days})}><Plus size={16}/>Add time</button>}
     </div>
+    {p.correction && lines.length > 0 && <details className="border-t border-border-light px-4 text-sm">
+      <summary className="min-h-11 cursor-pointer py-3 font-semibold text-primary-strong">Jump to hours in this view</summary>
+      <div className="max-h-64 space-y-3 overflow-auto p-1 pb-4">
+        {lines.map((line,index)=>{
+          const context = 'Entry '+(index+1)+' · '+controlName(line[0]);
+          return <div key={index}>
+            <p className="mb-1 font-semibold text-heading [overflow-wrap:anywhere]">{context}</p>
+            <div className="flex flex-wrap gap-2">
+              {line.map(({row,day,hours})=>{
+                const value = canonicalCaptureHourInput(p.drafts[row.id+':'+day] ?? hours);
+                const id = hoursId(index,day);
+                return <button key={day} type="button" aria-controls={id} disabled={!p.editable}
+                  onClick={()=>id && p.correction?.focusHours(id)}
+                  className="min-h-11 max-w-full rounded-lg border border-border-light px-3 py-2 text-primary-strong hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary [overflow-wrap:anywhere]">
+                  {labels[day]} · {value===null?'Check hours':value+'h'}
+                  <span className="sr-only"> · {context}</span>
+                </button>;
+              })}
+            </div>
+          </div>;
+        })}
+      </div>
+    </details>}
     {!lines.length ? <p className="border-t border-border-light px-4 py-6">No time recorded for this {daily?'day':'week'}.</p> :
-      daily ? lines.map(([c])=>p.weekDetails ?
+      daily ? lines.map(([c],index)=>p.weekDetails ?
         <div key={c.row.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 border-t border-border-light p-4 [overflow-wrap:anywhere]">
           <div className="min-w-0 flex-[1_1_9rem]">{title(c)}</div>
-          {cell(c)}
+          {cell(c,index)}
           {c.row.remarks[c.day] && <p className="w-full whitespace-pre-wrap">{c.row.remarks[c.day]}</p>}
           {c.row.workReferences?.[c.day] && <p className="w-full text-xs">{c.row.workReferences[c.day]}</p>}
         </div> :
@@ -173,13 +201,13 @@ export function WorklogEntries(p:Props) {
         <div className="min-w-0 flex-[1_1_12rem]">{title(c)}</div>
         <div className="min-w-0 flex-[1_1_14rem] whitespace-pre-wrap">{c.row.remarks[c.day]}
           <span className="block text-xs">{c.row.workReferences?.[c.day]}</span></div>
-        <div className="w-48 max-w-full">{cell(c)}</div>
+        <div className="w-48 max-w-full">{cell(c,index)}</div>
       </div>) :
       <div>
         <table aria-label="Weekly entries" className="worklog-week w-full table-fixed text-left tabular-nums [overflow-wrap:anywhere]">
           <thead className="bg-bg-secondary text-xs"><tr><th className="w-48 px-4 py-3">Assignment or activity</th>
             {labels.map(label=><th className="px-1" key={label}>{label}</th>)}<th className="w-20">Total</th></tr></thead>
-          <tbody>{lines.map(line=><tr key={line[0].row.id+':'+line[0].day} className="border-t border-border-light">
+          <tbody>{lines.map((line,index)=><tr key={line[0].row.id+':'+line[0].day} className="border-t border-border-light">
             <th scope="row" className="bg-white py-3 font-normal @min-[64rem]:px-4">{title(line[0])}</th>
             {p.days.map(day=>{
               const item = line.find(c=>c.day===day);
@@ -189,7 +217,7 @@ export function WorklogEntries(p:Props) {
               const project = onDate(p.projects,row.projectId,date)[0];
               const add = p.editable && !p.invalid && date <= p.today && project;
               return <td className={item || add ? 'week-date' : 'week-date week-empty'} key={day}>
-                <span aria-hidden="true">{labels[day]}</span>{item ? cell(item) : add ?
+                <span aria-hidden="true">{labels[day]}</span>{item ? cell(item,index) : add ?
                 <button aria-label={'Add time to '+name+' on '+labels[day]}
                   className="min-h-11 w-full rounded-lg border border-dashed border-border-light hover:bg-primary-soft"
                   onClick={()=>setAdding({days:[day],initial:{type:'Project Work',projectId:project.id,label:project.name,code:project.code}})}>
