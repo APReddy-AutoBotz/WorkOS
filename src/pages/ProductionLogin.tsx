@@ -1,11 +1,12 @@
-import {hasSignInWorkspace, rememberSignInDestination} from '../services/teamsReturn';
+import {hasSignInWorkspace, rememberSignInDestination, takeRetryWorkspace} from '../services/teamsReturn';
 import {useEffect, useRef, useState} from 'react';
-import {useLocation} from 'react-router-dom';
+import {useLocation, useNavigate} from 'react-router-dom';
 import {ArrowRight, LockKeyhole, RefreshCw, ShieldCheck} from 'lucide-react';
 import {productConfig} from '../config/productConfig';
 import {resetBackendCheck} from '../services/apiClient';
 
 const start = '/api/auth/entra/start';
+const retryRedirects = new Set(['?error=access_denied', '?error=entra_start_failed', '?error=entra_callback_failed']);
 
 const retryDelays = [3000, 8000, 16000];
 const finalRetry = retryDelays.length + 1;
@@ -70,7 +71,18 @@ function ScheduleArtwork() {
 
 export function ProductionLogin({onReady}:{onReady:()=>void}) {
   const {search, state: workspace} = useLocation();
+  const navigate = useNavigate();
   const query = new URLSearchParams(search);
+  const hasError = query.has('error');
+  useEffect(() => {
+    // A server redirect skips EntraLoginComplete. Consume the one-use handoff
+    // here too. The URL never supplies a destination or a fresh deadline.
+    if (!hasError || workspace != null) return;
+    const hint = takeRetryWorkspace();
+    if (hint && retryRedirects.has(search)) {
+      navigate('/login' + search, {replace:true, state:hint});
+    }
+  }, [hasError, navigate, search, workspace]);
   const [attempt,retry] = useState(0);
   const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
   const checkNow = useRef<(() => void) | null>(null);
@@ -147,7 +159,11 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
             ? 'Sign in with your work account to continue to the requested workspace.'
             : `Use your work account to access ${productConfig.productName}.`}</p>
           {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}
-          {query.has('error') && <p className="mb-4 text-sm text-danger" role="alert">
+          {search === '?error=access_denied' ? (
+            <p className="mb-5 rounded-xl border-s-4 border-primary bg-primary-soft p-4 text-sm leading-6 text-heading" role="alert">
+              Sign-in was interrupted. Try again or ask your administrator for access.
+            </p>
+          ) : hasError && <p className="mb-4 text-sm text-danger" role="alert">
             {query.get('error') === 'entra_session_timeout'
               ? 'We couldn’t confirm your session in time. Sign in again with your work account.'
               : 'Sign-in failed. Check your work account or contact your administrator.'}
