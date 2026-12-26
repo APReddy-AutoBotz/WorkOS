@@ -27,6 +27,10 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       select $1,key,true from unnest($2::text[]) key on conflict(role_name,permission_key) do update set enabled=true
     `,[role,permissionKeys]);
   }
+  await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('Admin','employees.manage',true)
+    on conflict(role_name,permission_key) do update set enabled=true`);
+  await pool.query(`update employees set designation='Delivery Consultant',capacity_type='Advisory',
+    contract_type='Secondment' where id=$1`,[f.ownerId]);
   const {rows:[worker]}=await pool.query('select * from employees where id=$1',[f.ownerId]);
   const otherScope={...rootScope,legalEntityId:f.otherLegalEntityId};
   await pool.query(`
@@ -84,6 +88,24 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       page.setDefaultTimeout(15000);
       const responses=kind=>page.waitForResponse(r=>new URL(r.url()).pathname===getPath(kind)&&r.request().method()==='POST');
       await page.route('**/*',route=>new URL(route.request().url()).origin===fixture.url ? route.continue() : route.abort());
+      // Imported values can be absent from the current options. Do not display a different choice.
+      await page.goto(fixture.url+'/employees');
+      await page.getByPlaceholder(checks[0].search,{exact:true}).fill(worker.employee_id);
+      await page.getByTitle('Quick Edit',{exact:true}).click();
+      for (const [label,stored,alternative] of [
+        ['Designation',worker.designation,'HR Manager'],
+        ['Capacity Type',worker.capacity_type,'Delivery'],
+        ['Contract Type',worker.contract_type,'Permanent'],
+      ]) {
+        const field = page.getByLabel(label,{exact:true});
+        assert.equal(await field.inputValue(),stored);
+        assert.equal(await field.locator('option:checked').textContent(),stored);
+        await field.selectOption(alternative);
+        assert.equal(await field.inputValue(),alternative);
+        await field.selectOption(stored);
+        assert.equal(await field.locator('option').filter({hasText:stored}).count(),1);
+      }
+      await page.getByRole('button',{name:'Cancel',exact:true}).click();
       const accepted=[];
       for (const item of checks) {
         await page.goto(fixture.url+item.path);

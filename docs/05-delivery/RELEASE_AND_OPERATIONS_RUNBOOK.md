@@ -2248,6 +2248,10 @@ From migration 057c onward, login counters are shared across replicas. See Share
 Changing these settings requires application restart. Test proxy-chain resolution and NAT sign-in behavior before buyer rollout. Roll out matching limits to every replica.
 
 
+## Checking employee profile options
+
+Open an imported employee in Quick Edit. Check the designation, capacity type and contract type against the source values. Select an alternative, return to the saved option and cancel. These options do not change role assignments or catalog membership. A prior frontend can display the first option when the saved value is absent from the list. After rollback, compare imported values with the authoritative register before editing.
+
 ## Durable session rollout and recovery
 
 Apply ordered migration `057a_wos04_session_revocations.sql` before serving the new API. It appends after accepted057 and retains the later Draft migration058 number. All pre-upgrade sessions must sign in again; announce this intentional reauthentication boundary. New sign-ins keep a single unpredictable family through refresh and role switching. `API_SESSION_TTL_HOURS` remains the configured lifetime, but refresh no longer extends that lifetime indefinitely. This package does not add an audited configuration-change interface.

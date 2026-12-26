@@ -88,6 +88,10 @@ An in-app route change while the business rules form has unsaved edits, a pendin
 
 A scope switch request immediately pauses business rule editing. If the active scope stays the same, the separate financial period controls can inspect it again after clearing any open transition review. A completed switch invalidates the old administration view.
 
+### Reviewing existing employee values
+
+Quick Edit and the profile editor must show the saved designation, capacity type and contract type when the current list omits them. Keep each saved value selectable while the form is open so an editor can undo a selection. This does not add an option to another worker's profile or grant any role.
+
 ### Overlapping reporting periods
 
 Inspection explains valuation restrictions for the selected date. A weekly period must cover that date. Any covering weekly, monthly or fiscal period in Planned, Financially Locked or Closed blocks valuation. The reopening review identifies restrictions that would remain after changing only the selected period to Approval Closed. Work entry and approval decisions stay closed in that period. The preview uses inspected data and confirmed changes. It cannot authorize valuation or predict coverage for other dates.

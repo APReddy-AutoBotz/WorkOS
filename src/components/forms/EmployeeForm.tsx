@@ -68,6 +68,17 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
     return () => { mounted = false; };
   }, []);
 
+  const fieldId = React.useId();
+  // A profile may retain an imported value that is absent from the current catalog.
+  const designationOptions = Array.from(new Set([
+    ...roleDefinitions.map(role => role.name),
+    'Business Analyst + Project Manager', 'RPA Developer + Solution Architect',
+    'Support Team + Operations Executive', productConfig.terminology.regionalOwner,
+    'System Administrator', 'HR Manager', employee?.designation ?? 'Senior Consultant',
+  ].filter(Boolean)));
+  const capacityOptions = Array.from(new Set(['Delivery', 'Governance', 'Shared', 'NonDelivery', employee?.capacityType].filter(Boolean)));
+  const contractOptions = Array.from(new Set(['Permanent', 'Contractor', 'FixedTerm', 'Intern', employee?.contractType].filter(Boolean)));
+
   const departmentOptions = Array.from(new Set([
     ...departments.map(item => item.name),
     formData.department || '',
@@ -182,19 +193,13 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
               />
             </div>
             <div className="space-y-2">
-              <label className="text-xs font-bold text-heading uppercase tracking-wider">Designation</label>
-              <select
+              <label htmlFor={fieldId + "-designation"} className="text-xs font-bold text-heading uppercase tracking-wider">Designation</label>
+              <select id={fieldId + "-designation"}
                 value={formData.designation}
                 onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
                 className="w-full bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all cursor-pointer shadow-sm"
               >
-                {roleDefinitions.map(role => <option key={role.id}>{role.name}</option>)}
-                <option>Business Analyst + Project Manager</option>
-                <option>RPA Developer + Solution Architect</option>
-                <option>Support Team + Operations Executive</option>
-                <option>{`${productConfig.terminology.regionalOwner}`}</option>
-                <option>System Administrator</option>
-                <option>HR Manager</option>
+                {designationOptions.map(value => <option key={value} value={value}>{value}</option>)}
               </select>
             </div>
           </div>
@@ -350,29 +355,23 @@ export const EmployeeForm = ({ employee, onClose, onSave }: { employee?: Employe
               />
             </div>
             <div className="space-y-2">
-              <label className="text-xs font-bold text-heading uppercase tracking-wider">Capacity Type</label>
-              <select
+              <label htmlFor={fieldId + "-capacity"} className="text-xs font-bold text-heading uppercase tracking-wider">Capacity Type</label>
+              <select id={fieldId + "-capacity"}
                 value={formData.capacityType || 'Delivery'}
                 onChange={(e) => setFormData({ ...formData, capacityType: e.target.value })}
                 className="w-full bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all cursor-pointer shadow-sm"
               >
-                <option>Delivery</option>
-                <option>Governance</option>
-                <option>Shared</option>
-                <option>NonDelivery</option>
+                {capacityOptions.map(value => <option key={value} value={value}>{value}</option>)}
               </select>
             </div>
             <div className="space-y-2">
-              <label className="text-xs font-bold text-heading uppercase tracking-wider">Contract Type</label>
-              <select
+              <label htmlFor={fieldId + "-contract"} className="text-xs font-bold text-heading uppercase tracking-wider">Contract Type</label>
+              <select id={fieldId + "-contract"}
                 value={formData.contractType || 'Permanent'}
                 onChange={(e) => setFormData({ ...formData, contractType: e.target.value })}
                 className="w-full bg-white border border-border-light rounded-xl px-4 py-2.5 text-xs focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all cursor-pointer shadow-sm"
               >
-                <option>Permanent</option>
-                <option>Contractor</option>
-                <option>FixedTerm</option>
-                <option>Intern</option>
+                {contractOptions.map(value => <option key={value} value={value}>{value}</option>)}
               </select>
             </div>
             <div className="space-y-2">

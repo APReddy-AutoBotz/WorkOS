@@ -242,6 +242,8 @@ WOS-01, WOS-CORE-007, WOS-GOV-005 and WOS-OPS-007/009. [Historical verifier](../
 
 ## Onboarding CSV examples
 
+WOS-WKF-001 and WOS-NFR-UX-001/005. The [register browser test](../../tests/operational-register-export-browser-smoke.mjs) opens an imported designation, capacity type and contract type, changes the choices and restores them. [Profile checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#checking-employee-profile-options)
+
 WOS-CORE-007, WOS-ORG-010 and WOS-OPS-008/009. The [template check](../../tests/import-template-smoke.mjs) validates all five sample layouts and keeps credentials, external identity bindings and elevated roles out of employee examples. [Handover procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-the-onboarding-csv-examples).
 
 ## Organization profile focus
