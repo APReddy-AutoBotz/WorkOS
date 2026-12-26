@@ -32,6 +32,10 @@ When the server rejects a stale week with `WORK_CAPTURE_WRITE_CONFLICT` (409), t
 
 During a save of edited work, keep in-app discard unavailable. If the save needs reconciliation, explain how to check the stored version before retrying. Session invalidation and scope changes clear the editor and any confirmation. Never write private work entries to browser storage for navigation recovery.
 
+## Entry settings changed
+
+On HTTP 409 with `WORK_CAPTURE_MODE_CONFLICT`, tell the worker that the save failed and offer **Reload work** once. A new settings version can invalidate a save even when the chosen view is still enabled. Keep writes disabled and protect local edits on reload, navigation and browser exit. Cancelling a discard keeps the edits in the current session. Explicit discard loads the saved week under the latest settings. Do not open the week-version comparison or treat an uncertain result as a confirmed refusal.
+
 ## Opening a week
 
 Daily and weekly entry require both the current worker’s week and the applicable activity choices. If these reads remain incomplete after 12 seconds, cancel the outstanding requests, announce the delay and keep editing disabled. **Reload work** starts a fresh check in the current scope. Ignore late results from earlier loads. The deadline applies only to opening the editor. Never retry a save or submission automatically.

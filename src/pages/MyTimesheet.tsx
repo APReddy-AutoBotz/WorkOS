@@ -166,7 +166,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
     return()=>{mounted.current=false;++generation.current;window.removeEventListener('workos:organization-scope-switch-requested',changed);window.removeEventListener('workos:organization-scope-changed',changed);window.removeEventListener('storage',check);window.removeEventListener('focus',check);};
   },[]);
   const [assignedProjects, setAssignedProjects] = useState<AssignedWork[]>([]);
-  const [lastNotice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; writeConflict?: boolean; routingRefused?: boolean } | null>(null);
+  const [lastNotice, setNotice] = useState<{ type: 'success' | 'warning' | 'danger'; message: string; conflict?: 'week' | 'mode'; routingRefused?: boolean } | null>(null);
   // Only the exact rows acknowledged by this save can carry its confirmation.
   // Invalid hour text lives outside the rows and must also retire that feedback.
   const draftSaved = lastNotice?.type === 'success' && status === 'Draft';
@@ -174,7 +174,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const notice = draftSaved && (!confirmedDraft || !detailed) ? null : lastNotice;
   const noticeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (notice?.routingRefused) noticeRef.current?.scrollIntoView({block:'nearest'});
+    if (notice?.routingRefused || notice?.conflict === 'mode') noticeRef.current?.scrollIntoView({block:'nearest'});
   }, [notice]);
 
   const [rejectionNote, setRejectionNote] = useState<string | undefined>(undefined);
@@ -415,9 +415,16 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       }
       const rejected=error instanceof ApiClientError&&([400,422].includes(error.status)||(error.status===409&&error.code?.startsWith('WORK_SOURCE_')));
       if(!rejected)setLoaded(false);
+      if (error instanceof ApiClientError && error.status === 409 && error.code === 'WORK_CAPTURE_MODE_CONFLICT') {
+        setNotice({
+          type: 'warning', conflict: 'mode',
+          message: 'Your changes were not saved. Choose Reload work to use the current settings.',
+        });
+        return;
+      }
       if (error instanceof ApiClientError && error.status === 409 && error.code === 'WORK_CAPTURE_WRITE_CONFLICT') {
         setNotice({
-          type: 'warning', writeConflict: true,
+          type: 'warning', conflict: 'week',
           message: 'Work changed since it was loaded. Your changes were not saved. Review your local entries before you reload the latest week.',
         });
         return;
@@ -662,7 +669,8 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const weekOpen = getWeekEnding(currentWeek) > serverDate;
   // A version conflict leaves the tab's draft available for review only.
   // Uncertain saves and access failures must never open this view.
-  const reviewConflict = Boolean(!loaded && notice?.writeConflict && !readOnlyWeek &&
+  const modeConflict = !loaded && notice?.conflict === 'mode';
+  const reviewConflict = Boolean(!loaded && notice?.conflict === 'week' && !readOnlyWeek &&
     loadedOwner && loadedContext.current === loadedOwner && !blocked.current && isWorkCaptureContextCurrent(loadedOwner));
   const showAssuranceFirst = status !== 'Draft' || Boolean(workAssurance || duplicateEntryCheck?.groups.length);
   const assurancePanel = loaded && (detailed || showAssuranceFirst) && <WorkSubmissionAssurance assurance={workAssurance} status={status} entryCheck={duplicateEntryCheck} />;
@@ -685,7 +693,10 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         <p className="font-medium tabular-nums">{weekLabel}</p>
         {saving ? <p>Saving work. Stay on this week until the save finishes, then check the result.</p> : <>
           <p>Leaving will discard local changes for all seven days, including days hidden from view.</p>
-          {!loaded && <p className="rounded-lg bg-amber-50 p-3 text-amber-950">The last save needs review. Check the saved version before trying again.</p>}
+          {!loaded && <p className="rounded-lg bg-amber-50 p-3 text-amber-950">
+            {modeConflict ? 'Time entry settings changed. Your changes were not saved.' :
+              'The last save needs review. Check the saved version before trying again.'}
+          </p>}
         </>}
       </WorkspaceDepartureReview>
       {departure !== null && (
@@ -693,7 +704,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           weekLabel={weekLabel}
           destination={departure === 0 ? null : getWeekEnding(shiftDate(currentWeek, departure))}
           needsReload={!loaded}
-          writeConflict={reviewConflict}
+          conflict={reviewConflict ? 'week' : modeConflict ? 'mode' : undefined}
           onStay={() => setDeparture(null)}
           onDiscard={() => requestNavigation(departure, true)}
         />
@@ -832,7 +843,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       {notice && !reviewConflict && (
         <div ref={noticeRef} role={notice.type === 'success' ? 'status' : 'alert'}>
           <NoticeBanner type={notice.type}
-            title={termTitle('worklog')}
+            title={modeConflict ? 'Time entry settings changed' : termTitle('worklog')}
             message={notice.message}
             onClose={loaded ? () => setNotice(null) : undefined} />
         </div>

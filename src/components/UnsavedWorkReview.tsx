@@ -5,12 +5,12 @@ type UnsavedWorkReviewProps = {
   weekLabel: string;
   destination: string | null;
   needsReload: boolean;
-  writeConflict: boolean;
+  conflict?: 'week' | 'mode';
   onStay: () => void;
   onDiscard: () => void;
 };
 
-export function UnsavedWorkReview({ weekLabel, destination, needsReload, writeConflict, onStay, onDiscard }: UnsavedWorkReviewProps) {
+export function UnsavedWorkReview({ weekLabel, destination, needsReload, conflict, onStay, onDiscard }: UnsavedWorkReviewProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -41,7 +41,8 @@ export function UnsavedWorkReview({ weekLabel, destination, needsReload, writeCo
               {destination ? `Switching to the week ending ${destination}` : 'Reloading this week'} will
               discard local changes for all seven days, including days hidden from view.
             </p>
-            {writeConflict ? <p>Your changes were not saved. The newer saved week will stay intact.</p> :
+            {conflict === 'mode' ? <p>Time entry settings changed. Your changes were not saved.</p> :
+              conflict === 'week' ? <p>Your changes were not saved. The newer saved week will stay intact.</p> :
               needsReload && <p>We couldn’t confirm your last save. Reload to check the saved version.</p>}
           </div>
         </div>
