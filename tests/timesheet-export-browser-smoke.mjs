@@ -456,7 +456,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await otherReview.keyboard.press('Enter');
    await otherReview.getByRole('region',{name:'Approval queue',exact:true}).waitFor();
    assert.equal(await otherReview.locator('tbody tr').filter({hasText:today}).count(),0);
-   await otherReview.getByLabel('Status',{exact:true}).selectOption('All');
+   await otherReview.getByRole('combobox',{name:'Status',exact:true}).selectOption('All');
    await otherReview.locator('tbody tr').filter({hasText:today}).getByText('Rejected',{exact:true}).waitFor();
    assert.deepEqual((await priorDecisions()).rows,afterRejection);
    await otherReview.close();
