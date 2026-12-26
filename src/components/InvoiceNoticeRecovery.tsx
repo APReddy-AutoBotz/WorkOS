@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CircleCheck, RefreshCw } from 'lucide-react';
-import { z } from 'zod';
+import * as z from 'zod';
 import { ApiClientError } from '../services/apiClient';
 import {
   captureRateContext,

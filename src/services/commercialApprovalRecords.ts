@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 import {api} from './apiClient';
 import {assertCommercialDraftingContext,type CommercialDraftingContext} from './commercialDrafting';
 import {commercialReviewNextBefore,commercialReviewPageQuery,commercialStageDeadline} from './commercialReviewTiming';

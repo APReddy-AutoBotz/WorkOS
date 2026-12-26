@@ -1,6 +1,6 @@
 import {correctionEvidence,fixedFeeLine,retainerInvoiceEvidence,serviceUnitInvoiceEvidence,servicePeriodInvoiceEvidence} from './invoiceDrafts';
 import { milestoneInvoiceEvidence, milestoneEvidenceMatches } from './milestoneInvoiceContracts';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   validInvoiceBatchApprovalPolicy,
   invoiceBatchApprovalState,

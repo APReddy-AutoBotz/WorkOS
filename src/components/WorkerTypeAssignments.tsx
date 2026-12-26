@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {z} from 'zod';
+import * as z from 'zod';
 import {api,ApiClientError} from '../services/apiClient';
 import {captureDirectoryContext,isDirectoryContextCurrent} from '../services/workforceDirectory';
 

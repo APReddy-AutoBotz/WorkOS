@@ -43,4 +43,4 @@ export const createCanonicalDelegationClient=(request:Transport)=>{
   revoke:async(d:CanonicalDelegation,reason:string,requestId:string,c:WorkApprovalContext|null)=>{if(!approvalText(reason.trim(),1000)||!approvalUuid(requestId))return fail();const r=await request('POST','/delegations/'+d.id+'/revoke',ctx(c),{reason:reason.trim(),requestId}),v=decodeCanonicalDelegation(r.delegation);if(typeof r.replayed!=='boolean'||v.id!==d.id||v.delegatorUserId!==r.actorUserId||canonical(v.definition)!==canonical(d.definition)||v.revokedAt===null||v.revocation?.requestId!==requestId||v.revocation?.reason!==reason.trim()||v.revocation?.activeRole!==c!.activeRole)return fail();return{delegation:v,replayed:r.replayed};}
  };
 };
-import {z} from 'zod';
+import * as z from 'zod';
