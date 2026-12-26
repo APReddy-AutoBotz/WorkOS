@@ -13,6 +13,7 @@ Install the approved app in personal scope. Open a private chat and send one mes
 | `How many hours do I have left today?` | Your unallocated daily capacity after existing assignments. |
 | `Can I take on 2.5 hours tomorrow?` or `What if I add two hours today?` | See whether the additional hours fit, your projected planned load and any shortfall. This question never books time. |
 | `what’s pending?` | Current Friday-ending week status, saved hours and number of returned weeks. |
+| `my daily check` or `What needs my attention today?` | Preview both optional checks now and see which ones are on. Your preferences and next scheduled check stay unchanged. |
 | `log Mon 4h on AT1 #AT-42` or `log Tue 2h internal` | A link to review one line for the current week. Open within 15 minutes. Check the day, choose required categories and complete evidence. Add to the editor, then save or submit explicitly. |
 | `follow ups on` or `follow ups off` | Change the optional reminder for unfinished work. |
 | `alerts on` or `alerts off` | Change the optional planned utilization warnings. |
@@ -65,6 +66,16 @@ $package = @{
 ```
 
 ## Daily operation and limits
+
+### Previewing both checks
+
+A verified employee can send `my daily check` even before opting in or after sending `stop`. The reply shows what both checks would find now, including a link to the highest-priority unfinished week if one qualifies. It also shows which checks are currently enabled for the same account binding. Only enabled checks can send scheduled messages. The preview is available when the daily hour is configured, Notifications is released and the worker has `notifications.view`.
+
+If today's capacity is unknown or zero, the reply explains why checks are suppressed. If only tomorrow lacks usable data, the reply identifies that date separately. A quiet preview covers these optional checks only. It makes no claim about other obligations, protected notices or approvals.
+
+A preview uses a normal inbound `actions` receipt. It never saves a conversation destination, changes subscriptions, claims a scheduled delivery or affects mandatory notices. It reuses the daily rules in the current request without a model, new job or additional provider. To verify, ask before opting in, then after enabling a single option, and again after `stop`. Confirm that the daily receipt count, stored destination, last check date and preference audit do not change when previewing. Revert the preview change and optional menu update to remove it. No migration is required.
+
+### Scheduled delivery
 
 Every minute while enabled the API purges expired previews. With a configured hour, it selects at most 30 due subscriptions per pass. Row locks coordinate replicas. Each worker is checked at most once per UTC day. New subscriptions and changes after a completed check take effect at the next check. Choose an early enough hour to handle the enrolled population. A missed day is skipped. There is no historical catch-up flood.
 
