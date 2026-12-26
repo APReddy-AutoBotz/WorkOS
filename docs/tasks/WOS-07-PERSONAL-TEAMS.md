@@ -11,6 +11,8 @@ Install the approved app in personal scope. Open a private chat and send one mes
 | `my utilization`, `Explain my utilization` or `How is my utilisation calculated?` | See the dates, approved hours, hours included or excluded by category, any hours awaiting verification and eligible capacity for the latest completed approved week. |
 | `my plan today` or `my plan tomorrow` | UTC date, planned and eligible hours, planned percentage and the exact hours remaining or over capacity. |
 | `How many hours do I have left today?` | Your unallocated daily capacity after existing assignments. |
+| `When can I fit six hours this week?` | The earliest date with enough room, a possible split across days or the exact shortfall through Friday. |
+| `Show my capacity over the next seven days` | The dates with remaining hours, starting today. |
 | `Can I take on 2.5 hours tomorrow?` or `What if I add two hours today?` | See whether the additional hours fit, your projected planned load and any shortfall. This question never books time. |
 | `what’s pending?` | Current Friday-ending week status, saved hours and number of returned weeks. |
 | `my daily check` or `What needs my attention today?` | Preview both optional checks now and see which ones are on. Your preferences and next scheduled check stay unchanged. |
@@ -45,6 +47,16 @@ A Teams link may open when the editor is showing another day. Use **Show** follo
 The button appears only for an unedited Teams line when daily entry is enabled. If only the detailed weekly grid is enabled, it shows Monday to Friday. For weekend work, ask your administrator about daily entry. Keep the work on its original date. If the link has expired or access has changed, the editor clears the suggestion.
 
 To verify with a test account, send `log Sat 1.5h internal` in the current work week. In the detailed weekly grid use the keyboard to open Saturday. Verify the date and unchanged hours, then check that a disabled daily mode, an edited line and an expired link cannot open a fresh suggestion through that shortcut. No work should be saved. Roll back by restoring the previous web build. The previous date picker, server rules, preview links and stored records remain compatible.
+
+### Finding room across days
+
+Ask `When can I fit 6 hours this week?` for today through the current Friday in UTC. On Friday this covers today only. Use `When can I fit 6 hours in the next 7 days?` to include today and the following six dates, even across a work-week boundary. For a list of dates with room, ask `my capacity this week`.
+
+The assistant looks for the earliest day with enough unused capacity. If no single day fits, it shows how to distribute the work in date order, assuming it can be split. For example, 2 hours left today and 4 tomorrow can cover a 6-hour request. If the two dates offer only 5 hours combined and every other date is full, the reply reports a 1-hour shortfall.
+
+A day already above capacity contributes no spare hours. Leave, holidays and other zero-capacity dates cannot take new work. The answer uses whole-day totals, including today's full plan. It cannot tell when meetings end or whether you have a continuous block of time. Check your calendar before committing. No assignment, time entry or calendar event is created.
+
+If any required input is unavailable, including a project outside your view, the assistant withholds the comparison for the entire range. Try a single known date or ask your administrator to check coverage. It never names a restricted project or gives a leave reason.
 
 ### Checking an extra request
 
@@ -120,6 +132,12 @@ The digest selects one unfinished week in the last 35 days, including today. It 
 Compare `my utilization` and `Explain my utilization` with the same employee's approved week in the workspace. Verify a week with excluded hours and one with missing category and capacity records. Confirm no percentage appears for the incomplete week. A request for another employee or a particular month should return help. A revoked link should deliver nothing. A repeated activity must yield just one accepted `actual` receipt. No approval, export, subscription or entry should change.
 
 The explanation uses the existing employee query, permissions and receipt. It requires no new model, grant, setting or migration. Existing installations can type either question. To roll back, restore the previous API and web build and the previous menu if updated. The saved work stays unchanged.
+
+### Verify and roll back date suggestions
+
+Compare `my capacity this week` with the employee's known daily plan using an approved synthetic account. Check an exact fit and an amount just above it. Include a fixed-hours assignment extending beyond the last requested day, a day of full leave and a restricted assignment. Verify that only the current account's inbound plan receipt is created. Replay the same activity and confirm no second reply. Subscriptions, scheduling, approvals and time records must remain unchanged.
+
+To withdraw this feature, restore the prior API build and optional command menu. Existing personal installations can type the questions directly. No new credential, permission, model, schedule or migration is needed.
 
 ### Rehearse and roll back capacity answers
 

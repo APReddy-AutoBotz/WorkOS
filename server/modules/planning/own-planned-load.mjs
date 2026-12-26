@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {actualPercent} from '../../../shared/actual-work.mjs';
+import {capacityDateCount,shiftCapacityDate,validCapacityRange} from '../../../shared/worker-capacity.mjs';
 import {resolveActualOwnWorker} from './actual-work-service.mjs';
 import {calculatePlannedLoad,loadScopedPlannedInputs} from './native-forecast-service.mjs';
 import {calculateScopedCapacity} from './worker-capacity-service.mjs';
@@ -31,21 +32,40 @@ export const createOwnPlannedLoadHandler=({pool,buildEmployeeScopeWhere,buildPro
   }
 };
 
-export async function readDailyLoad(client,req,workerId,date,{buildEmployeeScopeWhere,buildProjectScopeWhere}) {
+// One scoped planning read for the entire question. The native calculation may
+// read beyond these dates to distribute a fixed-hours assignment over its full term.
+export async function readPlannedDays(client,req,workerId,startsOn,endsOn,{buildEmployeeScopeWhere,buildProjectScopeWhere}) {
+  if (!validCapacityRange(startsOn,endsOn) || capacityDateCount(startsOn,endsOn)>7)
+    throw new RangeError('Choose up to seven consecutive dates.');
   const {rows,projects,sourceReason}=await loadScopedPlannedInputs(
-    client,req,workerId,date,date,buildProjectScopeWhere,{activeOnly:true});
-  let result={status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null};
-  if(!sourceReason){
-    const states=new Map(projects.loaded.map(source=>[source.project.id,source]));
-    const {periodLoad:{plannedHours,eligibleHours}}=await calculatePlannedLoad(rows,
-      {startsOn:date,endsOn:date,sourceReason:null,points:[]},states,
-      (from,to)=>calculateScopedCapacity(client,req,workerId,from,to,buildEmployeeScopeWhere));
-    if(plannedHours!==null && eligibleHours!==null){
-      const percentage=actualPercent(plannedHours,eligibleHours);
-      result={status:percentage?'available':'not_applicable',plannedHours,eligibleHours,
-        displayPercent:percentage?.displayPercent??null};
-    }
-  }
+    client,req,workerId,startsOn,endsOn,buildProjectScopeWhere,{activeOnly:true});
+  if (sourceReason) return null;
 
-  return result;
+  const points=Array.from({length:capacityDateCount(startsOn,endsOn)},(_,i)=>({date:shiftCapacityDate(startsOn,i)}));
+  const states=new Map(projects.loaded.map(source=>[source.project.id,source]));
+  const eligible=new Map();
+  const {plannedHours,periodLoad}=await calculatePlannedLoad(rows,{startsOn,endsOn,sourceReason,points},states,
+    async (from,to)=>{
+      const capacity=await calculateScopedCapacity(client,req,workerId,from,to,buildEmployeeScopeWhere);
+      for (const day of capacity.result.days) {
+        if (day.date>=startsOn && day.date<=endsOn && day.status==='available')
+          eligible.set(day.date,day.eligibleHoursExact);
+      }
+      return capacity;
+    });
+  // Never compare dates using partial project coverage or incomplete capacity.
+  if (periodLoad.plannedHours===null || periodLoad.eligibleHours===null ||
+      points.some(({date})=>eligible.get(date)==null)) return null;
+  return points.map(({date},i)=>({
+    date,eligibleHours:eligible.get(date),plannedHours:eligible.get(date)==='0' ? '0' : plannedHours[i],
+  }));
+}
+
+export async function readDailyLoad(client,req,workerId,date,options) {
+  const days=await readPlannedDays(client,req,workerId,date,date,options);
+  if (!days) return {status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null};
+  const [{plannedHours,eligibleHours}]=days;
+  const percentage=actualPercent(plannedHours,eligibleHours);
+  return {status:percentage?'available':'not_applicable',plannedHours,eligibleHours,
+    displayPercent:percentage?.displayPercent??null};
 }
