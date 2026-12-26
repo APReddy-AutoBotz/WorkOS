@@ -212,6 +212,12 @@ If a save is refused or the result is uncertain, follow the displayed recovery i
 
 To roll back the UI, revert and rebuild the frontend. No schema or permission changes are involved. To restore previously enabled views, an authorized operator can append the prior selection. Preserve the history. An installation with no prior version cannot return to that state through the editor.
 
+### Entry settings changed during a save
+
+If **Time entry settings changed** appears, the server refused the update. Choose **Reload work** to read the latest settings. If prompted, **Stay on this week** cancels the discard. **Discard and reload** replaces local edits across all seven days. Check the saved hours before entering any missing work.
+
+In a disposable entity, edit the same draft in Day and Week. Enable only Week from another session. Verify both saves are refused, each alert gives one reload instruction, and cancelling leaves the exit warning active. Discard and reload each tab. Confirm the original hours, only Week available and no automatic retry. Reverting the frontend restores the previous wording without changing the policy or the saved hours.
+
 ### Two tabs editing the same week
 
 If **Saved week changed** appears, the server rejected that save. Check the hours, notes, references and billing selections in the local week. Choose **Reload work** and then **Stay on this week** to keep reviewing. **Discard and reload** replaces local edits for the entire week with the latest server version. Check which entries are already present before re-entering any missing work. No entries are merged or retried automatically.
