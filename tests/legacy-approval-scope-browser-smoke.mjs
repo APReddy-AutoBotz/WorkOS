@@ -3,10 +3,10 @@ import {fileURLToPath} from 'node:url';
 import {startFixtureServer} from './support/compiled-fixture-server.mjs';
 import {chromium} from 'playwright';
 import {withCommercialDatabase,migrateCommercialDatabase,withCommercialApi,commercialFixture as f} from './support/commercial-drafting-test.mjs';
-import {seedCapacity} from './support/worker-capacity-test.mjs';
+import {insertLegacyCapacityLeave,seedCapacity} from './support/worker-capacity-test.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 await withCommercialDatabase(async({pool,databaseUrl})=>{
- await migrateCommercialDatabase(pool);const {identities:ids}=await seedCapacity(pool);
+ await migrateCommercialDatabase(pool);const {identities:ids,monday}=await seedCapacity(pool);
  const recipient='synthetic-browser-delegate';
  await pool.query(`insert into employees(id,employee_id,name,email,designation,department,country,primary_country_director_id,status,organization_id,legal_entity_id)
  values($1,$1,'Synthetic browser delegate','browser-delegate@example.test','Lead','Delivery','US','director-commercial','Active','org-default','legal-default')`,[recipient]);
@@ -273,6 +273,9 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
      if (module === 'entra') healthStatus = 403;
      await page.getByRole('link',{name:link,exact:true}).click();
      await page.getByRole('heading',{name:heading,level:1,exact:true}).waitFor();
+     if (module === 'leave') {
+       await verifyInboxLeaveAccess({pool,request,browser,origin,token:tokenFor(identity),identity,monday});
+     }
      if (module === 'entra') {
        await expectUnavailable('Identity Provider Links','Access to integration health could not be confirmed.');
        await retryHealth();
@@ -292,10 +295,67 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await page.getByRole('link',{name:'Allocation Control',exact:true}).first().click();
    await page.waitForURL('**/allocations');
    await page.getByRole('heading',{name:'Allocation Control',level:1}).waitFor();
-   await page.goto(origin+'/approvals');
+   const disabledReads=[];
+   page.on('request',r=>{if(new URL(r.url()).pathname==='/api/leave/requests') disabledReads.push(r.method());});
+   await page.goto(origin+'/approvals',{waitUntil:'networkidle'});
    await page.getByLabel('Delegator',{exact:true}).waitFor();
+   const disabledRow=page.getByRole('row').filter({hasText:'LeaveRequest'});
+   await disabledRow.waitFor();
+   assert.deepEqual(disabledReads,[]);
+   assert.equal(await disabledRow.getByText(monday+' to '+monday,{exact:true}).isVisible(),false);
+   assert.equal(await disabledRow.getByRole('button').count(),0);
    console.log('Teams and Entra recover from unavailable health, denied health access and independent event history failures.');
    console.log('Real approval workspace: invalid participant role displays server refusal with zero writes; corrected delegation saves once and displays acknowledgement.');
   }finally{await browser?.close();await fixtureServer.close();}
  });
 });
+
+async function verifyInboxLeaveAccess({pool,request,browser,origin,token,identity,monday}) {
+ const id='synthetic-inbox-leave';
+ await insertLegacyCapacityLeave(pool,id,monday,monday,1,'Submitted');
+ await pool.query(`insert into approval_records(id,entity_type,entity_id,subject_employee_id,requester_name,status)
+   values('synthetic-inbox-record','LeaveRequest',$1,$2,'Synthetic requester','Pending')`,[id,f.ownerId]);
+ for(const [read,approve] of [[false,false],[true,false],[false,true],[true,true]]) {
+   await pool.query(`update role_permissions set enabled=case permission_key when 'leave.self_service' then $1::boolean else $2::boolean end
+     where role_name='Admin' and permission_key in ('leave.self_service','leave.approve')`,[read,approve]);
+   const me=await request('/api/auth/me');
+   assert.equal(me.status,200);
+   const {permissions}=me.body;
+   assert.equal(permissions.includes('leave.self_service'),read);
+   assert.equal(permissions.includes('leave.approve'),approve);
+   const details=await request('/api/leave/requests');
+   assert.equal(details.status,read?200:403);
+   if(read)assert.ok(details.body.some(item=>item.id===id && item.start_date===monday && item.end_date===monday));
+   const inbox=await browser.newPage();
+   try {
+     await inbox.addInitScript(({token,user,scope})=>{
+       sessionStorage.setItem('workos_session',JSON.stringify(user));
+       sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));
+       sessionStorage.setItem('workos_api_token',token);
+     },{token,user:{id:identity.id,userName:identity.username,name:'Synthetic administrator',role:identity.role,permissionRole:identity.role,permissions},
+       scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}});
+     const reads=[],writes=[],refreshes=[];
+     inbox.on('request',r=>{
+       const path=new URL(r.url()).pathname;
+       if(path==='/api/approval-delegations') refreshes.push(r.method());
+       if(path==='/api/leave/requests') reads.push(r.method());
+       if(path.includes('/approvals/') && r.method()==='PATCH') writes.push(path);
+     });
+     await inbox.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+     // Navigate after release settings load so every refresh uses the enabled Leave module.
+     await inbox.goto(origin+'/admin/module-releases',{waitUntil:'networkidle',timeout:60000});
+     await inbox.getByRole('link',{name:'Approvals Inbox',exact:true}).first().click();
+     await inbox.waitForURL('**/approvals');
+     await inbox.waitForLoadState('networkidle');
+     const row=inbox.getByRole('row').filter({hasText:'LeaveRequest'});
+     await row.waitFor();
+     // The development fixture runs React StrictMode. Check one read per refresh, including remounts.
+     assert.ok(refreshes.length>0 && refreshes.every(method=>method==='GET'));
+     assert.deepEqual(reads,read?refreshes:[]);
+     assert.equal(await row.getByText(monday+' to '+monday,{exact:true}).isVisible(),read,await row.innerText());
+     for(const action of ['Approve','Reject'])assert.equal(await row.getByTitle(action,{exact:true}).count(),approve?1:0);
+     assert.deepEqual(writes,[]);
+   }finally{await inbox.close();}
+ }
+ console.log('Approval inbox verified all four leave read and decision permission combinations without a decision write.');
+}

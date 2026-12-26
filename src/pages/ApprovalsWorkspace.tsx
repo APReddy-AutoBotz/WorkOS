@@ -15,6 +15,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { allocationService, approvalService, employeeService, leaveService, projectService } from '../services/api';
+import { hasPermission } from '../services/permissions';
 import { authService } from '../services/authService';
 import { filterEmployeesByOrgVisibility } from '../services/orgChart';
 import type { Allocation, ApprovalDelegation, ApprovalRecord, Employee, LeaveRequest, Project } from '../types';
@@ -38,10 +39,12 @@ const ApprovalTable = ({
   rows,
   onDecide,
   leaveRequestsById,
+  canDecideLeave = false,
 }: {
   title: string;
   rows: ApprovalRecord[];
   onDecide?: (record: ApprovalRecord, status: 'Approved' | 'Rejected') => void;
+  canDecideLeave?: boolean;
   leaveRequestsById?: Map<string, LeaveRequest>;
 }) => (
   <Card title={title}>
@@ -83,7 +86,7 @@ const ApprovalTable = ({
               </td>
               {onDecide && (
                 <td className="py-3 text-right">
-                  {record.status === 'Pending' && (record.entityType !== 'LeaveRequest' || isEnterpriseFeatureEnabled('leave')) && !leaveRequest?.approvalInstanceId && (
+                  {record.status === 'Pending' && (record.entityType !== 'LeaveRequest' || canDecideLeave) && !leaveRequest?.approvalInstanceId && (
                     <div className="flex justify-end gap-2">
                       <button className="rounded-lg border border-green-200 bg-green-50 p-2 text-green-700" title="Approve" onClick={() => onDecide(record, 'Approved')}>
                         <CheckCircle2 size={16} />
@@ -109,6 +112,9 @@ const ApprovalTable = ({
 
 export const ApprovalsWorkspace = () => {
   const user = authService.getCurrentUser();
+  const leaveEnabled = isEnterpriseFeatureEnabled('leave');
+  const canReadLeave = leaveEnabled && hasPermission(user, 'leave.self_service');
+  const canDecideLeave = leaveEnabled && hasPermission(user, 'leave.approve');
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
   const [delegations, setDelegations] = useState<ApprovalDelegation[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -137,7 +143,7 @@ export const ApprovalsWorkspace = () => {
       employeeService.getAll(),
       allocationService.getAll(),
       projectService.getAll(),
-      isEnterpriseFeatureEnabled('leave') ? leaveService.getRequests().catch(() => []) : Promise.resolve([]),
+      canReadLeave ? leaveService.getRequests().catch(() => []) : Promise.resolve([]),
     ]);
     setApprovals(approvalRows);
     setDelegations(delegationRows);
@@ -188,7 +194,7 @@ export const ApprovalsWorkspace = () => {
 
   const pending = useMemo(() => visibleApprovals.filter(record => record.status === 'Pending'), [visibleApprovals]);
   const history = useMemo(() => visibleApprovals.filter(record => record.status !== 'Pending'), [visibleApprovals]);
-  const leaveRequestsById = useMemo(() => new Map(leaveRequests.map(request => [request.id, request])), [leaveRequests]);
+  const leaveRequestsById = useMemo(() => new Map((canReadLeave ? leaveRequests : []).map(request => [request.id, request])), [canReadLeave, leaveRequests]);
   const overdueCount = useMemo(() => {
     const now = Date.now();
     return pending.filter(record => record.dueAt && new Date(record.dueAt).getTime() < now).length;
@@ -263,7 +269,7 @@ export const ApprovalsWorkspace = () => {
             <Metric label="Avg Age" value={`${averageAgeHours}h`} sub="Pending approval age" icon={History} />
             <Metric label="Delegations" value={visibleDelegations.filter(item => item.status === 'Active').length} sub="Active delegation rows" icon={CheckCircle2} />
           </div>
-          <ApprovalTable title="Approval Inbox" rows={pending} onDecide={decide} leaveRequestsById={leaveRequestsById} />
+          <ApprovalTable title="Approval Inbox" rows={pending} onDecide={decide} canDecideLeave={canDecideLeave} leaveRequestsById={leaveRequestsById} />
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.2fr_0.8fr]">
             <ApprovalTable title="Approval History" rows={history.slice(0, 20)} leaveRequestsById={leaveRequestsById} />
             <Card title="Approval Delegations">
@@ -318,7 +324,7 @@ export const ApprovalsWorkspace = () => {
       <ReviewedApprovalBatch/>
       <MaterialAssignmentApprovals/>
       <AssignmentCreationApprovals/>
-      {isEnterpriseFeatureEnabled('leave') && <GovernedLeaveApprovals/>}
+      {canReadLeave && <GovernedLeaveApprovals/>}
       <GovernedWorkApprovals/>
       <CanonicalDelegations/>
       <WorkPeriodNoticeProducer/>
