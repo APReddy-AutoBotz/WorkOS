@@ -124,6 +124,27 @@ try {
   await page.getByText(/Sign-in failed/).waitFor();
   await page.getByText(/Server sign-out could not be confirmed/).waitFor();
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
+  healthy=false;
+  await page.goto(origin+'/login?error=entra_session_failed');
+  await retry.waitFor();
+  assert.match(await page.getByRole('alert').innerText(),/Single sign-on is unavailable/);
+  assert.equal(await enter.count(),0);
+  healthy=true;
+  await retry.click();
+  await enter.waitFor();
+  assert.match(await page.getByRole('alert').innerText(),/couldn’t confirm your session\./);
+  for (const error of ['entra_session_failed&error=private-value','entra_session_timeout&workspace=private-value','private-value']) {
+    await page.goto(origin+'/login?error='+error);
+    await enter.waitFor();
+    const alert = await page.getByRole('alert').innerText();
+    assert.match(alert, /Sign-in failed/);
+    assert.doesNotMatch(alert, /private-value|confirm your session/);
+    assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
+  }
+  await page.goto(origin+'/login');
+  await enter.waitFor();
+  assert.equal(await enter.getAttribute('aria-describedby'),null);
+  assert.equal(await page.getByRole('alert').count(),0);
   assert.deepEqual(errors, []);
   await verifyRefusedPair(browser,origin,valid);
   await verifyStartupRecovery(browser,origin,valid);
@@ -288,6 +309,16 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
         assert.equal(await page.getByText(/continue to the requested workspace/).count(),retained ? 1 : 0);
         if (redirectError === 'access_denied') assert.match(await page.getByRole('alert').innerText(),/Sign-in was interrupted/);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      } else {
+        const warning = page.getByRole('alert');
+        assert.match(await warning.innerText(),alter === 'timeout'
+          ? /couldn’t confirm your session in time/
+          : /couldn’t confirm your session\./);
+        assert.match(await warning.innerText(),/Sign in again/);
+        assert.doesNotMatch(await warning.innerText(),/Check your work account|private|invoice|client/i);
+        assert.equal(await enter.getAttribute('aria-describedby'),await warning.getAttribute('id'));
+        assert.ok(await warning.getAttribute('id'));
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       }
       assert.ok(await page.evaluate(k=>!sessionStorage.getItem(k) && !sessionStorage.getItem('personal-teams-review'),key));
       if (alter === 'late-retry' || alter === 'cancel-expired') await page.clock.setFixedTime(new Date(JSON.parse(hint).expires + 1));
@@ -373,7 +404,8 @@ async function verifySessionRecovery(browser,origin,provider) {
     assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
   }
   await page.goto(origin+'/auth/entra/complete');
-  await page.getByText(/Sign-in failed/).waitFor();
+  await enter.waitFor();
+  assert.match(await page.getByRole('alert').innerText(),/couldn’t confirm your session\./);
   await page.clock.fastForward(20_000);
   assert.equal(page.url(),origin+'/login?error=entra_session_failed');
   assert.equal(reads,3);

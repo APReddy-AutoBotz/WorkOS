@@ -12,6 +12,20 @@ const retryDelays = [3000, 8000, 16000];
 const finalRetry = retryDelays.length + 1;
 type Check = 'ready' | 'transient' | 'unavailable';
 
+// Match only complete redirects. Never display a provider's query text.
+function signInNotice(search: string) {
+  switch (search) {
+    case '?error=entra_session_failed':
+      return 'We couldn’t confirm your session.';
+    case '?error=entra_session_timeout':
+      return 'We couldn’t confirm your session in time.';
+    case '?error=access_denied':
+      return 'Sign-in was interrupted.';
+    default:
+      return 'Sign-in failed.';
+  }
+}
+
 async function check(path:string, signal:AbortSignal, valid:(data:Record<string, unknown>)=>boolean):Promise<Check> {
   try {
     const response = await fetch(path,{signal,credentials:'omit',redirect:'error',cache:'no-store'});
@@ -159,15 +173,14 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
             ? 'Sign in with your work account to continue to the requested workspace.'
             : `Use your work account to access ${productConfig.productName}.`}</p>
           {query.get('logout')==='unconfirmed' && <p className="mb-4 text-sm" role="alert">Signed out here. Server sign-out could not be confirmed.</p>}
-          {search === '?error=access_denied' ? (
-            <p className="mb-5 rounded-xl border-s-4 border-primary bg-primary-soft p-4 text-sm leading-6 text-heading" role="alert">
-              Sign-in was interrupted. Try again or ask your administrator for access.
-            </p>
-          ) : hasError && <p className="mb-4 text-sm text-danger" role="alert">
-            {query.get('error') === 'entra_session_timeout'
-              ? 'We couldn’t confirm your session in time. Sign in again with your work account.'
-              : 'Sign-in failed. Check your work account or contact your administrator.'}
-          </p>}
+          {hasError && state === 'ready' && (
+            <div id="sign-in-notice" role="alert" className="mb-5 rounded-xl border-s-4 border-primary bg-primary-soft p-4 text-sm leading-6 text-heading">
+              <p className="font-semibold">{signInNotice(search)}</p>
+              <p className="mt-1">{search === '?error=access_denied'
+                ? 'Try again or ask your administrator for access.'
+                : 'Sign in again. If this keeps happening, contact your administrator.'}</p>
+            </div>
+          )}
           {state==='checking' && <p className="py-4 text-sm" role="status">Checking sign-in availability…</p>}
           {typeof state==='number' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4">
             <div role="status">
@@ -188,7 +201,8 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
               <RefreshCw size={17} aria-hidden="true"/>Check now
             </button>}
           </div>}
-          {state==='ready' && <a ref={continueLink} onClick={()=>rememberSignInDestination(workspace)} href={start+'?returnTo=%2F'} className={action}>
+          {state==='ready' && <a ref={continueLink} aria-describedby={hasError ? 'sign-in-notice' : undefined}
+            onClick={()=>rememberSignInDestination(workspace)} href={start+'?returnTo=%2F'} className={action}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
           {state==='unavailable' && <>
