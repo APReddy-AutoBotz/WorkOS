@@ -64,6 +64,10 @@ Organization configuration, legal entities, permission templates and release set
 
 Deployment notification templates use the event type and channel as their record key. Scoped notification preferences use the resolved worker and event type. Saves record the persisted row immediately before and after the change in the same transaction as the setting. An update through the record key records an update even when the caller omits the row ID. A failed audit write rolls back the setting.
 
+### Effective permissions under load
+
+On a migrated database each permission lookup reads the selected role, individual grants and organization audit designation in one statement on the caller's connection. Use the caller's transaction snapshot and repeat the lookup for each check. A role with no configured rows uses the role defaults. A configured role with no enabled rows supplies no role permissions. Individual grants remain additive and only the active Admin role can manage permissions. The audit designation alone never selects an organization or authorizes a record. Existing organization, entity, employee and workflow checks still apply.
+
 ### Deployment catalog removals
 
 WOS-CORE-003/005 and WOS-NFR-DAT-005. In Administration, removing a shared department, country, industry, job role or regional owner requires the same active record shown for review. The versioned list and removal endpoints require `settings.manage`. The server checks the record version, name and any displayed department or region while holding the row lock. A change requires another review, even if the name has since been restored. Dependency checks, audit ownership and deployment scope stay in force.

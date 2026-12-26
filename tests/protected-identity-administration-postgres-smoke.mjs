@@ -1,9 +1,51 @@
+import {createEffectivePermissionReader} from '../server/modules/identity-access/effective-permissions.mjs';
 import assert from 'node:assert/strict';
 import {setTimeout as delay} from 'node:timers/promises';
 import {randomBytes,randomUUID} from 'node:crypto';
 const initialPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 const replacementPassword = randomBytes(24).toString('base64url').concat('Aa!9');
 import {commercialFixture as fixture, withCommercialDatabase, migrateCommercialDatabase, seedCommercialIdentities, seedCommercialReferences, withCommercialApi} from './support/commercial-drafting-test.mjs';
+
+async function verifyPermissionReads(pool, userId) {
+  const read = createEffectivePermissionReader(() => ['synthetic.default'], 'audit.organization.view');
+  const db = await pool.connect();
+  let calls = 0;
+  const counted = {query: (...args) => { calls++; return db.query(...args); }};
+  async function check(role, expected) {
+    const before = calls;
+    assert.deepEqual((await read(counted, userId, role)).sort(), [...expected].sort());
+    assert.equal(calls - before, 1, 'one fresh query per active-role check');
+  }
+  try {
+    await db.query('begin');
+    // Shadow only the three inputs on this connection to exercise deny-all, no template,
+    // protected keys and revocation without modifying the seeded administrator.
+    await db.query(`
+      create temporary table role_permissions (role_name text, permission_key text, enabled boolean) on commit drop;
+      create temporary table user_permission_grants (user_id uuid, permission_key text) on commit drop;
+      create temporary table organization_audit_grants (user_id uuid) on commit drop;
+      insert into role_permissions values ('Admin','permissions.manage',true),('Employee','employees.view',false)
+    `);
+    await check('Employee', []);
+    await check('Admin', ['permissions.manage']);
+    await check('TeamLead', ['synthetic.default']);
+    await db.query("insert into user_permission_grants values ($1,'permissions.manage'),($1,'employees.view'),($2,'projects.view')", [userId,randomUUID()]);
+    await db.query('insert into organization_audit_grants values ($1)',[userId]);
+    await check('Employee', ['employees.view','audit.organization.view']);
+    await check('Admin', ['employees.view','permissions.manage','audit.organization.view']);
+    await db.query("update role_permissions set enabled=true where role_name='Employee'");
+    await check('Employee', ['employees.view','audit.organization.view']);
+    await db.query('delete from organization_audit_grants');
+    await db.query('delete from user_permission_grants');
+    await check('Employee', ['employees.view']);
+    await db.query("update role_permissions set enabled=false where role_name='Employee'");
+    await check('Employee', []);
+  } finally {
+    await db.query('rollback');
+    db.release();
+  }
+  console.log('Verified one statement per decision, role isolation, protected management, duplicate grants and fresh revocation.');
+}
 
 async function verifyCommercialOptIns(pool, request, identities, userId, previewFor, registry) {
   const delivery = 'commercial.invoice_export.deliver';
@@ -589,6 +631,7 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
   await migrateCommercialDatabase(pool);
   await seedCommercialReferences(pool);
   const identities = await seedCommercialIdentities(pool);
+  await verifyPermissionReads(pool, identities.manager.id);
   for (const key of ['employees.manage','employees.view','employees.password_reset','integrations.identity','imports.manage']) {
     await pool.query(`insert into role_permissions(role_name,permission_key,enabled) values ('Employee',$1,true),('Admin',$1,true)
       on conflict(role_name,permission_key) do update set enabled=true`, [key]);

@@ -102,6 +102,10 @@ WOS-RPT-007, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Portfolio controls](../../src/c
 
 WOS-APR-002, WOS-APR-003, WOS-NFR-UX-001, WOS-NFR-UX-002 and WOS-NFR-UX-003. The [routing editor](../../src/components/GovernedWorkApprovals.tsx) compares selected workers with the latest saved version and displays the ordered accounts, roles, date and stage duration. The [browser journey](../../tests/work-approval-journey-browser-smoke.mjs) covers keyboard inspection, narrow layouts, replacement and empty selections, invalid dates, no writes during edits and loss of scope. See [routing review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#routing-review).
 
+## Effective permissions during concurrent approvals
+
+WOS-08 · WOS-IAM-003/004/005/006/010 and WOS-NFR-PERF-001/002/007/008. The [permission reader](../../server/modules/identity-access/effective-permissions.mjs) uses one statement per check on a migrated database. [Authorization tests](../../tests/authorization-convergence-smoke.mjs) cover denial and lookup failures. [PostgreSQL checks](../../tests/protected-identity-administration-postgres-smoke.mjs) count statements and verify revocation, active roles and protected access. Follow the [load verification steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-permission-reads-under-load) before accepting performance.
+
 ## Scoped approval results
 
 WOS-APR-001, WOS-APR-002, WOS-APR-003, WOS-NFR-UX-001, WOS-NFR-UX-002, WOS-NFR-UX-003 and WOS-NFR-UX-005. The [routing editor and governed inbox](../../src/components/GovernedWorkApprovals.tsx) distinguish unread, loading, empty, populated and failed reads. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) checks narrow layouts, interrupted access, recovery, independent reference lookup and two ordered decisions. See [approval result checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#approval-result-checks).
