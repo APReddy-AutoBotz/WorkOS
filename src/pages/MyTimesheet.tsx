@@ -113,7 +113,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const loadedContext=useRef<WorkCaptureContext|null>(null),blocked=useRef(false);
   const [status, setStatus] = useState<'Draft' | 'Submitted' | 'Approved' | 'Rejected'>('Draft');
   const readOnlyWeek = status === 'Submitted' || status === 'Approved';
-  const detailed = !readOnlyWeek && (layout.detailed || !!teamsPreview || status === 'Rejected');
+  const detailed = !readOnlyWeek && (layout.detailed || !!teamsPreview);
   const visibleIndices=mode==='daily'?[dailyIndex]:detailed?[2,3,4,5,6]:[0,1,2,3,4,5,6];
   const isFutureWeek = currentWeek > currentSystemWeek;
 
@@ -219,13 +219,21 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           startsOn:a.startDate > project.startDate ? a.startDate : project.startDate,
           endsOn:a.endDate < project.endDate ? a.endDate : project.endDate};
       });
+      const existing=timesheets.find(t=>t.employeeId===user.id&&t.weekEnding===weekEnding);
+      // Loading clears mode. Only reuse the view captured before this same-week
+      // reload if it is still allowed. Navigating to another week clears it separately.
+      const returned = existing?.status === 'Rejected' && !detailed;
+      const keepView = returned && mode && projection.enabledModes.includes(mode);
       setAssignedProjects(assigned);setModes(projection);setMode(previous=>{
+        if (keepView) return mode;
+        if (returned && projection.enabledModes.includes('weekly')) return 'weekly';
         if (previous && projection.enabledModes.includes(previous)) return previous;
         if (!detailed && projection.enabledModes.includes('daily')) return 'daily';
         return projection.enabledModes[0] || null;
       });
-      setDailyIndex(Math.max(0,Math.min(6,Math.floor((Date.parse(projection.serverDate+'T00:00:00Z')-Date.parse(gridStart+'T00:00:00Z'))/86400000))));
-      const existing=timesheets.find(t=>t.employeeId===user.id&&t.weekEnding===weekEnding);
+      if (!keepView || mode !== 'daily') {
+        setDailyIndex(Math.max(0,Math.min(6,Math.floor((Date.parse(projection.serverDate+'T00:00:00Z')-Date.parse(gridStart+'T00:00:00Z'))/86400000))));
+      }
       if (savedWeek === weekEnding && !existing) {
         setNotice({type:'warning', message:'This saved timesheet is unavailable in your current workspace.'});
         return;
@@ -466,7 +474,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
   const dates=visibleIndices.map(index=>shiftDate(currentWeek,index-2).toLocaleDateString('en-GB',{day:'2-digit',month:'short',timeZone:'UTC'}));
   const weekLabel=`${toIsoDate(shiftDate(currentWeek,-2))} - ${getWeekEnding(currentWeek)}`;
   const visibleRows=rows.filter(row=>visibleIndices.some(index=>captureCellPresent(row,index,hourDrafts))||!row.hours.some((_:number,index:number)=>captureCellPresent(row,index,hourDrafts)));
-  const correctionTargets = loaded && status === 'Rejected' && mode
+  const correctionTargets = detailed && loaded && status === 'Rejected' && mode
     ? visibleIndices.flatMap((day, position) => visibleRows.flatMap((row, rowIndex) => {
         if (!captureCellPresent(row, day, hourDrafts)) return [];
         const label = row.workType === 'Project Work'
@@ -699,7 +707,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         />
       )}
       <PageHeader title={`My ${termTitle('worklog')}`}
-        actions={loaded && !teamsPreview && status !== 'Rejected' && (detailed ?
+        actions={loaded && !teamsPreview && (detailed ?
           <button type="button" className="entry-add" disabled={saving} onClick={()=>layout.setDetailed(false)}>Compact editor</button> :
           mode && <div role="group" aria-label="Capture mode" className="flex rounded-xl border border-border-light bg-white p-1">
             {(['daily','weekly'] as const).filter(m=>modes?.enabledModes.includes(m)).map(m=>
@@ -749,20 +757,6 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       </p>}
       {!detailed && loaded && !mode && !readOnlyWeek && <p role="status">No capture modes enabled. Ask an administrator to enable work entry.</p>}
       {reviewConflict && notice && <div role="alert"><NoticeBanner type="warning" title="Saved week changed" message={notice.message} /></div>}
-      {!detailed && (loaded || reviewConflict) && <WorklogEntries
-        rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
-        today={serverDate} days={reviewConflict ? allDays.map((_,i)=>i) : visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
-        reviewConflict={reviewConflict} weekDetails={weekDetails}
-        totals={dayTotals} save={handleSaveDraft} submit={handleSubmit} canSave={canSave} dirty={hasEdits()}
-        details={(button,rowId,dayIdx)=>{remarkTrigger.current=button;setActiveRemark({rowId,dayIdx});}}
-        remove={(id,day)=>{
-          if(!editable() || rows.find(row=>row.id===id)?.sourceIdentityRecorded?.[day])return;
-          const next=removeVisibleCaptureRow(rows,hourDrafts,id,[day]);setRows(next.rows);setHourDrafts(next.drafts);
-        }}
-        change={updateHours} apply={addTime} selectDay={setDailyIndex}
-        confirmation={confirmedDraft ? {message:lastNotice.message, dismiss:()=>setNotice(null)} : undefined}
-        editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
-        advanced={()=>layout.setDetailed(true)}/>}
       {loaded && status === 'Rejected' && rejectionNote && (
         <section aria-label="Returned for correction" className="overflow-hidden rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
           <div className="flex items-start gap-3 bg-rose-50 p-4 sm:p-5">
@@ -773,7 +767,7 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
               <p className="mt-2 text-sm text-body">Review the feedback, update your entries and resubmit the week.</p>
             </div>
           </div>
-          {mode === 'daily' && (
+          {detailed && mode === 'daily' && (
             <fieldset disabled={!editable()} className="mx-4 my-4 min-w-0 sm:mx-5">
               <legend className="mb-2 font-semibold text-heading">Choose a day to review</legend>
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-7">
@@ -815,6 +809,21 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
         </section>
       )}
 
+      {!detailed && (loaded || reviewConflict) && <WorklogEntries
+        rows={rows} drafts={hourDrafts} projects={assignedProjects} catalogs={categoryDays}
+        today={serverDate} days={reviewConflict ? allDays.map((_,i)=>i) : visibleIndices} disabled={saving} opening={weekOpen} total={totalHours}
+        correction={loaded && status === 'Rejected' && !!mode ? {focusHours} : undefined}
+        reviewConflict={reviewConflict} weekDetails={weekDetails}
+        totals={dayTotals} save={handleSaveDraft} submit={handleSubmit} canSave={canSave} dirty={hasEdits()}
+        details={(button,rowId,dayIdx)=>{remarkTrigger.current=button;setActiveRemark({rowId,dayIdx});}}
+        remove={(id,day)=>{
+          if(!editable() || rows.find(row=>row.id===id)?.sourceIdentityRecorded?.[day])return;
+          const next=removeVisibleCaptureRow(rows,hourDrafts,id,[day]);setRows(next.rows);setHourDrafts(next.drafts);
+        }}
+        change={updateHours} apply={addTime} selectDay={setDailyIndex}
+        confirmation={confirmedDraft ? {message:lastNotice.message, dismiss:()=>setNotice(null)} : undefined}
+        editable={editable()} invalid={hasInvalidHours} reviewable={totalHours!=='0'}
+        advanced={()=>layout.setDetailed(true)}/>}
       {loaded && editable() && weekOpen && (
         <p className="text-sm">Save a draft now. Submission opens on {getWeekEnding(currentWeek)} (UTC).</p>
       )}

@@ -18,6 +18,8 @@ WOS-IAM-005, WOS-APR-003/006 and WOS-NFR-UX-001. The [approval browser journey](
 
 ## Review a returned work week by day
 
+WOS-TIM-001/003/006/008 and WOS-NFR-UX-001/002. `MyTimesheet` keeps the selected editor on return. `WorklogEntries` groups the visible hours for correction and links each shortcut to its own input. The [role journey](../../tests/work-capture-role-journey-browser-smoke.mjs) checks keyboard focus, hidden invalid input across editors, precise corrected hours and both retained submissions.
+
 WOS-TIM-001, WOS-TIM-008 and WOS-NFR-UX-001/002. The [correction flow](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#submission-and-correction) keeps the reviewer's reason and the week's dates together. The [employee and approver journey](../../tests/work-capture-role-journey-browser-smoke.mjs) covers keyboard navigation, empty days, invalid hidden hours, focus and correction history. See the [release check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-returned-work-week).
 
 ## Identify time entries during invoice review
