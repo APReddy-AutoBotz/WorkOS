@@ -182,6 +182,8 @@ WOS-ORG-010, WOS-TIM-001, WOS-IAM-005 and WOS-NFR-UX-001/002. [Administration](.
 
 ## Sign-in recovery
 
+WOS-08 · PR-014 · WOS-IAM-001/010, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002/005. The [production browser test](../../tests/production-frontend-browser.mjs) checks recovery during the gap before the final retry when both routes return gateway errors. It verifies the request limit, manual and automatic checks, keyboard focus, refusal and cancellation on departure. The [operator procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery) describes when the extra check applies.
+
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/005. A definitive refusal from readiness or Microsoft configuration cancels the other pending request. The [compiled browser test](../../tests/production-frontend-browser.mjs) stalls each endpoint in turn and checks cancellation, no automatic retry, no local sign-in and keyboard recovery with a fresh pair. See [sign-in recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery).
 
 WOS-IAM-001, WOS-NFR-SEC-001, WOS-NFR-REL-002 and WOS-NFR-UX-001/002. The [bounded recovery procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#sign-in-recovery) counts earlier timeouts toward the fourth check. The [production browser journey](../../tests/production-frontend-browser.mjs) covers a refusal followed by two timeouts, the minimum gap after three timeouts, the final automatic attempt, early keyboard activation, focus restoration, exhaustion, departure and a disabled provider. Only a verified pair can reveal the sign-in link.
