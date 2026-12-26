@@ -50,6 +50,65 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    await worker.getByText(/From Teams · Review the date/).waitFor();
    assert.equal(await worker.getByLabel('Quick entry lines').inputValue(),entry);
    assert.equal(workerWrites.length,0,'Teams handoff only populates the review editor');
+
+   // Saturday is always inside this UTC week and never later than the server date.
+   const saturday=addUtcDays(currentMonday,-2);
+   const line='log Sat 1.5h internal #W-7';
+   const handoff=await fetch(apiUrl+'/api/integrations/teams/messages',{
+     method:'POST',headers:{'content-type':'application/json',authorization:await authorization()},body:JSON.stringify(activity(line))});
+   assert.equal(handoff.status,200);
+   const {rows:[link]}=await pool.query('select receipt_id from personal_teams_previews where entry=$1',[line]);
+   const openSaturday=async()=>{
+     await worker.goto(baseUrl+'/tests/fixtures/work-submission-history.html?teamsPreview='+link.receipt_id);
+     await worker.getByText(/From Teams · Review the date/).waitFor();
+   };
+   const changeModes=async enabledModes=>{
+     const path='/api/v1/work-capture-modes/settings';
+     const expectedLatestId=(await request(path)).body.latestId;
+     assert.equal((await request(path,{method:'POST',body:{expectedLatestId,enabledModes}})).status,201);
+   };
+   const show=worker.getByRole('button',{name:'Show Sat '+saturday,exact:true});
+   await changeModes(['weekly']);
+   await openSaturday();
+   await worker.getByText('Daily entry is unavailable for '+saturday,{exact:false}).waitFor();
+   assert.equal(await show.count(),0);
+   assert.equal(await worker.getByLabel('Work date',{exact:true}).count(),0);
+   await changeModes(['weekly','daily']);
+   await worker.setViewportSize({width:390,height:844});
+   await openSaturday();
+   await show.waitFor();
+   assert.equal(await worker.getByRole('button',{name:/Add .* to editor/}).count(),0);
+   await worker.getByLabel('Quick entry lines').fill('log Sat 2h internal');
+   assert.equal(await show.count(),0,'an edited line is no longer a Teams handoff');
+   await openSaturday();
+   await show.press('Enter');
+   await worker.getByText(/From Teams · Review the date/).waitFor();
+   const region=worker.getByRole('region',{name:'Quick entry review'});
+   assert.equal(await worker.getByLabel('Work date',{exact:true}).inputValue(),'0');
+   assert.equal(await worker.getByLabel('Capture mode',{exact:true}).inputValue(),'daily');
+   assert.equal(await worker.getByLabel('Quick entry lines').inputValue(),line);
+   assert.ok(await region.evaluate(el=>el===document.activeElement && el.scrollWidth<=el.clientWidth));
+   assert.ok((await region.innerText()).includes(saturday+' · Internal · #W-7'));
+   assert.equal(await show.count(),0);
+   await worker.getByRole('button',{name:'Add Non-client Work',exact:true}).click();
+   const unsaved=worker.locator('tbody tr').last().getByPlaceholder('0.0',{exact:true});
+   await unsaved.fill('0.5');
+   await worker.getByLabel('Work date',{exact:true}).selectOption('1');
+   await show.click();
+   await region.getByText(/already has an entry/).waitFor();
+   assert.equal(await unsaved.inputValue(),'0.5','the shortcut preserves existing edits and checks duplicates');
+   assert.equal(await region.getByRole('button',{name:/Add .* to editor/}).count(),0);
+   await unsaved.fill('');
+   await worker.locator('tbody tr').last().getByLabel('Remove visible entry').click();
+   await worker.getByLabel('Capture mode',{exact:true}).selectOption('weekly');
+   await show.waitFor();
+   await pool.query("update personal_teams_previews set expires_at=now()-interval '1 second' where receipt_id=$1",[link.receipt_id]);
+   await show.click();
+   await worker.getByText(/Teams entry unavailable/).waitFor();
+   assert.equal(await worker.getByLabel('Quick entry lines').inputValue(),'');
+   assert.equal(await worker.getByRole('button',{name:/Add .* to editor/}).count(),0);
+   assert.equal(workerWrites.length,0,'switching date must not save or submit work');
+   await worker.setViewportSize({width:1500,height:1100});
    await worker.goto(`${baseUrl}/tests/fixtures/work-submission-history.html`);await ready(worker);await worker.getByRole('button',{name:'Previous week',exact:true}).click();await ready(worker);await worker.getByRole('heading',{name:'My Worklog',exact:true}).waitFor();assert.equal(await worker.getByRole('heading',{name:'Admin Self-Log Test',exact:true}).count(),0);
    const assertFits = async (locked=false) => {
      assert(await worker.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Work entry fits the viewport');
