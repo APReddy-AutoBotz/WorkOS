@@ -2013,6 +2013,8 @@ WOS-06 / PR-010, WOS-COM-001/002, WOS-IAM-003/005/010 and WOS-NFR-SEC-004/005, W
 
 ## Client-configured Day and Week entries
 
+WOS-TIM-001/002/004 and WOS-NFR-UX-001/002. The [assignment picker](../../src/components/AddWorkTime.tsx) explains when only unassigned client work is listed for the dates. The [employee journey](../../tests/work-entry-browser-smoke.mjs) checks keyboard selection, narrow layouts, search recovery, date changes and cancellation without writes. See [activity checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-worklog-activity-choices).
+
 WOS-TIM-001 and WOS-NFR-UX-001/002. The [work entry journey](../../tests/work-entry-browser-smoke.mjs) checks the size, separation and clickable area of the details and removal controls at four widths. [Verify weekly work entry](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-weekly-work-entry) covers confirmation and the compact weekly layout.
 
 WOS-TIM-001 and WOS-NFR-UX-001/002. The [daily selector](../../src/components/WorklogEntries.tsx) stacks narrow dates consistently. The [employee browser journey](../../tests/work-entry-browser-smoke.mjs) checks alignment, full decimal hours and overflow at six widths. It also distinguishes billing requests and repeated visits in accessible control names and checks removal of just one visit.
