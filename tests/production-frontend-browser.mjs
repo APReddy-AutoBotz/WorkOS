@@ -295,7 +295,7 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
 
 async function verifyStorageRecovery(browser, origin, provider) {
   const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
-  for (const failure of ['blocked', 'local', 'full', 'token', 'profile']) {
+  for (const failure of ['blocked', 'local', 'full', 'during-check', 'before-click', 'token', 'profile']) {
     const page = await browser.newPage({viewport:{width:320,height:740}});
     const unexpected = [];
     const callback = failure === 'token' || failure === 'profile';
@@ -304,7 +304,9 @@ async function verifyStorageRecovery(browser, origin, provider) {
     page.on('pageerror', error => unexpected.push(error.name));
     await page.addInitScript(mode => {
       if (sessionStorage.getItem('test-restored')) return;
-      let blocked = true;
+      const late = mode === 'during-check' || mode === 'before-click';
+      let blocked = !late;
+      window.addEventListener('fill-storage', () => {blocked = true;}, {once:true});
       const store = Storage.prototype.setItem;
       const tab = sessionStorage;
       const local = localStorage;
@@ -316,7 +318,7 @@ async function verifyStorageRecovery(browser, origin, provider) {
         get: () => blocked && mode === 'local' ? fail() : local,
       });
       Storage.prototype.setItem = function(key, value) {
-        if (blocked && this === tab && (mode === 'full'
+        if (blocked && this === tab && (late || mode === 'full'
           || (mode === 'profile' && key === 'workos_session')
           || (mode === 'token' && key === 'workos_api_token'))) {
           throw new DOMException('Test capacity reached', 'QuotaExceededError');
@@ -334,7 +336,12 @@ async function verifyStorageRecovery(browser, origin, provider) {
       if (req.method() !== 'GET' || await req.headerValue('authorization')) unexpected.push(pathname);
       if (pathname === '/api/health/ready' || pathname === '/api/health') return route.fulfill({json:ready});
       if (pathname === '/api/organization-setup/login-brand') return route.fulfill({json:{}});
-      if (pathname === '/api/auth/entra/config') return route.fulfill({json:provider});
+      if (pathname === '/api/auth/entra/config') {
+        if (failure === 'during-check') {
+          await page.evaluate(() => window.dispatchEvent(new Event('fill-storage')));
+        }
+        return route.fulfill({json:provider});
+      }
       if (pathname === '/api/auth/me') {
         sessions++;
         return route.fulfill({json:{
@@ -351,6 +358,11 @@ async function verifyStorageRecovery(browser, origin, provider) {
     });
     await page.goto(origin+'/timesheets');
     const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+    if (failure === 'before-click') {
+      await enter.waitFor();
+      await page.evaluate(() => window.dispatchEvent(new Event('fill-storage')));
+      await enter.press('Enter');
+    }
     if (callback) await enter.press('Enter');
     const message = page.getByRole('alert');
     await message.getByText('This tab couldn’t save your sign-in').waitFor({timeout:5000});
@@ -358,6 +370,7 @@ async function verifyStorageRecovery(browser, origin, provider) {
       await page.screenshot({path:process.env.WORKOS_LOGIN_CAPTURE+'-storage.png',fullPage:true});
     }
     const retry = page.getByRole('button',{name:'Try again'});
+    if (failure === 'before-click') assert.ok(await retry.evaluate(el=>el===document.activeElement));
     assert.equal(await enter.count(),0);
     assert.equal(await page.getByText(/Check your work account/).count(),0);
     assert.equal(sessions, callback ? 1 : 0);

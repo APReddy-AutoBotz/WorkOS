@@ -10,6 +10,8 @@ WOS-IAM-005/008 and WOS-NFR-SEC-003. The [API client](../../src/services/apiClie
 
 ## Recover from unavailable browser storage
 
+WOS-IAM-001/008, WOS-NFR-SEC-003 and WOS-NFR-UX-001/005. The [storage recovery journey](../../tests/production-frontend-browser.mjs) fills tab storage during the provider check and after the sign-in link appears. It verifies no redirect or session request before recovery, keyboard focus and return to the requested workspace after deliberate sign-in.
+
 WOS-08, WOS-IAM-001/008/010, WOS-NFR-SEC-003 and WOS-NFR-UX-001/002/005. The [production sign-in page](../../src/pages/ProductionLogin.tsx) checks tab storage and the [callback](../../src/services/authService.ts) clears incomplete sessions. The [browser journey](../../tests/production-frontend-browser.mjs) verifies blocked storage, quota failures, keyboard retry and explicit sign-in. See [recovery steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-browser-storage-at-sign-in).
 
 ## Find clients and engagement owners

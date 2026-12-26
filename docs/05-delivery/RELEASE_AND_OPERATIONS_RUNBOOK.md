@@ -304,6 +304,8 @@ Only a fixed workspace name is remembered for up to 15 minutes in the requesting
 
 ### Check browser storage at sign-in
 
+Rehearse storage filling while the host is waking up and again after the Microsoft link appears. Neither case should start a redirect or request a session. In the second case, check that keyboard focus moves to **Try again**. After restoring storage, retry should focus the Microsoft link. Only activating it should start sign-in and return the user to the requested workspace.
+
 Run `node tests/production-frontend-browser.mjs` in the isolated checkout. Confirm that a blocked tab or a full store shows storage guidance and that a failed profile write leaves no tab token. Allow site storage for the workspace or free space without discarding unsaved work. Choose **Try again**, then **Continue with Microsoft Entra**. Retry alone must never start sign-in. Tab cleanup does not confirm server sign-out. Keep local login disabled. To roll back, restore the previous frontend bundle as a unit. The previous version may retain a token after an incomplete save.
 
 ### Check sign-in branding and readiness

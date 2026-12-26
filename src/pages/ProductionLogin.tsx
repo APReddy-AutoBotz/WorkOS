@@ -115,6 +115,11 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
       const result = await availability(controller);
       if (!current) return;
       window.clearTimeout(timer);
+      // The host can take a minute to wake up. Storage may have filled during the wait.
+      if (result === 'ready' && !canSaveSignIn()) {
+        setState('storage');
+        return;
+      }
       if (result === 'transient' && index < retryDelays.length) {
         setState(index + 1);
         // Count slow responses towards a 36s fourth check, keeping the usual backoff for fast failures.
@@ -194,7 +199,16 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
               <RefreshCw size={17} aria-hidden="true"/>Check now
             </button>}
           </div>}
-          {state==='ready' && <a ref={continueLink} onClick={()=>rememberSignInDestination(workspace)} href={start+'?returnTo=%2F'} className={action}>
+          {state==='ready' && <a ref={continueLink} href={start+'?returnTo=%2F'} className={action}
+            onClick={event=>{
+              if (!canSaveSignIn()) {
+                event.preventDefault();
+                focusResult.current=true;
+                setState('storage');
+                return;
+              }
+              rememberSignInDestination(workspace);
+            }}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
           {(state==='unavailable' || state==='storage') && <>
