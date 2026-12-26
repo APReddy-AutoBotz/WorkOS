@@ -1999,6 +1999,8 @@ WOS-INT-001/002/003/004/005, WOS-WKF-007, WOS-RPT-002 and WOS-TIM-001/003/004/00
 
 ## Native review receipt compatibility
 
+WOS-09 and WOS-NFR-SEC-008. The [receipt parser](../../.github/scripts/codex-review-evidence.cjs) recognizes the exact closing `Nice work!` on either pinned v1 template. The [synthetic review tests](../../.github/scripts/test-workos-continuous-controller.cjs) reject a receipt alone, conflicting findings, changed capitalization, punctuation, whitespace and appended text. Follow the [operator checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review) before relying on a result.
+
 WOS-09 and WOS-NFR-SEC-008. The [controller policy](../tasks/WOS-CONTINUOUS-CONTROLLER.md#native-connector-protocol-v1) accepts two complete v1 receipt footers. [Controller tests](../../.github/scripts/test-workos-continuous-controller.cjs) cover compact receipts in both orders and every listed closing on both footers, including the observed exact `Bravo.` closing, and reject wrong revisions, unresolved findings, altered whitespace, truncated markup and extra content. See [operating checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-a-native-controller-review).
 
 ## Lifecycle refresh after commercial drafting

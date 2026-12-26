@@ -10,7 +10,7 @@ const RECEIPT_FOOTER = '6e42523215374ee4b3a62e2c36457d241c092b0613faf23d3c72c067
 const COMPACT_RECEIPT_FOOTER = '6a014890f86b0c292d36c0982cd9adb075e75932a51d8a0053be90e5ef2bc604';
 const endings = new Set([
   ':+1:', ':rocket:', 'Another round soon, please!', "Chef's kiss.", 'Delightful!', 'Swish!',
-  'Bravo.', 'What shall we delve into next?', 'More of your lovely PRs please.',
+  'Bravo.', 'What shall we delve into next?', 'More of your lovely PRs please.', 'Nice work!',
   'Keep it up!', 'Keep them coming!', 'Hooray!', ':tada:', "You're on a roll.",
   "Can't wait for the next one!", 'Breezy!', 'Already looking forward to the next diff.',
 ]);

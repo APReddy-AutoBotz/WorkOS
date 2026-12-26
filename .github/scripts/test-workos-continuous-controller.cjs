@@ -936,7 +936,7 @@ async function verifyNativeReviewGate() {
   for (const ending of [
     ':+1:', ':rocket:', ':tada:', 'Already looking forward to the next diff.', 'Another round soon, please!',
     'Bravo.', 'Breezy!', "Can't wait for the next one!", "Chef's kiss.", 'Delightful!', 'Hooray!', 'Keep it up!',
-    'Keep them coming!', 'More of your lovely PRs please.', 'Swish!', 'What shall we delve into next?',
+    'Keep them coming!', 'More of your lovely PRs please.', 'Nice work!', 'Swish!', 'What shall we delve into next?',
     "You're on a roll.",
   ]) {
     for (const template of [receipt, compact]) {
@@ -946,6 +946,19 @@ async function verifyNativeReviewGate() {
       alternate[1].body = template.replace('Keep it up!', ending + ' Blocked.');
       assert.equal((await inspect(alternate)).clean, false);
     }
+  }
+  for (const template of [receipt, compact]) {
+    for (const ending of ['Nice work', 'Nice work!!', 'Nice work! ', 'Nice work!\nP1', 'Nice Work!']) {
+      const changed = pair();
+      changed[1].body = template.replace('Keep it up!', ending);
+      assert.equal((await inspect(changed)).clean, false, ending);
+    }
+    const contradictory = pair();
+    contradictory[1].body = template.replace('Keep it up!', 'Nice work!');
+    assert.equal((await inspect([contradictory[1]])).clean, false);
+    contradictory[0].body = summary.replace('"has_unresolved_findings":false', '"has_unresolved_findings":true');
+    assert.notEqual(contradictory[0].body, summary);
+    assert.equal((await inspect(contradictory)).clean, false);
   }
   for (const change of [
     items => items.pop(),
