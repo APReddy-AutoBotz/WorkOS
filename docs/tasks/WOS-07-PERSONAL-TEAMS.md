@@ -15,11 +15,22 @@ Install the approved app in personal scope. Open a private chat and send one mes
 | `what’s pending?` | Current Friday-ending week status, saved hours and number of returned weeks. |
 | `my daily check` or `What needs my attention today?` | Preview both optional checks now and see which ones are on. Your preferences and next scheduled check stay unchanged. |
 | `log Mon 4h on AT1 #AT-42` or `log Tue 2h internal` | A link to review one line for the current week. Open within 15 minutes. Check the day, choose required categories and complete evidence. Add to the editor, then save or submit explicitly. |
+| `I worked 90 minutes on AT1 today #AT-42` or `log yesterday 1.5h internal` | Review a dated line using the server's UTC work week. The reply confirms the date and hours. Nothing is booked automatically. |
 | `follow ups on` or `follow ups off` | Change the optional reminder for unfinished work. |
 | `alerts on` or `alerts off` | Change the optional planned utilization warnings. |
 | `stop` | Turn off both optional checks and clear the saved delivery address. Mandatory notifications continue. |
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
+
+### Preparing a work entry in your own words
+
+Start with `log`, `add`, `I worked` or `I spent`. Include **today** or **yesterday** exactly once, the duration, and either `internal` or `on` followed by a single project code. Optionally finish with a short reference such as `#AT-42`. Use the existing weekday form for assignment names with spaces. Enter one line per message.
+
+- Use a positive duration up to 24 hours. Decimal hours allow up to four fractional digits. Whole minutes must convert exactly to decimal hours, so 90 minutes becomes 1.5 hours and 10 minutes prompts a review instead of rounding.
+- The server resolves the UTC date at receipt. If the activity crossed midnight UTC, send a fresh request after checking the date. On Saturday, yesterday belongs to the previous Friday-ending week. Open that week in the application. The bot cannot move the entry to a different week.
+- Only the converted weekday, hours, work target and optional reference go into the short-lived review. The link expires after 15 minutes. The editor checks the worker, visible day, dated assignment and duplicate entries. Complete any required evidence before choosing whether to save.
+
+To verify, replay the same activity and confirm there is one preview and no new hours. Try an unassigned code and a duplicate entry in the editor. Check that a previous-week request does not produce a link. Reverting the parser and optional menu update needs no migration. Existing normalized previews remain readable until expiry.
 
 ### Checking an extra request
 

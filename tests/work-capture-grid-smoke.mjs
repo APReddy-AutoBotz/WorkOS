@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {reviewId,reviewPath} from '../src/services/teamsReturn.ts';
 import {suggestWork, weekQuestion} from '../src/services/weeklyAssistant.ts';
+import {relativeWork,prepareRelativeWork} from '../server/modules/integrations/personal-entry.mjs';
 
 const previewId = '745b72ef-265a-4333-a9f9-a091f46fb16d';
 assert.equal(reviewPath(reviewId('?teamsPreview='+previewId)),'/timesheets?teamsPreview='+previewId);
@@ -18,6 +19,15 @@ for (const [question,answer] of [
 const assignment = {id:'syn-a',name:'Atlas Delivery',code:'AT1',startsOn:'2026-12-14',endsOn:'2026-12-16',billable:false};
 const scope = {weekStart:'2026-12-12',today:'2026-12-17',visibleDays:[2,3,4,5,6],projects:[assignment],
   occupied:()=>false,dayHours:()=>'0'};
+const proposed = prepareRelativeWork(relativeWork('I worked 90 minutes on AT1 yesterday #ISS-1'),
+  scope.today,scope.today+'T08:00:00Z');
+const handoff = suggestWork(proposed.entry,scope);
+assert.equal(handoff.hours,'1.5');
+assert.equal(handoff.items[0].date,'2026-12-16');
+assert.equal(handoff.items[0].reference,'ISS-1');
+assert.equal(handoff.items[0].project.id,assignment.id);
+assert.match(suggestWork(proposed.entry,{...scope,occupied:()=>true}).error,/already has an entry/);
+assert.match(suggestWork(proposed.entry,{...scope,projects:[]}).error,/No active assignment/);
 const preview = suggestWork('Mon 4.25h on at1 #AT-42\nMonday 2 hours internal\nTue 0.1h on Atlas Delivery',scope);
 assert.equal(preview.hours,'6.35');
 assert.deepEqual(preview.items.map(row=>[row.date,row.hours,row.project?.id,row.reference]),[
