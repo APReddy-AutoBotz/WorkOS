@@ -178,6 +178,33 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
         await pool.query('drop trigger synthetic_refuse_register_export on audit_logs; drop function synthetic_refuse_register_export()');
       }
       assert.equal(await count(),4,'refused attempts leave history unchanged');
+
+      // Quick Edit must submit profile edits without replaying hidden provider identifiers.
+      await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
+        values ('Admin','employees.manage',true)
+        on conflict(role_name,permission_key) do update set enabled=true`);
+      await pool.query(`update employees set entra_object_id='synthetic-before', teams_user_id='synthetic-before',
+        standard_weekly_hours=40 where id=$1`,[f.ownerId]);
+      await page.goto(fixture.url+'/employees');
+      await page.getByPlaceholder(checks[0].search,{exact:true}).fill(worker.employee_id);
+      await page.getByTitle('Quick Edit',{exact:true}).click();
+      const save = page.getByRole('button',{name:'Save Changes',exact:true});
+      await save.waitFor();
+      const updatedName = 'Synthetic updated profile';
+      const nameInput = page.locator('form input[type=text]').first();
+      assert.equal(await nameInput.inputValue(),worker.name);
+      await nameInput.fill(updatedName);
+      await pool.query("update employees set entra_object_id=null, teams_user_id='synthetic-current' where id=$1",[f.ownerId]);
+      const [saved] = await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname==='/api/employees' && r.request().method()==='POST'),
+        save.click(),
+      ]);
+      const update = saved.request().postDataJSON();
+      assert.equal(Object.hasOwn(update,'entra_object_id'),false);
+      assert.equal(Object.hasOwn(update,'teams_user_id'),false);
+      assert.equal(saved.status(),200);
+      const current = await pool.query('select name,entra_object_id,teams_user_id from employees where id=$1',[f.ownerId]);
+      assert.deepEqual(current.rows,[{name:updatedName,entra_object_id:null,teams_user_id:'synthetic-current'}]);
     } finally {
       await browser?.close();
       await fixture.close();
