@@ -120,6 +120,59 @@ async function verifyDelayedLabels(page, spec) {
   }
 }
 
+// Route labels can arrive after a reviewer starts typing in the inbox.
+async function verifyInboxRefresh(page, baseUrl) {
+  const pattern = '**/api/organization-setup/terminology?*';
+  const reference = crypto.randomUUID();
+  const input = page.getByLabel('Approval instance reference', {exact: true});
+  const load = page.getByRole('button', {name: 'Load current work approval', exact: true});
+  const writes = [];
+  const observe = request => {
+    if (request.method() !== 'GET' && new URL(request.url()).pathname.includes('/work-approvals')) {
+      writes.push(request.method());
+    }
+  };
+  page.on('request', observe);
+  try {
+    for (const leave of [false, true]) {
+      let release;
+      const hold = new Promise(resolve => { release = resolve; });
+      const respond = async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        await hold;
+        await route.fulfill({response, json: {...json, terms: {...json.terms, worklog: 'activity record'},
+          releases: {...json.releases, leave}}});
+      };
+      await page.route(pattern, respond);
+      try {
+        await page.setViewportSize({width: 768, height: 1024});
+        await page.goto(baseUrl + '/approvals', {waitUntil: 'commit'});
+        await input.fill(reference);
+        assert.ok(await load.isEnabled());
+        release();
+        await page.setViewportSize(profile.viewport);
+        await page.getByRole('navigation', {name: 'Primary'})
+          .getByRole('link', {name: 'My Activity Record', exact: true}).waitFor();
+        assert.equal(await input.inputValue(), leave ? '' : reference,
+          leave ? 'A changed module release must reset the workspace' : 'Labels must preserve a typed approval reference');
+        assert.equal(await load.isEnabled(), !leave);
+        if (!leave) {
+          assert.ok(await input.evaluate(el => el === document.activeElement));
+          await input.press('Tab');
+          assert.ok(await load.evaluate(el => el === document.activeElement));
+        }
+      } finally {
+        release();
+        await page.unrouteAll({behavior: 'wait'});
+      }
+    }
+    assert.deepEqual(writes, []);
+  } finally {
+    page.off('request', observe);
+  }
+}
+
 async function measurePage({browser, baseUrl, spec, session, token}) {
   const context = await browser.newContext({viewport: profile.viewport, timezoneId: 'UTC'});
   try {
@@ -221,6 +274,7 @@ async function measurePage({browser, baseUrl, spec, session, token}) {
       assert.equal(await rows.count(),200);
     }
     await verifyDelayedLabels(page, spec);
+    if (spec.path === '/') await verifyInboxRefresh(page, baseUrl);
     assert.deepEqual(failures, [], spec.name + ' must load without browser, API or asset errors');
     return {name: spec.name, role: spec.role, cold, warm, maxWarmMs: Math.max(...warm.map(item => item.milliseconds))};
   } finally {

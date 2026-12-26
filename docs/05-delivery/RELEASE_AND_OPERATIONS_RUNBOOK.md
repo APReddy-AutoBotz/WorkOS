@@ -619,6 +619,8 @@ Deploy the server before the web bundle. The POST page reader has no write side 
 
 ## Verify label refreshes during work
 
+In Approvals Inbox, enter a valid work approval reference while the labels are loading. Once the new labels appear, check that the field still has focus and Tab reaches **Load current work approval**. No decision should be sent. Repeat with a change in leave availability. The inbox should clear the field and disable the button. If the change needs to be rolled back, revert the inbox layout change and rebuild the frontend. A late response can then clear an unsaved reference again.
+
 Run `npm run test:standard-profile-browser` with disposable fixtures. Delay the terminology response, select a region, type a client name into a new entry or search the approval queue. Release the response. Expect the updated label with the same selection, input and focus. Check that the dashboard report and initial approval page each load once.
 
 Changing the actor, active role, token or organization scope must invalidate prior work. Confirm with `npm run test:timesheet-ownership-browser` and `npm run test:timesheet-export-browser`. The terminology settings editor still reloads after adopting configuration. These workspaces keep edits in memory only. A browser reload can still discard unsaved work. Revert the shell, page subscriptions and profile checks together to restore the earlier full page reload on label updates.

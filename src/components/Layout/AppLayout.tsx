@@ -3,6 +3,7 @@ import { matchPath, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { TerminologyRevision } from '../../config/RuntimeTerminology';
+import { isEnterpriseFeatureEnabled } from '../../config/featureFlags';
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -20,6 +21,11 @@ export const AppLayout = ({ children, onSignOut }: AppLayoutProps) => {
     '/timesheets', '/timesheets/approval', '/reports/utilization', '/reports/data-quality',
   ]
     .some(path => matchPath(path, location.pathname));
+  // A label response must not discard a review in progress. Leave availability
+  // changes both the decision controls and the records the inbox loads.
+  const workspaceKey = matchPath('/approvals', location.pathname)
+    ? `approvals-leave-${isEnterpriseFeatureEnabled('leave')}`
+    : liveLabels ? 'live' : revision;
   const mainRef = useRef<HTMLElement | null>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -83,7 +89,7 @@ export const AppLayout = ({ children, onSignOut }: AppLayoutProps) => {
           aria-label="Workspace content"
           className="min-h-0 min-w-0 flex-1 overflow-auto bg-bg-secondary p-4 sm:p-5 lg:p-6 xl:p-8 focus:outline-none"
         >
-          <div key={liveLabels ? 'live' : revision} className="max-w-[1440px] mx-auto">
+          <div key={workspaceKey} className="max-w-[1440px] mx-auto">
             {children}
           </div>
         </main>
