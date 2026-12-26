@@ -52,6 +52,8 @@ A timer is optional and may only create Draft reviewable entries.
 
 ## Submission and correction
 
+When opening a returned week directly in the compact editor, prefer Week if enabled. Reloading the same returned week preserves an allowed view and the selected day in Day. Always recheck the server's enabled modes.
+
 Returning a week keeps the employee's chosen editor. In the compact editor, show the feedback above Day or Week. Day shows the entry count on each date. **Jump to hours in this view** groups shortcuts by the visible assignment or activity and links each date to the corresponding input. Grouping must preserve individual entries, including separate notes, categories, sources and billing choices. Source-linked hours stay read-only. The employee can switch to the detailed editor without losing unsaved changes. **Review week** includes every day before resubmission.
 
 Show the return reason before submission history. In daily mode, show all seven dates and the number of entries with hour shortcuts for each date. Keep the chosen day in sync with Work date. Selecting another date must never save, submit, discard hidden edits or change the enabled modes. Never infer a target day from the reviewer's free text.

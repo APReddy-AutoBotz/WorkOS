@@ -157,6 +157,17 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    const monday = correction.getByRole('button',{name:/Monday .*Entry 1/});
    const beforeJump = workerWrites.length;
    await worker.getByLabel('Capture mode',{exact:true}).selectOption('weekly');
+   const action=name=>worker.getByRole('button',{name,exact:true});
+   const compact=worker.getByRole('region',{name:'Time entries'});
+   await action('Compact editor').click();
+   await action('Reload work').click();
+   await compact.getByRole('table',{name:'Weekly entries'}).waitFor();
+   await action('Day').click();
+   await compact.getByRole('button',{name:/^Mon .*1 entry/}).click();
+   await action('Reload work').click();
+   await compact.getByRole('button',{name:/^Mon .*1 entry/,pressed:true}).waitFor();
+   await action('Week').click();
+   await action('Detailed editor').click();
    await worker.getByRole('button',{name:'Add Project Entry',exact:true}).click();
    const fridayCell = worker.getByLabel('Friday hours for entry 2',{exact:true});
    await fridayCell.fill('5');
@@ -173,9 +184,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    }
    await fridayCell.fill('25');
    await fridayJump.getByText('Check hours').waitFor();
-   const action=name=>worker.getByRole('button',{name,exact:true});
    await action('Compact editor').click();
-   const compact=worker.getByRole('region',{name:'Time entries'});
    await correction.getByText('"'+reason+'"',{exact:true}).waitFor();
    assert.ok(await correction.evaluate(el=>Boolean(el.compareDocumentPosition(
      document.querySelector('[aria-label="Time entries"]')) & Node.DOCUMENT_POSITION_FOLLOWING)));

@@ -219,13 +219,21 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
           startsOn:a.startDate > project.startDate ? a.startDate : project.startDate,
           endsOn:a.endDate < project.endDate ? a.endDate : project.endDate};
       });
+      const existing=timesheets.find(t=>t.employeeId===user.id&&t.weekEnding===weekEnding);
+      // Loading clears mode. Only reuse the view captured before this same-week
+      // reload if it is still allowed. Navigating to another week clears it separately.
+      const returned = existing?.status === 'Rejected' && !detailed;
+      const keepView = returned && mode && projection.enabledModes.includes(mode);
       setAssignedProjects(assigned);setModes(projection);setMode(previous=>{
+        if (keepView) return mode;
+        if (returned && projection.enabledModes.includes('weekly')) return 'weekly';
         if (previous && projection.enabledModes.includes(previous)) return previous;
         if (!detailed && projection.enabledModes.includes('daily')) return 'daily';
         return projection.enabledModes[0] || null;
       });
-      setDailyIndex(Math.max(0,Math.min(6,Math.floor((Date.parse(projection.serverDate+'T00:00:00Z')-Date.parse(gridStart+'T00:00:00Z'))/86400000))));
-      const existing=timesheets.find(t=>t.employeeId===user.id&&t.weekEnding===weekEnding);
+      if (!keepView || mode !== 'daily') {
+        setDailyIndex(Math.max(0,Math.min(6,Math.floor((Date.parse(projection.serverDate+'T00:00:00Z')-Date.parse(gridStart+'T00:00:00Z'))/86400000))));
+      }
       if (savedWeek === weekEnding && !existing) {
         setNotice({type:'warning', message:'This saved timesheet is unavailable in your current workspace.'});
         return;
