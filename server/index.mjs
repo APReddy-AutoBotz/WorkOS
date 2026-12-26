@@ -1842,6 +1842,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
     leave_policy_id: z.string().optional().nullable(),
     entra_object_id: z.string().optional().nullable(),
     teams_user_id: z.string().optional().nullable(),
+    provider_link_intent: z.literal('manage').optional(),
     roles: z.array(z.enum(['Employee', 'TeamLead', 'ProjectManager', 'CountryDirector', 'HR', 'Admin'])).optional(),
     initial_password: z.string().min(6).optional(),
     status: z.enum(['Active', 'On Leave', 'Exited']).default('Active'),
@@ -1891,6 +1892,19 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       }
     }
     const employeeRecordId = parsed.data.id || previous?.id || `e-${crypto.randomUUID()}`;
+    // Older profile forms echoed both hidden identifiers, including nulls. Never
+    // interpret that payload as a deliberate relink or clear during a rollout.
+    if (previous && parsed.data.entra_object_id !== undefined && parsed.data.teams_user_id !== undefined) {
+      if (parsed.data.provider_link_intent !== 'manage') {
+        await client.query('rollback');
+        res.status(409).json({
+          code: 'EMPLOYEE_PROFILE_RELOAD_REQUIRED',
+          error: 'Nothing was saved. Reload the page, reopen the profile and enter your changes again.',
+        });
+        return;
+      }
+      await assertSecurityAdministrator(client, req, getEffectivePermissionsForUser);
+    }
     if (parsed.data.reporting_manager_id === employeeRecordId) {
       await client.query('rollback');
       res.status(422).json({ error: 'An employee cannot report to themselves' });
