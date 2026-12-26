@@ -38,6 +38,8 @@ The browser reads one page through `POST /api/v1/timesheets/approval-desk?status
 
 Load more appends one page. A changed header selection, missing cursor row or access failure closes the queue until a fresh read. The revision covers ordered visible headers and their displayed names. It cannot authorize a decision or guarantee individual entries remain unchanged. Each decision still checks its reviewed version and authority. Bulk preview and CSV inspection use only the ordered records shown. Changing a filter starts a new selection. The server independently verifies the inspected export against its source.
 
+If the scoped server read finds that the reviewed timesheet has left Submitted status, return HTTP 422 with `WORK_REVIEW_NO_LONGER_PENDING`. Do not disclose the new status or who decided. Distinguish that response from a revised submission and from an unconfirmed write. On any failed individual decision, retire the old queue, counts and detail, keep export and further decisions unavailable and focus **Reload approvals**. Reload must read the queue without resending a decision. A bulk review keeps its existing per-item reconciliation.
+
 ### Interrupted bulk review
 
 An acknowledged timesheet decision must match the selected ID, scope and requested status, including the supplied reason for a rejection. An interrupted bulk refresh closes the stale queue to further decisions and exports. The reviewer may check the original IDs in groups of up to 25 through the existing scoped GET reader. A failed check can be repeated without replaying a decision. Omitted rows disclose no retained worker label or date. The panel distinguishes the original acknowledgement from the currently observed state. Reloading or changing scope ends the review.

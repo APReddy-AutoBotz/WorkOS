@@ -3072,7 +3072,10 @@ app.patch('/api/timesheets/:id/status', requireDatabase, requireAuth, requirePer
     });
     if (previous.status !== 'Submitted') {
       await client.query('rollback');
-      res.status(422).json({ error: 'Only submitted timesheets can be approved or rejected' });
+      res.status(422).json({
+        code: 'WORK_REVIEW_NO_LONGER_PENDING',
+        error: 'Only submitted timesheets can be approved or rejected',
+      });
       return;
     }
 

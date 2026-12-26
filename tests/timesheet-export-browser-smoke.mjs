@@ -400,6 +400,18 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await page.locator('textarea, tbody tr').count(),0);
    assert.equal(decisions,0);
    assert.equal((await pool.query('select status from timesheets where id=$1',[saved.body.id])).rows[0].status,'Submitted');
+   const expectClosedQueue = async tab => {
+     const recovery = tab.getByRole('region',{name:'Approval queue out of date',exact:true});
+     await recovery.waitFor();
+     const reload = recovery.getByRole('button',{name:'Reload approvals'});
+     await tab.waitForFunction(()=>document.activeElement?.getAttribute('aria-describedby')==='approval-reload-reason');
+     assert.ok(await reload.evaluate(el=>el===document.activeElement));
+     assert.equal(await tab.getByRole('region',{name:'Approval queue',exact:true}).count(),0);
+     assert.equal(await tab.getByText(/shown · .* awaiting review/).count(),0);
+     assert.equal(await tab.locator('#submission-detail').count(),0);
+     for(const name of ['Export CSV','Bulk Approve'])assert.ok(await tab.getByRole('button',{name,exact:true}).isDisabled());
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   };
    // Success for another rejection reason or approval scope is unconfirmed.
    for(const correction of [true,false]){
      await reloadApprovals.click();
@@ -416,6 +428,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
        await page.getByRole('button',{name:'Approve',exact:true}).click();
      }
      await page.getByText('The latest decision status could not be confirmed. Reload approvals before retrying.').waitFor();
+     await expectClosedQueue(page);
      assert.ok(await page.getByRole('button',{name:'Bulk Approve',exact:true}).isDisabled());
      assert.equal((await pool.query('select status from timesheets where id=$1',[saved.body.id])).rows[0].status,'Submitted');
    }
@@ -423,9 +436,30 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    // Another reviewer requests a correction while this browser retains the original submission.
    await reloadApprovals.click();
    await submittedRow.click();
+   const otherReview = await context.newPage();
+   otherReview.on('pageerror',e=>errors.push(e.message));
+   await otherReview.setViewportSize({width:375,height:812});
+   await otherReview.goto(page.url());
+   await otherReview.locator('tbody tr').filter({hasText:today}).click();
    const decisionPath = '/api/timesheets/'+saved.body.id+'/status';
    const reject = await request(decisionPath,{method:'PATCH',body:{status:'Rejected',reason:'Synthetic revision',expected_write_token:saved.body.write_token}});
    assert.equal(reject.status,200,JSON.stringify(reject.body));
+   const priorDecisions = () => pool.query('select count(*)::int n from work_submission_decisions');
+   const afterRejection = (await priorDecisions()).rows;
+   const closed = otherReview.waitForResponse(r=>new URL(r.url()).pathname===decisionPath && r.request().method()==='PATCH');
+   await otherReview.getByRole('button',{name:'Approve',exact:true}).click();
+   const refusal = await closed;
+   assert.equal(refusal.status(),422);
+   assert.equal((await refusal.json()).code,'WORK_REVIEW_NO_LONGER_PENDING');
+   await otherReview.getByText('This timesheet is no longer awaiting review. Reload approvals and choose All Statuses to check the outcome.').waitFor();
+   await expectClosedQueue(otherReview);
+   await otherReview.keyboard.press('Enter');
+   await otherReview.getByRole('region',{name:'Approval queue',exact:true}).waitFor();
+   assert.equal(await otherReview.locator('tbody tr').filter({hasText:today}).count(),0);
+   await otherReview.getByLabel('Status',{exact:true}).selectOption('All');
+   await otherReview.locator('tbody tr').filter({hasText:today}).getByText('Rejected',{exact:true}).waitFor();
+   assert.deepEqual((await priorDecisions()).rows,afterRejection);
+   await otherReview.close();
    const revised = await request('/api/timesheets',{method:'POST',identity:identities.reader,body:{
      employee_id:f.ownerId,week_ending:today,status:'Submitted',entries:entries.map(entry=>({...entry,remark:'Corrected work'}))}});
    assert.equal(revised.status,200,JSON.stringify(revised.body));
@@ -443,6 +477,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(conflict.status(),409);
    await page.getByText('This timesheet changed after you reviewed it. Reload approvals and review the revised work.').waitFor();
    assert.equal((await conflict.json()).code,'WORK_REVIEW_VERSION_CHANGED');
+   await expectClosedQueue(page);
    const staleRejection = await request(decisionPath,{method:'PATCH',body:{
      status:'Rejected',reason:'Synthetic delayed review',expected_write_token:saved.body.write_token}});
    assert.equal(staleRejection.status,409);
