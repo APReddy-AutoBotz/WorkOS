@@ -13,26 +13,37 @@ const statusText={
 
 export function FixedFeeStatement({context,engagement,through}:{context:CommercialDraftingContext;engagement:string;through:string}) {
   const [frequency,setFrequency]=useState<typeof frequencies[number]>('Weekly');
-  const [data,setData]=useState<Awaited<ReturnType<typeof commercialDraftingService.fixedFeeStatement>>|null>(null);
+  type Statement=Awaited<ReturnType<typeof commercialDraftingService.fixedFeeStatement>>;
+  const [view,setView]=useState<{current:Statement}|{history:NonNullable<Statement['saved']>}|null>(null);
+  const data=view && 'current' in view ? view.current : null;
+  const history=view && 'history' in view ? view.history : null;
   const [explanation,setExplanation]=useState('');
   const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   async function inspect(version?:number,sign=false) {
+    if (sign && !data?.token) return;
     setBusy(true);setMessage('');
     try {
       const command=sign && data?.token?{expectedToken:data.token,reason,...(data.status==='explanation_required'?{reductionExplanation:explanation}:{})}:undefined;
       const result=await commercialDraftingService.fixedFeeStatement(engagement,through,frequency,context,{version,command});
-      if (isCommercialDraftingContextCurrent(context)) {setData(result);if (sign) {setReason('');setExplanation('');}}
+      if (isCommercialDraftingContextCurrent(context)) {
+        if (version!==undefined) {
+          if (!result.saved) throw new Error('Signed statement unavailable');
+          setView({history:result.saved});
+        } else setView({current:result});
+        if (sign || version!==undefined) {setReason('');setExplanation('');}
+      }
     } catch {
-      if (isCommercialDraftingContextCurrent(context)) {setData(null);setMessage('Inspect the period again to verify sign-off authority and evidence.');}
+      if (isCommercialDraftingContextCurrent(context)) {setView(null);setMessage('Inspect the period again to verify sign-off authority and evidence.');}
     } finally {setBusy(false);}
   }
-  const signed=data?.saved,report=data?.report;
+  const signed=history??data?.saved,report=data?.report;
   return <section aria-label="Fixed-fee period statement"><fieldset disabled={busy}>
     <legend>Management valuation statement through {through}</legend>
     <label>Reporting frequency <select value={frequency} onChange={e=>{
-      setFrequency(e.target.value as typeof frequency);setData(null);setReason('');setExplanation('');setMessage('');
+      setFrequency(e.target.value as typeof frequency);setView(null);setReason('');setExplanation('');setMessage('');
     }}>{frequencies.map(f=><option key={f}>{f}</option>)}</select></label>
-    <button type="button" onClick={()=>void inspect()}>Inspect period statement</button>
+    <button type="button" onClick={()=>void inspect()}>{history?'Return to current period':'Inspect period statement'}</button>
+    {history && <p role="status">Viewing signed version {history.version} (read-only).</p>}
     {data && <p>{statusText[data.status]}</p>}
     {report && <p>{report.currency} · Opening {report.opening.amount} · Closing {report.closing.amount} · Period movement {report.movement}</p>}
     {report && (data?.status==='ready' || data?.status==='explanation_required') && context.canSignFixedFeeStatement && signed?.report.period.revision!==report.period.revision && <>
@@ -42,7 +53,7 @@ export function FixedFeeStatement({context,engagement,through}:{context:Commerci
     </>}
     {signed && <div><p>Signed version {signed.version} · {signed.report.currency} {signed.report.movement} · {signed.reason}</p>
       {signed.reductionExplanation && <p>Reduction explanation: {signed.reductionExplanation}</p>}
-      <details><summary>Signed balances and source records</summary>
+      <details key={signed.id}><summary>Signed balances and source records</summary>
         <p>Period {signed.report.period.startsOn} to {signed.report.period.endsOn} · Revision {signed.report.period.revision}</p>
         <p>Signed {signed.signedAt} · Signer {signed.actorId} · Statement {signed.id}</p>
         {[signed.report.opening,signed.report.closing].map(b=><p key={b.date}>{b.date} · {b.profile} · {signed.report.currency} {b.amount} · {b.sources.join(', ')||'Before service began'}</p>)}

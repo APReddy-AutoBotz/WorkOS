@@ -1716,6 +1716,8 @@ WOS-APR-007, WOS-COM-011 and WOS-NFR-DAT-006. Migration 105 and the fixed-fee Po
 
 ### Fixed-fee period statements
 
+WOS-APR-007, WOS-COM-011 and WOS-RPT-003. [Statement history](../../src/pages/FixedFeeStatement.tsx) displays only the selected signed evidence during historical review. The [PostgreSQL and Chromium journey](../../tests/support/fixed-fee-statement-journey.mjs) opens the earlier signature by keyboard, checks that current balances and signing controls are absent, then retrieves the latest signed version.
+
 WOS-APR-007, WOS-COM-011, WOS-RPT-003 and WOS-NFR-DAT-006. Migration 106, the fixed-fee PostgreSQL and browser journeys, and the opt-in permission registry cover locked-period sign-off, immutable evidence, duplicate requests and correction after reopening.
 
 ### WOS-COM-007 fixed-fee expense budgets
