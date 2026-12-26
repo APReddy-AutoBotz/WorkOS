@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 import {validCapacityRange} from '../../shared/worker-capacity.mjs';
 import {ApiClientError} from '../services/apiClient';
 import {term, termTitle} from '../config/terminology';
@@ -13,7 +13,12 @@ const ProjectContributionView = ({projectId}: {projectId: string; key?: string})
   const [from, setFrom] = useState(''), [to, setTo] = useState('');
   const [report, setReport] = useState<ProjectContributionReport | null>(null);
   const [retentionPending, setRetentionPending] = useState(false);
-  const [phase, setPhase] = useState<'idle' | 'loading' | 'ready' | 'failed' | 'denied'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'ready' | 'failed' | 'denied' | 'stale'>('idle');
+  const reload = useRef<HTMLButtonElement>(null);
+  const staleNotice = useId();
+  useEffect(() => {
+    if (phase === 'stale' && document.activeElement === document.body) reload.current?.focus();
+  }, [phase]);
   const generation = useRef(0), mounted = useRef(false), owner = useRef<ProjectContributionContext | null>(null);
   const clear = (next: typeof phase = 'idle') => {generation.current++; owner.current = null; setReport(null); setRetentionPending(false); setPhase(next);};
   useEffect(() => {
@@ -49,8 +54,12 @@ const ProjectContributionView = ({projectId}: {projectId: string; key?: string})
     <form className="flex flex-wrap items-end gap-4" onSubmit={event => {event.preventDefault(); void load();}}>
       <label className="text-sm">Period starts<input className="block border rounded px-3 py-2 mt-1" aria-label={`${projectTitle} period starts`} type="date" value={from} disabled={retentionPending} onChange={event => {clear(); setFrom(event.target.value);}}/></label>
       <label className="text-sm">Period ends<input className="block border rounded px-3 py-2 mt-1" aria-label={`${projectTitle} period ends`} type="date" value={to} disabled={retentionPending} onChange={event => {clear(); setTo(event.target.value);}}/></label>
-      <button type="submit" className="btn-primary px-4 py-2" disabled={phase === 'loading' || retentionPending || !validCapacityRange(from, to)}>{phase === 'failed' || phase === 'denied' ? `Retry ${projectTerm} contribution` : `Load ${projectTerm} contribution`}</button>
+      <button ref={reload} type="submit" aria-describedby={phase === 'stale' ? staleNotice : undefined}
+        className="btn-primary px-4 py-2" disabled={phase === 'loading' || retentionPending || !validCapacityRange(from, to)}>{phase === 'stale' ? `Reload ${projectTerm} contribution` : phase === 'failed' || phase === 'denied' ? `Retry ${projectTerm} contribution` : `Load ${projectTerm} contribution`}</button>
     </form>
+    {phase === 'stale' && <p id={staleNotice} role="alert" className="rounded-lg border-l-4 border-primary bg-primary/5 px-4 py-3 text-sm text-heading">
+      The data changed before this report could be saved. Reload the {projectTerm} contribution and review the updated figures before saving.
+    </p>}
     <p className="text-xs text-body/70">Choose up to 366 dates. Each visible worker with a recorded assignment or {projectTerm} work in the period counts once. Capacity covers the full period, including part-time schedules and once-only leave/holiday reductions. This is {projectTerm} contribution, not whole-worker utilization or billing eligibility.</p>
     {phase === 'loading' && <p role="status">Loading {projectTerm} contribution…</p>}
     {phase === 'failed' && <p role="alert">{projectTitle} contribution could not be loaded. Check your connection and retry.</p>}
@@ -66,7 +75,7 @@ const ProjectContributionView = ({projectId}: {projectId: string; key?: string})
       {report.result.controls && <p className="text-sm">Work controls: Draft {report.result.controls.hoursByStatus.Draft}h · Submitted {report.result.controls.hoursByStatus.Submitted}h · Rejected {report.result.controls.hoursByStatus.Rejected}h · Approved {report.result.controls.hoursByStatus.Approved}h. Approved reconciliation: included {report.result.controls.knownIncludedHoursExact}h + excluded {report.result.controls.knownExcludedHoursExact}h + unresolved {report.result.controls.unresolvedApprovedHoursExact}h.</p>}
       {report.result.rows && report.result.rows.length > 0 && <div className="overflow-x-auto"><table className="w-full text-left text-sm"><caption className="text-left font-medium mb-2">Visible worker contribution · {report.result.workerCount} distinct workers</caption><thead><tr><th scope="col">Worker</th><th scope="col">Included approved</th><th scope="col">Eligible capacity</th><th scope="col">Contribution</th><th scope="col">Context</th></tr></thead><tbody>{report.result.rows.map((row, index) => <tr key={row.employeeId} className="border-t"><th scope="row" className="py-3 font-normal">{report.workers[index].name} · {report.workers[index].code}</th><td>{hours(row.includedHoursExact)}</td><td>{hours(row.eligibleAvailableHoursExact)}</td><td>{row.percentage ? `${row.percentage.displayPercent}%` : row.status === 'not_applicable' ? 'Not applicable' : 'Unavailable'}</td><td>{row.reasonCodes.join(', ') || 'Resolved'}</td></tr>)}</tbody></table></div>}
       <p className="text-xs text-body/70">Uses retained category inclusion and matching approved-work evidence. Observation reflects current source records, not a reconstruction of past approval-time state.</p>
-      {owner.current && <ProjectContributionExport key={report.result.sourceToken + report.result.observedAt} result={report.result} context={owner.current} onPendingChange={setRetentionPending} onAccessDenied={() => clear('denied')}/>}
+      {owner.current && <ProjectContributionExport key={report.result.sourceToken + report.result.observedAt} result={report.result} context={owner.current} onPendingChange={setRetentionPending} onSourceChanged={() => clear('stale')} onAccessDenied={() => clear('denied')}/>}
     </article>}
   </section>;
 };

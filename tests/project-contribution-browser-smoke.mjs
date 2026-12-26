@@ -49,7 +49,26 @@ try {
   await page.getByRole('button', {name: 'Load retained report history'}).click();
   await page.waitForFunction(() => window.projectContributionHarness.pending() > 0); await settle('history');
   await page.getByRole('button', {name: 'Download retained CSV', exact: true}).waitFor();
+  // An unrelated conflict must keep the intent for reconciliation. Only a verified source change retires the view.
+  await page.getByRole('button', {name: 'Retain report for export'}).click();
+  await page.waitForFunction(() => window.projectContributionHarness.pending() > 0);
+  await settle('other-conflict');
+  await page.getByText(/Retention is not confirmed/).waitFor();
+  assert.ok(await page.getByLabel('Project period starts').isDisabled());
+  await page.getByRole('button', {name: 'Retry same report request'}).click();
+  await page.waitForFunction(() => window.projectContributionHarness.pending() > 0);
+  const outside = page.getByRole('button', {name: 'Toggle report'});
+  await outside.focus();
+  await settle('source-changed');
+  await page.getByRole('button', {name: 'Reload project contribution'}).waitFor();
+  assert.ok(await outside.evaluate(el => el === document.activeElement));
+  assert.equal(await result.count(), 0);
+  assert.equal(await page.getByText('Synthetic private failure detail').count(), 0);
+  const intents = await page.evaluate(() => window.projectContributionHarness.calls().filter(call => call.method === 'POST').map(call => call.body));
+  assert.deepEqual(intents.at(-1), intents.at(-2));
+  assert.equal(intents.length, mutationsBeforeReconcile + 2);
   await dates('2026-10-23'); assert.equal(await result.count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
   await load(); await page.getByRole('button', {name: 'Change project'}).click();
   assert.equal(await page.getByLabel('Project period starts').inputValue(), '');
   await settle('ready'); assert.equal(await result.count(), 0);
