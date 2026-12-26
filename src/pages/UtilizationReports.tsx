@@ -78,7 +78,7 @@ const getExceptionCount = (lens: ReportLens, report?: UtilizationReport) => {
   return report.summary.overloaded;
 };
 
-type OverviewStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error';
+type OverviewStatus = 'loading' | 'ready' | 'access' | 'unavailable' | 'error' | 'changed' | 'denied';
 type OverviewResult = { status: OverviewStatus; context?: RateContext | null; reports: Partial<Record<ReportLens, UtilizationReport>> };
 
 // Keep successful reports, normalizers and calculations on their existing service path.
@@ -96,6 +96,12 @@ export const readUtilizationOverview = async () => {
 
 export const UtilizationOverviewStatus = ({ status, retry }: {status: OverviewStatus; retry: () => void}) => {
   if (status === 'ready') return null;
+  if (status === 'changed' || status === 'denied') return (
+    <p id="weekly-refresh-reason" role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-heading">
+      {status === 'changed' ? 'Weekly actuals changed.' : 'Access to the weekly report could not be confirmed.'}
+      {' '}No file was downloaded. Refresh to review the current reports.
+    </p>
+  );
   if (status === 'loading') return (
     <div role="status" className="flex items-center justify-center gap-3 rounded-2xl border border-border-light bg-white p-8">
       <Loader2 aria-hidden="true" className="animate-spin text-primary" size={24} />
@@ -168,6 +174,11 @@ export const UtilizationReports = () => {
   }, [loadReports]);
 
   const { reports, status } = result;
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const needsRefresh = status === 'changed' || status === 'denied';
+  useEffect(() => {
+    if (needsRefresh) refreshButton.current?.focus();
+  }, [needsRefresh]);
   const selectedReport = status === 'ready' ? reports[selectedLens] : undefined;
   const selectedConfig = reportLenses.find(report => report.id === selectedLens) || reportLenses[0];
   const weekRange = useMemo(() => selectedReport && approvedWeekRange(selectedReport), [selectedReport]);
@@ -196,7 +207,9 @@ export const UtilizationReports = () => {
           <p className="mt-1 text-sm">Compare planned load, approved weekly work and the three-month forecast.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={loadReports} aria-label="Refresh utilization reports" className="btn-secondary inline-flex min-h-11 items-center gap-2 text-sm">
+          <button ref={refreshButton} type="button" onClick={loadReports} aria-label="Refresh utilization reports"
+            aria-describedby={needsRefresh ? 'weekly-refresh-reason' : undefined}
+            className="btn-secondary inline-flex min-h-11 items-center gap-2 text-sm">
             <RefreshCw aria-hidden="true" size={14} /> Refresh
           </button>
           {selectedLens === 'actual' && selectedReport && selectedReport.summary.rows > 0
@@ -300,7 +313,11 @@ export const UtilizationReports = () => {
                 Reports Center
               </Link>
             </div>
-            {selectedLens === 'actual' && <WeeklyActualExport report={selectedReport} context={result.context} />}
+            {selectedLens === 'actual' && <WeeklyActualExport report={selectedReport} context={result.context}
+              onInvalidated={reason => {
+                requestVersion.current += 1;
+                setResult({ status: reason, reports: {} });
+              }} />}
           </Card>
 
           <Card title={`${selectedConfig.title} Exceptions`} className="min-w-0 rounded-xl">
