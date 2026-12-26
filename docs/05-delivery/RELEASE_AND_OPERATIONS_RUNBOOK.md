@@ -489,6 +489,12 @@ The budget approval test retains a preview token tied to its UTC date. The retai
 
 Run `node --test tests/commercial-utc-window-smoke.mjs` for the boundary cases. With an isolated `WORKOS_TEST_DATABASE_URL`, run `node tests/budget-approval-postgres-smoke.mjs` and `npm run test:commercial-drafting-postgres`. Run `node tests/tm-billing-eligibility-postgres-smoke.mjs` and `npm run test:commercial-drafting-journey -- --restore-credit` with the matching PostgreSQL tools and Chromium. Check the policy conflict and retainer audit rollback assertions. If the database clock fails to advance, inspect the test database and runner clocks before repeating the check. To roll back the expanded coverage, revert the two new setup calls, the browser option and its boundary test together. Application clocks and data are unaffected.
 
+## Verify work outcome recipients
+
+Run `npm run test:work-approval` and `npm run test:work-approval-postgres` on an isolated test installation. Check that a self-submitted week has one completion recipient with both requester and worker reasons. For a correction submitted on another worker's behalf, verify both accounts separately. Missing access must never redirect the event or leave a partial mandatory notification. Verify rollback after a failed second recipient insert and an unchanged decision on replay.
+
+Restore the earlier API build to roll back. Keep recipient records, audit history, provider settings and grants intact.
+
 ## Verify the approval queue
 
 Interrupt the refresh after a synthetic bulk decision. The previous queue should disappear. Use Check saved decisions twice in quick succession. Confirm a single scoped GET per group of up to 25 original IDs, with no new decision, export or audit mutation. The current status and original response should appear separately. A removed direct report must have no visible name or date. A conflicting or duplicate result should withhold the entire check. A scope change during a read must close the review.
