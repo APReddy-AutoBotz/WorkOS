@@ -860,14 +860,14 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       </section>
       {editable() && !isFutureWeek && !hasInvalidHours &&
         <section aria-label={teamsPreview ? 'Quick entry review' : undefined} ref={quickReview} tabIndex={teamsPreview ? -1 : undefined}>
-          <WeeklyQuickEntry key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}
+          <Fragment key={currentWeekKey + ':' + mode + ':' + dailyIndex + ':' + teamsPreview}><WeeklyQuickEntry
             teamsPreview={teamsPreview} workerId={currentUserId}
             onShowDay={modes?.enabledModes.includes('daily') ? showPreviewDay : undefined}
             weekStart={gridStart} today={serverDate} visibleDays={visibleIndices} projects={assignedProjects} categoryDays={categoryDays}
             dayHours={day => sumHours(rows.map(row => captureCellHours(row,day,hourDrafts)))}
             occupied={(day,id) => rows.some(row => (id === null ? row.workType === 'Non-client Work' : row.projectId === id)
               && captureCellPresent(row,day,hourDrafts))}
-            onApply={applyQuickEntries}/>
+            onApply={applyQuickEntries}/></Fragment>
         </section>}
       <fieldset disabled={!editable()} className="min-w-0">
         <legend className="sr-only">Work entries</legend>
