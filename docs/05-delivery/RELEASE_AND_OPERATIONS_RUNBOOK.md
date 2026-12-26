@@ -3037,6 +3037,12 @@ Resolve any control exception using its source-specific report, then reload the 
 
 For a base-currency comparison, use a role with Settings management permission. Choose Compare in organization base currency, enter the FX rate date, and select decimal places and rounding. The report shows the native amounts alongside the comparison and lists the directed rates, revisions and sources. If coverage is incomplete, configure the effective organization profile and required rates for the exact selected date, then reload. Reload again if a rate changes before export. The CSV and audit retain the selected date, rounding and rate evidence. The comparison applies to the control totals and register states. Existing billing evidence and unbatched aging retain native currency.
 
+### Check a billing report download
+
+If Billing reconciliation cannot confirm a CSV or reports that it was already recorded, copy the reference before reloading. Search **Audit Trail** in the same organization and legal entity for that exact reference, or ask an authorized reviewer. Check the Reports action, actor and time. A matching event confirms the server recorded the export. Check your downloads separately for the file.
+
+The scoped view includes only the latest 500 events. If the request cannot be located, escalate with the reference and time before requesting another export. After checking, reload the affected report, inspect its totals and enter a new reason only if another CSV is needed. Rolling back the frontend removes the reference prompt and leaves existing audit records intact.
+
 ### Approved periods needing registration reconciliation
 
 Open closure inspection to see approved retainer and managed-service fixed periods that overlap a different registration or lack a matching responsible engagement and terms. The table shows the retained amounts for affected records. Use the existing billing workspace to reconcile terms, evidence and any overlap before registration. Registration still checks current source evidence and the issue period. If approved retainer statements overlap one another, inspect that date conflict before using an aggregate. Application rollback restores the prior closure view.

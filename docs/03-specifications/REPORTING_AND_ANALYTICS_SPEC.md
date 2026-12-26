@@ -196,6 +196,7 @@ Negative cases include:
 - Final occupying evidence cannot be released or reused.
 - Stale read-model totals fail reconciliation.
 - If the server rejects a reconciliation export because its records changed, clear the portfolio and engagement results together, including export reasons. Keep the selection and dates, announce the change and return keyboard focus to the relevant load button. Require fresh totals and a new reason before an explicit export. An uncertain outcome or a previously recorded request still requires an audit check.
+- When an export response is lost, show the request reference in a focused notice beside the relevant load control. Distinguish an already recorded request from an unconfirmed export. Clear the affected reason and pause that download until a fresh read succeeds. Keep the other report usable. Discard both references on access or scope loss. Never retry automatically. See [export recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-billing-report-download).
 - Failed adapter delivery does not claim export confirmation.
 - `Exported` or `Billed/Confirmed` cannot trigger a second finance delivery.
 
