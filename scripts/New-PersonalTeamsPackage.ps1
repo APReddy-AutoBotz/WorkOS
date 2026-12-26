@@ -32,7 +32,7 @@ function Get-TeamsIconBytes([string] $Path, [int] $Size) {
     return ,$bytes
 }
 $commands = @(
-    @{ title='my utilization'; description='See your latest approved utilization.' }
+    @{ title='Explain my utilization'; description='See which approved hours count and how eligible capacity affects the percentage.' }
     @{ title='my plan today'; description='See your planned hours and remaining capacity.' }
     @{ title='Can I take on 2 hours tomorrow?'; description='Check whether extra hours fit without changing your plan.' }
     @{ title='my week'; description='Check the current week and outstanding corrections.' }
