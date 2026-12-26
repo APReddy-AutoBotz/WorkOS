@@ -101,6 +101,10 @@ export function PermissionReview({change, permission, actor, scope, dismiss, con
         </dl>
         <div id={description} className="space-y-2 text-sm leading-relaxed">
           <p>{impact(change)}</p>
+          {change.permissionKey === 'commercial.contracts.view' && (
+            <p>To open commercial drafts, the active role must be directly assigned to the account.
+              Organization and legal entity restrictions still apply.</p>
+          )}
           {(change.permissionKey === reportExportKey || reconciliationViewKeys.some(key => key === change.permissionKey)) && (
             <p className="rounded-lg bg-primary-soft p-3 text-primary-strong">
               Check report downloads before confirming. Report export combines with T&amp;M reconciliation views
