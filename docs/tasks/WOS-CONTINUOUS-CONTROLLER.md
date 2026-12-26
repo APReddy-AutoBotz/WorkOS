@@ -66,6 +66,8 @@ For the owner request and single-line result, parsing normalizes CRLF to LF and 
 
 ### Native connector protocol v1
 
+The [recognized closings](../../.github/scripts/codex-review-evidence.cjs) include the exact string `Nice work!` on either pinned receipt template. Case, punctuation and whitespace must match. The closing carries no approval authority on its own.
+
 The alternative native format requires exactly two connector responses after the latest exact owner request. Both must be issue comments from GitHub bot ID `199175422`, login `chatgpt-codex-connector[bot]`, type `Bot`, posted through app ID `1144995`. The controller verifies both complete templates in [the v1 parser](../../.github/scripts/codex-review-evidence.cjs).
 
 - The manual review summary can be updated in place. Its canonical machine record must name the full current commit, show completed code review with both findings flags explicitly false and contain the inactive security section. This supplies no security clearance. Its visible status, timestamp and seven-character revision must agree.
