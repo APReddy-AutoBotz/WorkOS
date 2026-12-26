@@ -17,10 +17,12 @@ export const EntraLoginComplete = () => {
       controller.abort();
       retry('entra_session_timeout');
     }, 12_000);
-    authService.completeEntraLogin(controller.signal).then(session => {
+    authService.completeEntraLogin(controller.signal).then(result => {
       if (controller.signal.aborted) return;
       window.clearTimeout(timer);
-      if (session) {
+      if (result === 'storage-unavailable') {
+        navigate('/login?storage=unavailable', { replace: true, state: takeRetryWorkspace() });
+      } else if (result === 'signed-in') {
         navigate(takeSignInDestination(), { replace: true });
       } else {
         retry('entra_session_failed');
