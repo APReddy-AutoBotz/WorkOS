@@ -6,7 +6,7 @@ import {seedCapacity,capacityDefinition} from './support/worker-capacity-test.mj
 import {seedWorkPeriods} from './support/work-assignment-test.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {currentFridayWorkWeek} from '../shared/own-work-actions.mjs';
-import {runDailyChecks} from '../server/modules/integrations/personal-teams-service.mjs';
+import {receivePersonalMessage,runDailyChecks} from '../server/modules/integrations/personal-teams-service.mjs';
 import {releaseEnvironment} from '../server/modules/module-releases.mjs';
 
 await withCommercialDatabase(async ({pool,databaseUrl})=>{
@@ -71,6 +71,14 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       const options={pool,settings,getEffectivePermissionsForUser:async()=>needed,
         buildEmployeeScopeWhere:(_req,params,alias)=>{params.push(f.ownerId);return alias+'.id=$'+params.length;},
         buildProjectScopeWhere:()=> 'true',connector:{send:async(address,text)=>sent.push({address,text})}};
+      const replies=[];
+      const interactive={...options,connector:{send:async(address,text,replyId)=>replies.push({address,text,replyId})}};
+      const address={conversationId:query.conversation.id,userId:query.from.id,serviceUrl:query.serviceUrl};
+      const ask=text=>({oid,address,text,id:randomUUID(),timestamp:new Date().toISOString()});
+      const compare = 'Can I take on 2.5 more hours tomorrow?';
+      await receivePersonalMessage(interactive,ask(compare));
+      assert.match(replies[0].text,/Planned load unavailable/);
+      assert.doesNotMatch(replies[0].text,/fits|exceeds|remaining/);
       await runDailyChecks(options);
       assert.equal(sent.length,0,'missing capacity must not be inferred as zero');
       const reset=()=>pool.query('update personal_teams_subscriptions set last_checked=null');
@@ -80,7 +88,26 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
           definition:{...capacityDefinition,partTimePercentExact:'70',hoursByWeekdayExact:['4','4','4','4','4','4','4']},
           reason:'Synthetic capacity for private checks'}});
       assert.equal(profile.status,201,JSON.stringify(profile.body));
+      const tomorrow=shiftCapacityDate(today,1);
+      const decision=ask(compare);
+      const preferences=()=>pool.query('select * from personal_teams_subscriptions').then(r=>r.rows);
+      const prior=await preferences();
+      await receivePersonalMessage(interactive,decision);
+      await receivePersonalMessage(interactive,decision);
+      assert.equal(replies.length,2,'the same question delivery must not trigger a second reply');
+      assert.equal(replies[1].replyId,decision.id);
+      assert.equal(replies[1].address.conversationId,address.conversationId);
+      assert.ok(replies[1].text.includes(tomorrow+' UTC · 0h planned / 4h eligible'));
+      assert.match(replies[1].text,/2.5h planned \(62.5%\) · 1.5h remaining\. No time booked/);
+      assert.equal(await post(activity('Can I take on 5h today?')),200);
+      const plans=(await pool.query("select * from personal_teams_receipts where intent='plan'")).rows;
+      assert.equal(plans.length,4);
+      assert.ok(plans.every(r=>r.state==='Accepted' && r.employee_id===f.ownerId));
+      assert.ok(!JSON.stringify(plans).includes(compare));
+      assert.deepEqual(await preferences(),prior,'questions must not consume daily alerts or change preferences');
+      assert.equal(await count('personal_teams_previews'),1,'only the earlier log command created a review');
       await pool.query("update teams_user_links set status='Disabled'");
+      assert.equal(await post(activity(compare)),403);
       await runDailyChecks(options);
       assert.equal(sent.length,0);
       assert.equal(await post(activity('my week')),403);

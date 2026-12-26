@@ -1,4 +1,5 @@
 import {weekQuestion} from '../../../shared/week-question.mjs';
+import {capacityAnswer,capacityQuestion,planText} from './personal-capacity.mjs';
 import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
 import {shiftCapacityDate} from '../../../shared/worker-capacity.mjs';
 import {actualPercent} from '../../../shared/actual-work.mjs';
@@ -12,7 +13,7 @@ export function personalCommand(text) {
       enabled:command.endsWith(' on')};
   if (/^(?:log|add) [a-z]{3,9} \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
     return {intent:'entry',entry:text};
-  return {intent:weekQuestion(text) ?? 'help'};
+  return capacityQuestion(text) ?? {intent:weekQuestion(text) ?? 'help'};
 }
 
 export function loadSignal(load,low) {
@@ -23,10 +24,6 @@ export function loadSignal(load,low) {
   if (n > 100n*d) return 'over_capacity';
   return low && n < BigInt(low)*d ? 'spare_capacity' : null;
 }
-
-const planText = (day,load) => load.status === 'available'
-  ? day+' · '+load.plannedHours+'h planned / '+load.eligibleHours+'h eligible ('+load.displayPercent+'%)'
-  : day+(load.status === 'not_applicable' ? ' · No eligible capacity.' : ' · Planned load unavailable.');
 
 async function workSummary(c,req,today) {
   const {organizationId,legalEntityId} = req.organizationScope;
@@ -42,12 +39,15 @@ async function workSummary(c,req,today) {
     '\nWeeks returned for correction · '+summary.corrections;
 }
 
-export async function personalAnswer(c,req,intent,options) {
+export async function personalAnswer(c,req,command,options) {
   const {today,user:{employeeRecordId:id}} = req;
   const {origin,hour} = options.settings;
-  switch (intent) {
-    case 'plan':
-      return planText(today,await readDailyLoad(c,req,id,today,options))+'\n'+origin;
+  switch (command.intent) {
+    case 'plan': {
+      const date = command.day === 'tomorrow' ? shiftCapacityDate(today,1) : today;
+      const load = await readDailyLoad(c,req,id,date,options);
+      return capacityAnswer(date,load,command.extraHours)+'\n'+origin;
+    }
     case 'actions':
       return await workSummary(c,req,today)+'\n'+origin+'/timesheets';
     case 'actual': {
@@ -60,6 +60,7 @@ export async function personalAnswer(c,req,intent,options) {
     }
     default:
       return 'Try “my utilization”, “my plan today” or “what’s pending?”.\n'+
+        'Ask “Can I take on 2 hours tomorrow?” to check daily capacity without booking time.\n'+
         'To prepare a current-week entry, send “log Mon 4h on PROJECT” and review it in the app. No changes saved.'+
         (hour === null ? '' : '\nFor one daily message when needed, send “follow ups on” or “alerts on”. Send “stop” to end both.');
   }

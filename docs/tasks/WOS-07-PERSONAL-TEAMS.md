@@ -9,7 +9,9 @@ Install the approved app in personal scope. Open a private chat and send one mes
 | Send | Result |
 | --- | --- |
 | `my utilization` | The latest completed approved week, dates, included hours and eligible capacity. Zero capacity, unavailable data and no approved week are separate outcomes. |
-| `my plan today` | Today's planned hours and eligible hours in UTC. |
+| `my plan today` or `my plan tomorrow` | UTC date, planned and eligible hours, planned percentage and the exact hours remaining or over capacity. |
+| `How many hours do I have left today?` | Your unallocated daily capacity after existing assignments. |
+| `Can I take on 2.5 hours tomorrow?` or `What if I add two hours today?` | See whether the additional hours fit, your projected planned load and any shortfall. This question never books time. |
 | `what’s pending?` | Current Friday-ending week status, saved hours and number of returned weeks. |
 | `log Mon 4h on AT1 #AT-42` or `log Tue 2h internal` | A link to review one line for the current week. Open within 15 minutes. Check the day, choose required categories and complete evidence. Add to the editor, then save or submit explicitly. |
 | `follow ups on` or `follow ups off` | Change the optional reminder for unfinished work. |
@@ -17,6 +19,12 @@ Install the approved app in personal scope. Open a private chat and send one mes
 | `stop` | Turn off both optional checks and clear the saved delivery address. Mandatory notifications continue. |
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
+
+### Checking an extra request
+
+Ask about **today** or **tomorrow** in UTC. Use a positive amount up to 24 hours with up to four decimal places, or spell out one through twelve. For example, with 6 hours planned out of 8 eligible, another 2.5 hours would bring the plan to 106.25%, half an hour over capacity. The comparison uses exact hours before rounding the displayed percentage. Daily capacity cannot tell you whether a specific calendar slot is free.
+
+The answer uses the signed-in worker's dated assignments, calendar and approved leave. Unavailable inputs or zero eligible hours prevent a fit decision. Questions about another person, an unsupported period or an additional action return help. A what-if question records only the usual plan delivery receipt. It cannot change allocations, timesheets, subscriptions or the next daily check.
 
 ## Buyer setup
 
@@ -70,6 +78,10 @@ The digest selects one unfinished week in the last 35 days, including today. It 
 - The ledger stores scoped account, employee, binding fingerprint, operation, intent, signal types, delivery state and timestamps. It excludes chat text, provider tokens and reply content. A recognized work line alone is kept separately for up to 15 minutes of access. Physical cleanup resumes when the optional worker runs. Microsoft chat and backups follow buyer retention. Only subscribed users have a saved connector address. Preference changes record before and after flags. Apply buyer retention and access controls to these tables and backups.
 - For a pilot, verify a rejected group message, revoked mapping, sign-in, preview, explicit save, duplicate delivery, no alert on full leave, and a single combined message for an eligible worker. Confirm `stop` takes effect before the next check. Rotate the bot secret and verify again. Do not count a mock delivery as tenant acceptance.
 - Disable the deployment flag and restart, or revoke the Teams module release for the organization. For a full rollback redeploy the prior build under the normal schema compatibility procedure. Keep the three additive tables and receipts. No saved work requires conversion. Remove the package and revoke the dedicated credential when decommissioning. Clear obsolete preview text and conversation references under the buyer's retention procedure.
+
+### Rehearse and roll back capacity answers
+
+Use an approved pilot employee with known capacity. Compare `my plan today` with the employee workspace, then try an amount that exactly fills the day and an amount 0.0001 hours larger. Check that only a plan receipt appears for each question and that replay of an activity produces no second response. Verify that a day of full leave yields no percentage or fit recommendation. The current package adds a suggested question. Existing installations can type it directly. Revert the API change and restore the previous package if needed. No new setting, grant, model service or migration is involved.
 
 ## Verification
 
