@@ -197,6 +197,13 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
     ['/approvals','/approvals','timeout'],
     ['/timesheets','/','late-retry'],
     ['/timesheets?teamsPreview='+preview,'/','retry-teams'],
+    ['/timesheets/approval?worker=private#row','/timesheets/approval','cancel'],
+    ['/reports/center','/reports/center','provider-failure'],
+    ['/approvals','/approvals','start-failure'],
+    ['/timesheets','/','cancel-expired'],
+    ['/timesheets?teamsPreview='+preview,'/','cancel-teams'],
+    ['/reports/center','/','invalid-state'],
+    ['/commercial-drafting','/','ambiguous-error'],
     ['/timesheets','/timesheets'], ['/timesheets/approval','/timesheets/approval'],
     ['/reports/center','/reports/center'], ['/reports/data-quality','/reports/data-quality'],
     ['/approvals','/approvals'],
@@ -206,7 +213,12 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
   ]) {
     const page = await browser.newPage({viewport:{width:375,height:820}});
     let starts = 0;
-    const retry = ['retry', 'timeout', 'late-retry', 'retry-teams'].includes(alter);
+    const redirectError = {
+      cancel:'access_denied', 'cancel-expired':'access_denied', 'cancel-teams':'access_denied',
+      'provider-failure':'entra_callback_failed', 'start-failure':'entra_start_failed',
+      'invalid-state':'entra_invalid_state', 'ambiguous-error':'access_denied&workspace=inbox',
+    }[alter];
+    const retry = !!redirectError || ['retry', 'timeout', 'late-retry', 'retry-teams'].includes(alter);
     const release = Promise.withResolvers();
     if (alter === 'timeout') await page.clock.install();
     page.on('pageerror',error=>unexpected.push(error.name));
@@ -218,6 +230,8 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
       if (url.pathname === '/api/auth/entra/start') {
         starts++;
         assert.equal(url.href,origin+'/api/auth/entra/start?returnTo=%2F');
+        if (starts === 1 && redirectError)
+          return route.fulfill({status:302,headers:{Location:'/login?error='+redirectError}});
         return route.fulfill({status:302,headers:{Location:'/auth/entra/complete'}});
       }
       if (retry && starts === 1 && url.pathname === '/api/auth/me') {
@@ -266,11 +280,17 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
       await page.goto(target);
     }
     if (retry) {
-      await page.waitForURL(origin+'/login?error='+(alter === 'timeout' ? 'entra_session_timeout' : 'entra_session_failed'));
+      await page.waitForURL(origin+'/login?error='+(redirectError ?? (alter === 'timeout' ? 'entra_session_timeout' : 'entra_session_failed')));
       await enter.waitFor();
       assert.equal(starts,1);
+      if (redirectError) {
+        const retained = expected !== '/' || alter === 'cancel-expired';
+        assert.equal(await page.getByText(/continue to the requested workspace/).count(),retained ? 1 : 0);
+        if (redirectError === 'access_denied') assert.match(await page.getByRole('alert').innerText(),/Sign-in was interrupted/);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
       assert.ok(await page.evaluate(k=>!sessionStorage.getItem(k) && !sessionStorage.getItem('personal-teams-review'),key));
-      if (alter === 'late-retry') await page.clock.setFixedTime(new Date(JSON.parse(hint).expires + 1));
+      if (alter === 'late-retry' || alter === 'cancel-expired') await page.clock.setFixedTime(new Date(JSON.parse(hint).expires + 1));
       // Only an explicit second action starts sign-in. A retry cannot extend the deadline.
       if (alter === 'retry') {
         await enter.press('Enter');
@@ -278,7 +298,7 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
         await enter.evaluate(link=>link.addEventListener('click',event=>event.preventDefault(),{once:true}));
         await enter.press('Enter');
         const saved = await page.evaluate(k=>sessionStorage.getItem(k),key);
-        assert.equal(saved,alter === 'timeout' ? hint : null);
+        assert.equal(saved,alter === 'timeout' || (redirectError && expected !== '/') ? hint : null);
         await page.goto(origin+await enter.getAttribute('href'));
       }
     }
