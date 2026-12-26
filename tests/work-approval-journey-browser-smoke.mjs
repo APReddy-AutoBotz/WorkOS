@@ -490,14 +490,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 const replacement=reassign.getByLabel('Replacement reviewer',{exact:true});
                 const explanation=reassign.getByLabel('Reassignment reason',{exact:true});
                 const transfer=reassign.getByRole('button',{name:'Reassign pending stage',exact:true});
-                const transferReason='Synthetic pending reviewer transfer';
+                const transferReason='Synthetic pending reviewer transfer\nThe reporting line changed during review.';
+                const checkReason = async (control, value) => {
+                    await control.fill(value);
+                    assert.equal(await control.inputValue(),value);
+                    assert.ok(await control.evaluate(el=>el.tagName==='TEXTAREA' && el.maxLength===1000 &&
+                        el.scrollWidth<=el.clientWidth+1 && el.clientHeight>=3*parseFloat(getComputedStyle(el).lineHeight)));
+                };
                 const prepareTransfer=async()=>{
                     await inspectReviewer.click();
                     await unavailable.waitFor();
                     assert.equal(await replacement.inputValue(),'');
                     assert.equal(await explanation.inputValue(),'');
                     await replacement.selectOption(identities.requester.id);
-                    await explanation.fill(transferReason);
+                    await checkReason(explanation,transferReason);
                 };
                 await prepareTransfer();
                 await setPreviousScope(true);
@@ -513,7 +519,10 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                 await setPreviousScope(false);
                 await prepareTransfer();
                 await transfer.click();
-                await ap.getByRole('region',{name:'Work stage reassignment history',exact:true}).getByText(transferReason,{exact:true}).waitFor();
+                const transfers=ap.getByRole('region',{name:'Work stage reassignment history',exact:true});
+                const retainedReason=transfers.getByText(/Synthetic pending reviewer transfer/);
+                await retainedReason.waitFor();
+                assert.equal(await retainedReason.textContent(),transferReason);
                 const replacementContext=await contextFor(identities.requester,adminPermissions);
                 try {
                     const page=await replacementContext.newPage();
@@ -524,8 +533,21 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                     const inbox=panel(page);
                     await inbox.getByLabel('Approval instance reference',{exact:true}).fill(stalled.id);
                     await inbox.getByRole('button',{name:'Load current work approval',exact:true}).click();
-                    await inbox.getByLabel('Work approval decision reason',{exact:true}).fill('Synthetic replacement completes stage');
                     await page.setViewportSize({width:375,height:812});
+                    const decisionReason='Synthetic replacement completes stage\nConfirmed the hours and reviewer transfer.';
+                    const decisionField=inbox.getByLabel('Work approval decision reason',{exact:true});
+                    await checkReason(decisionField,decisionReason);
+                    const record=inbox.getByRole('region',{name:'Work stage reassignment history',exact:true});
+                    const audit=record.getByText('Reviewer and audit details',{exact:true});
+                    const prior=record.getByText(identities.second.id,{exact:true});
+                    assert.equal(await prior.isVisible(),false);
+                    await audit.press('Enter');
+                    await prior.waitFor();
+                    await record.getByText(identities.requester.id,{exact:true}).waitFor();
+                    assert.ok(await record.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth));
+                    await audit.press('Enter');
+                    assert.equal(await prior.isVisible(),false);
+                    assert.equal(await decisionField.inputValue(),decisionReason);
                     let saved, posts = 0;
                     await page.route(url => url.pathname === stalledPath+'/decisions', async route => {
                         posts++;
@@ -553,6 +575,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
                     await result.waitFor();
                     assert.ok(await result.evaluate(focused));
                     assert.equal(saved.body.receipt.decision,'Approved');
+                    assert.equal(saved.body.receipt.reason,decisionReason);
                     assert.equal(posts,1);
                     assert.equal(await recovery.count(),0);
                     assert.equal(await approve.count(),0);
