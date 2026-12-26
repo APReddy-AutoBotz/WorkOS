@@ -53,6 +53,7 @@ const shiftDate=(date:Date,days:number)=>{const next=new Date(date);next.setUTCD
 const getWeekStart=(date:Date)=>new Date(`${captureHeaderMonday(toIsoDate(date))}T00:00:00Z`);
 const getWeekEnding=(weekStart:Date)=>toIsoDate(shiftDate(weekStart,4));
 const allDays=['Saturday','Sunday','Monday','Tuesday','Wednesday','Thursday','Friday'];
+const reviewDate = new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'short',timeZone:'UTC'});
 const hasEntryDetails = (row: any, index: number) => Boolean(
   row.evidenceUrls?.[index] || row.workReferences?.[index] || row.sourceIdentities?.[index] || row.categoryCodes?.[index]
 );
@@ -622,41 +623,58 @@ const TimesheetEditor = ({owner, savedWeek, currentWeek, setCurrentWeek, aligned
       ))}
     </dl>
   );
+  const reviewDays = loaded && readOnlyWeek ? categoryDays.map(({date},i)=>({
+    date, i, entries: rows.filter(row=>captureCellPresent(row,i,hourDrafts)),
+  })) : [];
+  const otherDays = reviewDays.filter(day=>!day.entries.length);
   const weekDetails = loaded && readOnlyWeek ? (
-    <details className="rounded-2xl border border-border-light bg-white [overflow-wrap:anywhere]">
-      <summary className="cursor-pointer px-4 py-3 font-semibold text-primary-strong">Week details</summary>
-      {weeklyHours}
-      <section aria-label="Daily hours" className="flex flex-wrap gap-x-6 gap-y-2 border-y border-border-light p-4">
-        {allDays.map((day,i)=><div key={day} className="flex flex-wrap gap-2">{day}
-          <strong className="tabular-nums text-heading">{dayTotals[i]}h</strong>
-        </div>)}
+    <details className="border-t border-border-light [overflow-wrap:anywhere]">
+      <summary className="cursor-pointer px-4 py-3 font-semibold text-primary-strong focus-visible:outline-2 focus-visible:-outline-offset-2">Week details</summary>
+      <section aria-label="Daily hours">
+        {reviewDays.filter(day=>day.entries.length).map(({date,i,entries})=>(
+          <section key={date} aria-label={date}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-y border-border-light bg-bg-secondary px-4 py-2">
+              <h3 className="font-semibold text-primary-strong"><time dateTime={date}>{reviewDate.format(new Date(date))}</time></h3>
+              <strong className="ms-auto tabular-nums text-heading">{dayTotals[i]}h</strong>
+            </div>
+            <div className="divide-y divide-border-light px-4">
+              {entries.map((row,index)=>{
+                const activity = row.categoryLabels?.[i] || row.category;
+                const name = row.projectName || assignedProjects.find(project=>project.id===row.projectId)?.name || row.clientName || activity || row.workType;
+                return <article key={row.id} className="py-3">
+                  <div className="flex flex-wrap justify-between gap-x-4 font-semibold text-heading">
+                    <h4>{name}</h4>
+                    <strong className="ms-auto tabular-nums">{captureCellHours(row,i,hourDrafts)}h</strong>
+                  </div>
+                  {activity && activity!==name && <p>{activity}</p>}
+                  {row.workType==='Project Work' && <p className="text-xs font-medium text-primary-strong">
+                    {(row.billables?.[i]??row.billable) ? 'Billing requested' : 'No billing requested'}
+                  </p>}
+                  {row.remarks[i] && <p className="my-1 whitespace-pre-wrap">{row.remarks[i]}</p>}
+                  <WorkReference value={row.workReferences?.[i]}/>
+                  <EvidenceLink value={row.evidenceUrls?.[i]}/>
+                  <WorkSourceIdentity value={row.sourceIdentities?.[i]}/>
+                  {row.categoryReferences?.[i] ?
+                    <details className="text-sm">
+                      <summary className="min-h-11 cursor-pointer content-center font-medium text-primary-strong">
+                        Category details<span className="sr-only"> for {name}, {allDays[i]}, entry {index+1}</span>
+                      </summary>
+                      <WorkCategory value={row.categoryReferences[i]} code={row.categoryCodes?.[i]} readOnly/>
+                    </details> :
+                    <WorkCategory code={row.categoryCodes?.[i]} readOnly/>}
+                </article>;
+              })}
+            </div>
+          </section>
+        ))}
+        {otherDays.length>0 && <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border-light px-4 py-3 text-sm">
+          {otherDays.map(({date,i})=><div key={date} className="flex max-w-full flex-wrap gap-x-2">
+            <time dateTime={date}>{reviewDate.format(new Date(date))}</time>
+            <strong className="tabular-nums text-heading">{dayTotals[i]}h</strong>
+          </div>)}
+        </div>}
       </section>
-      {categoryDays.map(({date},i)=>{
-        const entries = rows.filter(row=>captureCellPresent(row,i,hourDrafts));
-        if (!entries.length) return null;
-        return <section key={date} aria-label={date} className="px-4 py-3">
-          <h3 className="font-semibold text-primary-strong">{allDays[i]} · {date}</h3>
-          {entries.map(row=>{
-            const activity = row.categoryLabels?.[i] || row.category;
-            const name = row.projectName || assignedProjects.find(project=>project.id===row.projectId)?.name || row.clientName || activity || row.workType;
-            return <article key={row.id} className="mt-2 border-t border-border-light pt-2">
-              <div className="flex flex-wrap justify-between gap-x-4 font-semibold text-heading">
-                <h4>{name}</h4>
-                <strong className="tabular-nums">{captureCellHours(row,i,hourDrafts)}h</strong>
-              </div>
-              {activity && activity!==name && <p>{activity}</p>}
-              {row.workType==='Project Work' && <p className="text-xs font-medium text-primary-strong">
-                {(row.billables?.[i]??row.billable) ? 'Billing requested' : 'No billing requested'}
-              </p>}
-              {row.remarks[i] && <p className="my-1 whitespace-pre-wrap">{row.remarks[i]}</p>}
-              <WorkReference value={row.workReferences?.[i]}/>
-              <EvidenceLink value={row.evidenceUrls?.[i]}/>
-              <WorkSourceIdentity value={row.sourceIdentities?.[i]}/>
-              <WorkCategory value={row.categoryReferences?.[i]} code={row.categoryCodes?.[i]} readOnly/>
-            </article>;
-          })}
-        </section>;
-      })}
+      {weeklyHours}
     </details>
   ) : null;
   const weekOpen = getWeekEnding(currentWeek) > serverDate;

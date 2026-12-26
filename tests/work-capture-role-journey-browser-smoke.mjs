@@ -139,7 +139,8 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
    assert.equal(await evidence.getAttribute('href'),'https://example.test/evidence/original?version=1#note');
    assert.equal(await evidence.getAttribute('rel'),'noopener noreferrer');
    for (const width of [320, 768, 1440]) {
-     await checkHours(width,[exact+'h',exact+'h','0h','0h','0h','0h',exact+'h','0h','0h','0h','0h',exact+'h'],true);
+     // Dated total and entry first, then the other six days and the work-type breakdown.
+     await checkHours(width,[exact+'h',exact+'h',...Array(6).fill('0h'),exact+'h',exact+'h','0h','0h'],true);
    }
    await assertFits(true);
    await worker.setViewportSize({width:1500,height:1100});

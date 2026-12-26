@@ -62,6 +62,8 @@ Submission validates all entries atomically and creates the required approval. R
 
 For a submitted or approved week, Day and Week show hours as text. The current capture policy still determines which views are available. Without a mode, the employee can review the weekly summary. Week details shows all seven daily totals and dated entries, even from Day. Keep distinct notes, references, evidence links, sources, recorded classifications and billing requests separate. Include preserved entries in totals and identify them separately. Viewing these records does not start an edit or submit work. Retained submission history remains a separate explicit request.
 
+In Week details, lead with the dates that have entries. Pair each date with its total and show the notes and references directly below. Follow the entries with the remaining dates and the work-type breakdown. Keep the activity label and billing choice visible. Expand Category details to see the recorded classification and effective date. Leave missing categories and codes without a snapshot visible.
+
 ## Utilization
 
 Actual utilization uses approved productive work and configured inclusion rules divided by effective available capacity. Approved leave/holidays reduce availability exactly once and never enter the numerator; Draft, rejected, absence-reference or otherwise excluded categories do not silently count.
