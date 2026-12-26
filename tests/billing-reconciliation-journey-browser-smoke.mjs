@@ -1961,16 +1961,67 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
           await loadPortfolio.click();
           await reconUi.getByLabel('Portfolio export reason').waitFor();
           // A previously recorded request has a different recovery path.
-          await requester.p.route('**' + portfolioExports, intercept => intercept.continue({
-            postData: JSON.stringify({...intercept.request().postDataJSON(), requestId:receipt.requestId}),
-          }), {times:1});
+          let firstReceipt;
+          await requester.p.route('**' + portfolioExports, async intercept => {
+            const first = await intercept.fetch({maxRetries:0});
+            assert.equal(first.status(), 201);
+            firstReceipt = await first.json();
+            await intercept.continue();
+          }, {times:1});
           await reconUi.getByLabel('Portfolio export reason').fill(command.reason);
           const recordedAgain = wait(requester.p, portfolioExports, 'POST');
           await reconUi.getByRole('button', {name:'Download audited portfolio CSV'}).click();
           assert.equal((await body(recordedAgain, 409)).error.code, 'BILLING_REPORT_ALREADY_RECORDED');
           await reconUi.getByText(/Check audit history and reload/).waitFor();
+          const checkReference = async (label, id, action, reason) => {
+            const notice = reconUi.getByRole('alert').filter({hasText:label});
+            await notice.waitFor();
+            assert.equal(await notice.locator('code').textContent(), id);
+            assert.ok(await notice.evaluate(el => document.activeElement === el && el.scrollWidth <= el.clientWidth));
+            assert.ok(await action.isDisabled());
+            assert.equal(await reason.inputValue(), '');
+            assert.ok(await reason.isDisabled());
+            const audit = await pool.query("select id from audit_logs where module='Reports' and entity_id=$1", [id]);
+            assert.equal(audit.rowCount, 1);
+          };
+          const portfolioAction = reconUi.getByRole('button', {name:'Download audited portfolio CSV'});
+          await checkReference('Portfolio export was already recorded', firstReceipt.requestId,
+            portfolioAction, reconUi.getByLabel('Portfolio export reason'));
           assert.equal(await reconUi.getByRole('alert').filter({hasText:'Billing records changed'}).count(), 0);
           assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 2);
+          // A different export commits but the browser never receives its receipt.
+          const engagementExports = route + '/reconciliation/exports';
+          let lostReceipt;
+          const attempts = [], files = [];
+          const observe = request => {
+            if (new URL(request.url()).pathname === engagementExports && request.method() === 'POST')
+              attempts.push(request.postDataJSON().requestId);
+          };
+          const observeDownload = file => files.push(file);
+          requester.p.on('request', observe);
+          requester.p.on('download', observeDownload);
+          await requester.p.route('**' + engagementExports, async intercept => {
+            const committed = await intercept.fetch({maxRetries:0});
+            assert.equal(committed.status(), 201);
+            lostReceipt = await committed.json();
+            await intercept.fulfill({status:503, json:{error:{code:'SERVICE_UNAVAILABLE',message:'Response unavailable'}}});
+          }, {times:1});
+          const reportReason = reconUi.getByLabel('Report export reason');
+          await reportReason.fill('Check retained approval');
+          await reconciliationDownload.click();
+          await reconUi.getByText('Engagement export could not be confirmed.').waitFor();
+          await checkReference('Engagement export could not be confirmed', lostReceipt.requestId, reconciliationDownload, reportReason);
+          await loadEngagement.click();
+          await reportReason.waitFor();
+          assert.equal(await reportReason.inputValue(), '');
+          assert.ok(await reportReason.isEnabled());
+          assert.equal(await reconUi.getByText(lostReceipt.requestId).count(), 0);
+          assert.ok(await portfolioAction.isDisabled());
+          assert.ok(await reconUi.getByText(firstReceipt.requestId).isVisible());
+          assert.deepEqual(attempts, [lostReceipt.requestId]);
+          assert.equal(files.length, 0);
+          requester.p.off('request', observe);
+          requester.p.off('download', observeDownload);
           await reconUi.getByLabel('Report export reason').fill('Synthetic reconciled report');
           const reportDownload = requester.p.waitForEvent('download'),
             reportExportWait = wait(requester.p, route + '/reconciliation/exports', 'POST');
@@ -1999,14 +2050,20 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await reasons[1].waitFor();
             for (const input of reasons) assert.equal(await input.inputValue(), '');
           };
-          for (const [action, suffix, method] of [
+          for (const [action, suffix, method, pendingCheck] of [
+            [engagementLoad, '', 'GET', true],
             [loadPortfolio, '/portfolio', 'GET'],
             [engagementLoad, '', 'GET'],
             [reconciliationDownload, '/exports', 'POST'],
             [reconUi.getByRole('button', {name: 'Download audited portfolio CSV'}), '/portfolio/exports', 'POST'],
           ]) {
             await portfolioPanel.waitFor();
-            for (const input of reasons) await input.fill('Check current review scope');
+            if (pendingCheck) {
+              assert.ok(await reconUi.getByText(firstReceipt.requestId).isVisible());
+              assert.ok(await reasons[1].isDisabled());
+            } else {
+              for (const input of reasons) await input.fill('Check current review scope');
+            }
             const toggle = enabled => pool.query(
               "update role_permissions set enabled=$1 where role_name='Admin' and permission_key='commercial.invoice_export.view'",
               [enabled],
@@ -2017,6 +2074,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               await action.click();
               await body(refusal, 403);
               await reconUi.getByRole('status').filter({hasText:'Reports cleared.'}).waitFor();
+              assert.equal(await reconUi.getByText(firstReceipt.requestId).count(), 0);
               assert.equal(await portfolioPanel.count(), 0);
               assert.equal(await reconUi.locator('.billing-lineage').count(), 0);
               assert.equal(await reconUi.getByRole('button', {name:/Download audited/}).count(), 0);
@@ -2026,7 +2084,7 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             }
             await reloadReports();
           }
-          console.log('Both billing views and export reasons cleared on four server refusals and recovered.');
+          console.log('Both billing views, request references and export reasons cleared on server refusals and recovered.');
           const ownerUi = await open(ids.manager),
             inboxUi = ownerUi.p.getByRole('region', { name: 'Canonical work approval notifications' }),
             inboxWait = wait(ownerUi.p, work + '/inbox');
