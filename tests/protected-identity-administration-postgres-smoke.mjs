@@ -813,6 +813,35 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       assert.deepEqual(unlinkAudit.new_value,{status:'Disabled',hasEmployeeSubject:false,hasUserSubject:false});
       assert.equal(JSON.stringify(unlinkAudit).includes('synthetic-cleared-subject'),false,'Unlink audit uses safe state evidence, not raw provider identity');
     }
+    // Older profile editors echo both hidden fields, even when they are null.
+    const stale={...unlinkProfile,id:unlinkCreated.body.id,name:'Stale edit',entra_object_id:'synthetic-cleared-subject',teams_user_id:null};
+    assert.equal((await save({...unlinkProfile,teams_user_id:'synthetic-current'})).status,200);
+    const snapshot=async ()=>(await pool.query(`select e.name,e.teams_user_id,e.entra_object_id,u.entra_object_id as account_subject,
+      l.status,l.provider_subject,(select count(*) from audit_logs where entity_id=e.id) as events
+      from employees e join users u on u.employee_record_id=e.id
+      join identity_provider_links l on l.employee_id=e.id and l.provider='entra' where e.id=$1`,[unlinkCreated.body.id])).rows[0];
+    const original=await snapshot();
+    assert.equal(original.status,'Disabled');
+    for (const body of [stale,{...stale,entra_object_id:null},{...stale,id:undefined,teams_user_id:'synthetic-old'}]) {
+      const conflict=await save(body,identities.manager);
+      assert.equal(conflict.status,409);
+      assert.equal(conflict.body.code,'EMPLOYEE_PROFILE_RELOAD_REQUIRED');
+      assert.doesNotMatch(JSON.stringify(conflict.body),/synthetic-/i);
+      assert.deepEqual(await snapshot(),original);
+    }
+    const explicit={...stale,provider_link_intent:'manage'};
+    assert.equal((await save({...stale,provider_link_intent:true},identities.manager)).status,400);
+    assert.equal((await save(explicit,identities.reader)).status,403);
+    assert.deepEqual(await snapshot(),original);
+    assert.equal((await save(explicit,identities.manager)).status,200);
+    const linked=await snapshot();
+    assert.equal(linked.status,'Linked');
+    assert.equal(linked.account_subject,stale.entra_object_id);
+    assert.equal(linked.teams_user_id,null);
+    assert.equal((await save({...stale,entra_object_id:null},identities.manager)).status,409);
+    assert.deepEqual(await snapshot(),linked);
+    assert.equal((await save({...explicit,entra_object_id:null},identities.manager)).status,200);
+    assert.equal((await snapshot()).status,'Disabled');
     await pool.query("delete from user_roles where user_id=$1 and role_id=(select id from roles where name='Admin')",[identities.manager.id]);
     const targetIdentity={id:target.id,username:profile.employee_id.toLowerCase(),role:'Admin'};
     result=await save({...profile,roles:['Employee']},targetIdentity);

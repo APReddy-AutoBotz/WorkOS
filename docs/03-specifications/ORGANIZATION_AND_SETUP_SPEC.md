@@ -102,6 +102,8 @@ A verified transition or an explicit return from comparison releases period prot
 
 Quick Edit and the employee profile form submit only profile data. They omit Entra and Teams identifiers even when the directory returned them. An omitted identifier in an employee save preserves the current stored value, including a change made after the form opened. Explicit link management retains its own authorization and audit requirements. Clearing a sign-in link and revoking existing sessions are separate operations.
 
+Older browsers sent both hidden identifiers on every profile save. For an existing employee, `POST /api/employees` refuses a request containing both `entra_object_id` and `teams_user_id`, including nulls, with HTTP 409 `EMPLOYEE_PROFILE_RELOAD_REQUIRED` unless the caller explicitly sets `provider_link_intent` to `manage`. A combined update requires current security administrator authority. The intent grants no permissions. Entra changes still require identity integration authority and module release. New employees, single-provider updates and imports retain their existing contracts. This check detects the old request format and does not compare revisions of other profile fields.
+
 ### Access review
 
 Permission Settings previews one directly assigned role for an active account in the selected legal entity. The server resolves that role and individual grants using the session permission resolver. An organization audit grant appears only in the organization that holds it. Entra group roles are resolved at sign-in. The preview describes effective permission keys. Data relationships and workflow rules still govern individual records.
