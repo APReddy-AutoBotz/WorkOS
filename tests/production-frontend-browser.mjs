@@ -542,7 +542,7 @@ async function verifyStartupRecovery(browser,origin,provider) {
   });
   const checkNow = page.getByRole('button',{name:'Check now',exact:true});
   const waiting = async n=>{
-    await page.getByText('Retry '+n+' of 4',{exact:true}).waitFor({timeout:8000});
+    await page.getByText('Retry '+n,{exact:true}).waitFor({timeout:8000});
     assert.equal(await enter.count(),0);
     assert.equal(await retry.count(),0);
     assert.equal(await checkNow.count(),n===4?1:0);
@@ -716,6 +716,80 @@ async function verifyStartupRecovery(browser,origin,provider) {
   await clock.fastForward(60000);
   assert.equal(await enter.count(),0);
   assert.deepEqual([reads,configs],[38,38]);
+
+  // A sleeping gateway may reject both routes immediately for over half a minute.
+  let gatewayConfig = 504;
+  await page.route('**/api/auth/entra/config',route=>{
+    configs++;
+    return gatewayConfig===200 ? route.fulfill({json:config}) : route.fulfill({status:gatewayConfig});
+  });
+  const dualGateway=async ()=>{
+    const before=[reads,configs];
+    gateway=502;
+    gatewayConfig=504;
+    config=provider;
+    await page.reload();
+    for (const [index,delay] of [3000,8000,16000].entries()) {
+      await page.getByRole('status').filter({hasText:'Retry '+(index+1)}).waitFor({timeout:5000});
+      await clock.fastForward(delay);
+    }
+    await checkNow.waitFor({timeout:5000});
+    assert.deepEqual([reads,configs],before.map(n=>n+4));
+    assert.equal(await enter.count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  };
+
+  await dualGateway();
+  await checkNow.focus();
+  gateway=gatewayConfig=200;
+  await clock.fastForward(9500);
+  assert.deepEqual([reads,configs],[42,42]);
+  await clock.fastForward(5000);
+  await enter.waitFor({timeout:5000});
+  assert.ok(await enter.evaluate(el=>el===document.activeElement));
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[43,43]);
+
+  // Still sleeping at the intermediate check. Keep the minute deadline and then stop.
+  await dualGateway();
+  await clock.fastForward(14500);
+  await page.getByText('Retry 5',{exact:true}).waitFor({timeout:5000});
+  await clock.fastForward(13000);
+  assert.deepEqual([reads,configs],[48,48]);
+  await checkNow.focus();
+  await clock.fastForward(6000);
+  await retry.waitFor({timeout:5000});
+  assert.ok(await retry.evaluate(el=>el===document.activeElement));
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[49,49]);
+
+  // Manual activation uses the same pending check as the timer.
+  await dualGateway();
+  await checkNow.press('Enter');
+  await page.getByText('Retry 5',{exact:true}).waitFor({timeout:5000});
+  assert.ok(await checkNow.evaluate(el=>el===document.activeElement));
+  await clock.fastForward(18000);
+  assert.deepEqual([reads,configs],[54,54]);
+  gateway=gatewayConfig=200;
+  await checkNow.press('Enter');
+  await enter.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[55,55]);
+
+  // A refusal at the intermediate check cancels the remaining wait.
+  await dualGateway();
+  gatewayConfig=200;
+  config={...provider,redirectUri:origin+'/wrong'};
+  await checkNow.press('Enter');
+  await retry.waitFor({timeout:5000});
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[60,60]);
+  assert.equal(await enter.count(),0);
+
+  await dualGateway();
+  await page.goto('about:blank');
+  await clock.fastForward(60000);
+  assert.deepEqual([reads,configs],[64,64]);
   assert.deepEqual(starts,[]);
   await page.close();
 }

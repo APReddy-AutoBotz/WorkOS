@@ -9,8 +9,8 @@ const start = '/api/auth/entra/start';
 const retryRedirects = new Set(['?error=access_denied', '?error=entra_start_failed', '?error=entra_callback_failed']);
 
 const retryDelays = [3000, 8000, 16000];
-const finalRetry = retryDelays.length + 1;
-type Check = 'ready' | 'transient' | 'unavailable';
+type Check = 'ready' | 'gateway' | 'transient' | 'unavailable';
+type Wait = {retry:number, phase:'backoff'|'gateway'|'final'};
 
 // Match only complete redirects. Never display a provider's query text.
 function signInNotice(search: string) {
@@ -29,7 +29,7 @@ function signInNotice(search: string) {
 async function check(path:string, signal:AbortSignal, valid:(data:Record<string, unknown>)=>boolean):Promise<Check> {
   try {
     const response = await fetch(path,{signal,credentials:'omit',redirect:'error',cache:'no-store'});
-    if (response.status === 502 || response.status === 504) return 'transient';
+    if (response.status === 502 || response.status === 504) return 'gateway';
     if (response.status !== 200) return 'unavailable';
     const data = await response.json();
     return data && valid(data) ? 'ready' : 'unavailable';
@@ -52,7 +52,8 @@ async function availability(controller:AbortController):Promise<Check> {
       provider.startUrl === start && provider.redirectUri === window.location.origin + '/api/auth/entra/callback').then(stopOnRefusal),
   ]);
   if (checks.includes('unavailable')) return 'unavailable';
-  return checks.includes('transient') ? 'transient' : 'ready';
+  if (checks.every(result=>result==='gateway')) return 'gateway';
+  return checks.every(result=>result==='ready') ? 'ready' : 'transient';
 }
 
 function ScheduleArtwork() {
@@ -98,29 +99,37 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
     }
   }, [hasError, navigate, search, workspace]);
   const [attempt,retry] = useState(0);
-  const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
+  const [state,setState] = useState<'checking'|'ready'|'unavailable'|Wait>('checking');
   const checkNow = useRef<(() => void) | null>(null);
   const focusResult = useRef(false);
   const continueLink = useRef<HTMLAnchorElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!focusResult.current || (state !== 'ready' && state !== 'unavailable')) return;
+    if (!focusResult.current || state==='checking') return;
+    const target=continueLink.current ?? retryButton.current ?? checkButton.current;
+    if (!target) return;
     focusResult.current=false;
-    if (document.activeElement===document.body) (continueLink.current ?? retryButton.current)?.focus();
+    if (document.activeElement===document.body) target.focus();
   },[state]);
   useEffect(() => {
     const started = performance.now();
     let current = true;
     let timer:number;
     let controller:AbortController;
-    async function probe(index:number) {
+    async function probe(index:number, last=false) {
       controller = new AbortController();
       timer = window.setTimeout(()=>controller.abort(),8000);
       const result = await availability(controller);
       if (!current) return;
       window.clearTimeout(timer);
-      if (result === 'transient' && index < retryDelays.length) {
-        setState(index + 1);
+      if (result==='ready' || result==='unavailable' || last) {
+        setState(result === 'ready' ? 'ready' : 'unavailable');
+        if (result === 'ready') onReady();
+        return;
+      }
+      if (index < retryDelays.length) {
+        setState({retry:index+1,phase:'backoff'});
         // Count slow responses towards a 36s fourth check, keeping the usual backoff for fast failures.
         const delay = index === retryDelays.length - 1
           ? Math.min(retryDelays[index], Math.max(3000, 36000 - (performance.now() - started)))
@@ -128,22 +137,21 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
         timer = window.setTimeout(()=>void probe(index + 1),delay);
         return;
       }
-      if (result === 'transient' && index === retryDelays.length) {
-        // Earlier timeouts count towards the minute. A manual check consumes the same last attempt.
-        const finish = () => {
-          if (!current || checkNow.current !== finish) return;
-          checkNow.current=null;
-          window.clearTimeout(timer);
-          setState('checking');
-          void probe(finalRetry);
-        };
-        checkNow.current=finish;
-        setState(finalRetry);
-        timer=window.setTimeout(finish,Math.max(3000,60000-(performance.now()-started)));
-        return;
-      }
-      setState(result === 'ready' ? 'ready' : 'unavailable');
-      if (result === 'ready') onReady();
+      // Only two fast gateway errors leave a long gap before the one-minute check.
+      // Keep at least eight seconds before the extra pair and never repeat it.
+      const elapsed=performance.now()-started;
+      const intermediate=index===retryDelays.length && result==='gateway' && elapsed<=33000;
+      const runNext = () => {
+        if (!current || checkNow.current !== runNext) return;
+        if (document.activeElement===checkButton.current) focusResult.current=true;
+        checkNow.current=null;
+        window.clearTimeout(timer);
+        setState('checking');
+        void probe(index+1,!intermediate);
+      };
+      checkNow.current=runNext;
+      setState({retry:index+1,phase:intermediate?'gateway':'final'});
+      timer=window.setTimeout(runNext,Math.max(3000,(intermediate?41000:60000)-elapsed));
     }
     void probe(0);
     return () => { current=false; checkNow.current=null; window.clearTimeout(timer); controller.abort(); };
@@ -182,18 +190,20 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
             </div>
           )}
           {state==='checking' && <p className="py-4 text-sm" role="status">Checking sign-in availability…</p>}
-          {typeof state==='number' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4">
+          {typeof state==='object' && <div className="rounded-xl border border-border-light bg-bg-secondary p-4">
             <div role="status">
               <p className="flex items-center gap-2 font-semibold text-heading">
                 <RefreshCw size={17} className="shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true"/>
                 Connecting to your workspace
               </p>
-              <p className="mt-2 text-sm leading-6">{state===finalRetry
+              <p className="mt-2 text-sm leading-6">{state.phase==='final'
                 ? 'We’ll make one last check automatically. You can run it now instead.'
-                : 'The service is taking longer to respond. We’ll check again automatically.'}</p>
-              <p className="mt-2 text-sm font-semibold text-primary">Retry {state} of {finalRetry}</p>
+                : state.phase==='gateway'
+                  ? 'We’ll check again shortly. If the service is still starting, we’ll try once more.'
+                  : 'The service is taking longer to respond. We’ll check again automatically.'}</p>
+              <p className="mt-2 text-sm font-semibold text-primary">Retry {state.retry}</p>
             </div>
-            {state===finalRetry && <button type="button" className={action+' mt-4'} onClick={()=>{
+            {state.phase!=='backoff' && <button ref={checkButton} type="button" className={action+' mt-4'} onClick={()=>{
               if (!checkNow.current) return;
               focusResult.current=true;
               checkNow.current();
