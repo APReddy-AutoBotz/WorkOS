@@ -294,6 +294,8 @@ Set `WORKOS_STARTUP_SCHEMA=verify` on the hosted API. The running role needs rea
 
 The API waits on the shared migration lock in a read-only transaction and verifies the exact packaged IDs and checksums. A missing, unknown, changed or unverified entry, wrong schema or lock timeout stops startup. Check the image digest, database target and migration job before retrying. Do not backfill historical checksums. Test a successful start with `node tests/production-identity-smoke.mjs --verify-hosted-schema` on disposable local PostgreSQL. Verify readiness and access denials again on the deployed URL.
 
+After startup, each production readiness probe reads the ledger again. HTTP 503 with `migrations` set to `unverified` means a checksum changed, a required checksum is missing or the ledger has duplicate entries. Liveness can still return 200. Keep traffic and writes paused. Compare the database target, signed-off image and verified backup before restoring the matching pair. Do not use an older binary’s green probe as evidence of recovery. Recheck the full ledger and readiness before admitting traffic. The probe performs no repairs. Only migration mode tolerates null checksums already present at initialization.
+
 Omitting the variable retains the existing `migrate` behavior. An explicit blank or unknown value is rejected. For rollback, suspend traffic and restore the last verified image and compatible database together. Keep the restricted role in place and resolve drift before resuming.
 
 ## Verify production sign-in
