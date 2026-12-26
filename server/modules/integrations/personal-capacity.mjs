@@ -10,12 +10,21 @@ export function capacityQuestion(input) {
   const room = /^(?:how (?:many (?:more |free )?hours|much (?:time|capacity)) do i have(?: left| available)?|am i (?:overbooked|over capacity|fully booked)) (today|tomorrow)$/.exec(text);
   if (plan || room) return {intent:'plan',day:(plan ?? room)[1]};
 
-  const fit = /^(?:can i (?:take on|fit in|add|spare)|what if i add|do i have (?:room|capacity) for) (?:another )?(\d{1,2}(?:\.\d{1,4})?|[a-z]+)(?:h| (?:more |extra )?(?:h|hours?)) (today|tomorrow)$/.exec(text);
-  if (!fit) return null;
-  const [,quantity,day] = fit;
+  const period = / (today|tomorrow|this week|(?:(?:in|over|for) )?(?:the )?next (?:7|seven) days)$/.exec(text);
+  if (!period) return null;
+  const question = text.slice(0,period.index);
+  const day = period[1];
+  const range = day!=='today' && day!=='tomorrow';
+  const horizon = day === 'this week' ? 'week' : 'sevenDays';
+  if (range && /^(?:(?:(?:show|show me|what is|what's) )?my (?:remaining |spare |available )?capacity|how many hours do i have left)$/.test(question))
+    return {intent:'plan',horizon};
+
+  const fit = /^(?:(?:when |where )?can i (?:take on|fit(?: in)?|add|spare)|what if i add|do i have (?:room|capacity|enough time) for) (?:another )?(\d{1,2}(?:\.\d{1,4})?|[a-z]+)(?:h| (?:more |extra )?(?:h|hours?))$/.exec(question);
+  if (!fit || (!range && /^(?:when|where) /.test(question))) return null;
+  const [,quantity] = fit;
   const hours = /^[a-z]/.test(quantity) ? String(amounts.indexOf(quantity)+1) : canonicalHours(quantity);
   if (compareHours(hours,'0') <= 0 || compareHours(hours,'24') > 0) return null;
-  return {intent:'plan',day,extraHours:hours};
+  return range ? {intent:'plan',horizon,extraHours:hours} : {intent:'plan',day,extraHours:hours};
 }
 
 export const planText = (day,load) => load.status === 'available'

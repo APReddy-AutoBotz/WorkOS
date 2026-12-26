@@ -4,6 +4,8 @@ import {activity,authorization,key,settings,serviceUrl,discovery} from './suppor
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
+import {capacityWindowAnswer} from '../server/modules/integrations/personal-capacity-window.mjs';
+import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {approvedAnswer} from '../server/modules/integrations/personal-actual.mjs';
 import {calculateActualWork} from '../shared/actual-work.mjs';
 import {actualCapacityDefinition,actualFixtureCapacity} from './support/actual-work-test.mjs';
@@ -61,6 +63,42 @@ for (const text of ['Can I take on 2.5000 hours tomorrow?', 'do I have room for 
   'CAN I FIT IN  2.5 extra hours tomorrow?', 'Can I add 2.50 more hours tomorrow?'])
   assert.deepEqual(personalCommand(text),{intent:'plan',day:'tomorrow',extraHours:'2.5'});
 assert.deepEqual(personalCommand('Can I take on 1 hour today?'),{intent:'plan',day:'today',extraHours:'1'});
+for (const text of ['When can I fit six hours this week?', 'WHERE can I fit in 6h this week?', 'Can I take on 6.0000 hours this week?'])
+  assert.deepEqual(personalCommand(text),{intent:'plan',horizon:'week',extraHours:'6'});
+for (const text of ['When can I fit 2.5h over the next seven days?','Do I have capacity for 2.5 hours in the next 7 days?'])
+  assert.deepEqual(personalCommand(text),{intent:'plan',horizon:'sevenDays',extraHours:'2.5'});
+assert.deepEqual(personalCommand('Show me my capacity this week'),{intent:'plan',horizon:'week'});
+assert.deepEqual(personalCommand('my capacity next 7 days'),{intent:'plan',horizon:'sevenDays'});
+assert.deepEqual(personalCommand('Show my available capacity for the next 7 days'),{intent:'plan',horizon:'sevenDays'});
+assert.equal(personalCommand('When can I fit six hours today?').intent,'help');
+assert.deepEqual(personalCommand('How many hours do I have left in the next seven days?'),{intent:'plan',horizon:'sevenDays'});
+for (const text of ['When can I fit 0h this week?','When can I fit 1.00001 hours this week?',
+  'When can I fit 25h this week?','Can we fit 6 hours this week?', 'Can I fit 3h on AT1 this week?',
+  'When can I fit 3 hours next month?', 'Where can I fit six hours this week and book it?',
+  'my capacity this week for Pat','Can I take on 3h this week at noon?', 'When can I fit 6h tomorrow this week?'])
+  assert.equal(personalCommand(text).intent,'help',text);
+{
+  const start='2026-12-30';
+  const days=['7','0','3.9999','4','2','8','1'].map((plannedHours,index)=>({
+    date:shiftCapacityDate(start,index),plannedHours,eligibleHours:index===1 ? '0' : '6',
+  }));
+  const end=days.at(-1).date;
+  const show=hours=>capacityWindowAnswer(start,end,days,hours);
+  assert.match(show('2.0001'),/Earliest day for 2\.0001h · Fri 2027-01-01[\s\S]*0h left/);
+  assert.match(show('2.0002'),/Earliest day for 2\.0002h · Sun 2027-01-03/);
+  assert.match(show('6'),/No single day has 6h[\s\S]*Fri 2027-01-01 · 2\.0001h\nSat 2027-01-02 · 2h\nSun 2027-01-03 · 1\.9999h\nBased/);
+  assert.match(show('13.0002'),/13\.0001h remaining across all days · 0\.0001h short/);
+  assert.match(show(),/13\.0001h remaining across 4 days/);
+  assert.doesNotMatch(show(),/Thu|Mon/);
+  const zero=days.map(d=>({...d,eligibleHours:'0',plannedHours:'0'}));
+  assert.match(capacityWindowAnswer(start,end,zero,'1'),/No eligible capacity/);
+  assert.match(capacityWindowAnswer(start,start,[days[0]],'1'),/No remaining capacity/);
+  for (const incomplete of [null,days.slice(0,5),days.toReversed(),days.map((d,i)=>i===5?{...d,plannedHours:null}:d)]) {
+    const answer=capacityWindowAnswer(start,end,incomplete,'1');
+    assert.match(answer,/couldn’t verify the full plan/);
+    assert.doesNotMatch(answer,/remaining|split|Earliest|eligible/);
+  }
+}
 for (const text of ['Can I take on another two hours tomorrow?', 'What if I add two hours tomorrow?'])
   assert.deepEqual(personalCommand(text),{intent:'plan',day:'tomorrow',extraHours:'2'});
 for (const text of ['my plan yesterday','my plan tomorrow for Sam','my actual utilization tomorrow',

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {activity,authorization,settings,oid,tenant,key} from './support/personal-teams-fixture.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
-import {seedCapacity,capacityDefinition} from './support/worker-capacity-test.mjs';
+import {seedCapacity,capacityDefinition,insertLegacyCapacityLeave} from './support/worker-capacity-test.mjs';
+import {personalAnswer,personalCommand} from '../server/modules/integrations/personal-week.mjs';
+import {readDailyLoad,readPlannedDays} from '../server/modules/planning/own-planned-load.mjs';
 import {seedWorkPeriods} from './support/work-assignment-test.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {currentFridayWorkWeek} from '../shared/own-work-actions.mjs';
@@ -133,9 +135,19 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(replies[1].address.conversationId,address.conversationId);
       assert.ok(replies[1].text.includes(tomorrow+' UTC · 0h planned / 4h eligible'));
       assert.match(replies[1].text,/2.5h planned \(62.5%\) · 1.5h remaining\. No time booked/);
+      const rangeQuery=ask('When can I fit six hours in the next 7 days?');
+      await receivePersonalMessage(interactive,rangeQuery);
+      await receivePersonalMessage(interactive,rangeQuery);
+      assert.equal(replies.length,3,'one answer for repeated capacity activity');
+      assert.equal(replies[2].replyId,rangeQuery.id);
+      assert.ok(replies[2].text.includes(today+' to '+shiftCapacityDate(today,6)+' UTC'));
+      assert.ok(replies[2].text.includes(today+' · 4h'));
+      assert.ok(replies[2].text.includes(tomorrow+' · 2h'));
+      assert.match(replies[2].text,/No time booked/);
       assert.equal(await post(activity('Can I take on 5h today?')),200);
       const plans=(await pool.query("select * from personal_teams_receipts where intent='plan'")).rows;
-      assert.equal(plans.length,4);
+      assert.equal(plans.length,5);
+      assert.ok(!JSON.stringify(plans).includes(rangeQuery.text));
       assert.ok(plans.every(r=>r.state==='Accepted' && r.employee_id===f.ownerId));
       assert.ok(!JSON.stringify(plans).includes(compare));
       assert.deepEqual(await preferences(),prior,'questions must not consume daily alerts or change preferences');
@@ -154,6 +166,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(await count('personal_teams_previews'),1,'only the earlier log command created a review');
       await pool.query("update teams_user_links set status='Disabled'");
       assert.equal(await post(activity(compare)),403);
+      assert.equal(await post(activity(rangeQuery.text)),403);
       assert.equal(await post(activity('Explain my utilization')),403);
       assert.equal(await post(activity('my daily check')),403);
       await runDailyChecks(options);
@@ -196,6 +209,43 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.match(replies.at(-1).text,/cannot be expressed exactly/);
       assert.doesNotMatch(replies.at(-1).text,/teamsPreview/);
       assert.equal(await count('personal_teams_previews'),2,'never persist an inexact duration');
+
+      // Eight hours across eight days, even when only seven dates were requested.
+      await pool.query('update projects set start_date=$2 where id=$1',[f.projectId,today]);
+      const allocation=await request('/api/allocations',{method:'POST',body:{
+        employee_id:f.ownerId,project_id:f.projectId,fixed_hours:'8',start_date:today,
+        end_date:shiftCapacityDate(today,7),billable:false,status:'Active'}});
+      assert.equal(allocation.status,200,JSON.stringify(allocation.body));
+      const req={today,user:{employeeRecordId:f.ownerId},organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}};
+      const client=await pool.connect();
+      try {
+        await client.query('begin isolation level repeatable read read only');
+        let reads=0;
+        const counted={query:(...args)=>{reads++;return client.query(...args);}};
+        const single=await readDailyLoad(counted,req,f.ownerId,today,options);
+        const singleReads=reads;
+        assert.equal(single.plannedHours,'1');
+        reads=0;
+        const days=await readPlannedDays(counted,req,f.ownerId,today,shiftCapacityDate(today,6),options);
+        assert.equal(reads,singleReads,'one range should use the same query count as one day');
+        assert.equal(days.length,7);
+        assert.ok(days.every(day=>day.plannedHours==='1' && day.eligibleHours==='4'));
+        const result=await personalAnswer(client,req,personalCommand('my capacity this week'),options);
+        assert.ok(result.startsWith(today+' to '+end+' UTC'));
+        const refused=await personalAnswer(client,req,personalCommand(rangeQuery.text),{...options,buildProjectScopeWhere:()=> 'false'});
+        assert.match(refused,/verify the full plan/);
+        assert.doesNotMatch(refused,/remaining|earliest|split|planned|%|\dh/i);
+        await assert.rejects(readPlannedDays(client,req,f.ownerId,today,shiftCapacityDate(today,7),options),RangeError);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+      await insertLegacyCapacityLeave(pool,'synthetic-quiet-day',today,today,1);
+      const afterLeave=await personalAnswer(pool,req,personalCommand('When can I fit two hours in the next seven days?'),options);
+      assert.match(afterLeave,/Earliest day for 2h/);
+      assert.ok(afterLeave.split('\n')[1].endsWith(tomorrow));
+      assert.doesNotMatch(afterLeave,/leave|legacy|reason|synthetic/i);
+      assert.deepEqual(await preferences(),[prefs]);
       assert.equal(await count('timesheets'),before);
   });
 });
