@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {createRuntimeMigrationStatus} from '../server/migration-runner.mjs';
 import {getMigrationManifest, getMigrationStatus} from '../server/migrate.mjs';
 
 const manifest = await getMigrationManifest();
@@ -35,5 +38,39 @@ const unsupported = await getMigrationStatus({query: async () => ({rows: [
 ]})});
 assert.equal(unsupported.isCurrent, false, 'unknown applied migrations must block readiness for an older application');
 assert.deepEqual(unsupported.unknownIds, ['999_future_release']);
+
+const ledger = [];
+for (const {id, file, baseline} of manifest) {
+  const url = new URL('../server/' + (baseline ? '' : 'migrations/') + file, import.meta.url);
+  ledger.push({id, checksum: createHash('sha256').update(await readFile(url)).digest('hex')});
+}
+const original = ledger[0].checksum;
+ledger[0].checksum = null;
+const pool = {query: async sql => {
+  assert.match(sql,/^select [^;]+ from public\.schema_migrations/);
+  return {rows: sql.endsWith('where checksum is null') ? ledger.filter(row => row.checksum === null) : ledger};
+}};
+const compatible = await createRuntimeMigrationStatus(pool, 'migrate');
+const strict = await createRuntimeMigrationStatus(pool, 'verify');
+assert.equal((await compatible()).isCurrent, true, 'Keep existing legacy entries readable after migration');
+assert.equal((await strict()).checksumMismatch, true, 'Verification never accepts a missing checksum');
+ledger[0].checksum = original;
+const verified = await createRuntimeMigrationStatus(pool, 'migrate');
+for (const probe of [strict, compatible, verified]) {
+  const row = ledger.at(-1);
+  const saved = row.checksum;
+  for (const value of [null, '', original]) {
+    row.checksum = value;
+    assert.equal((await probe()).checksumMismatch, true);
+    assert.equal(row.checksum, value);
+  }
+  row.checksum = saved;
+  assert.equal((await probe()).isCurrent, true);
+  ledger.push({...row});
+  assert.equal((await probe()).isCurrent, false);
+  ledger.pop();
+}
+ledger[0].checksum = null;
+assert.equal((await verified()).isCurrent, false, 'A running service cannot acquire a new legacy exemption');
 
 console.log(`Migration manifest smoke tests passed (${manifest.length} ordered entries).`);

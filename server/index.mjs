@@ -98,6 +98,7 @@ import { z } from 'zod';
 import {fetchBoundedJson, getGovernedAppUrls, loadEntraOpenIdConfiguration} from './identity-discovery.mjs';
 import {validateRuntimeEnvironment} from './environment.mjs';
 import {registerHealthRoutes} from './health.mjs';
+import {createRuntimeMigrationStatus} from './migration-runner.mjs';
 import { listAuthorizedOrganizationScopes, lockOrganizationScopeAuthority, registerOrganizationSetupRoutes, resolveOrganizationScope } from './organization-setup.mjs';
 import {createRetentionPolicyRouter} from './modules/retention-policy-router.mjs';
 import {createApiTrafficMetrics} from './api/traffic-metrics.mjs';
@@ -1211,7 +1212,10 @@ const sendNotification = async (client, req, {
   return {event, deliveryResults};
 };
 
-registerHealthRoutes({app, pool, rootDir: serverDir, checkSessionLifetime});
+registerHealthRoutes({
+  app, pool, rootDir: serverDir, checkSessionLifetime,
+  migrationStatus: isProduction ? await createRuntimeMigrationStatus(pool, runtimeEnvironment.startupSchema) : undefined,
+});
 
 app.get('/api/auth/entra/config', requireDatabase, async (_req, res) => {
   res.json({

@@ -43,6 +43,10 @@ export const createHealthHandlers = ({
 
     try {
       const status = await migrationStatus(pool, {rootDir});
+      if (status.checksumMismatch) {
+        response.status(503).json({status: 'unready', database: 'connected', migrations: 'unverified'});
+        return;
+      }
       if (!status.isCurrent) {
         response.status(503).json({
           status: 'unready',

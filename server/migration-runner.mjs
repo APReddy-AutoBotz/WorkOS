@@ -55,19 +55,28 @@ export const getMigrationManifest = async ({rootDir = serverDir} = {}) => {
   ];
 };
 
+async function packagedLedger(rootDir) {
+  const manifest = await getMigrationManifest({rootDir});
+  const checksums = new Map();
+  for (const {id, file, baseline} of manifest) {
+    const path = join(rootDir, baseline ? '' : 'migrations', file);
+    checksums.set(id, sha256(await readFile(path)));
+  }
+  return {manifest, checksums};
+}
+
 // The startup and operator checks must agree on the exact packaged SQL.
 // Missing legacy checksums require separate review. Never backfill them here.
 export async function verifyLedger(client) {
-  const manifest = await getMigrationManifest();
+  const {manifest, checksums} = await packagedLedger(serverDir);
   const {rows} = await client.query('select id, checksum from public.schema_migrations');
   const entries = new Map(rows.map(row => [row.id, row.checksum]));
   const invalid = () => Object.assign(new Error('Installed migration ledger does not match this build.'), {
     code: 'MIGRATION_LEDGER_INVALID',
   });
   if (rows.length !== manifest.length || entries.size !== manifest.length) throw invalid();
-  for (const {id, file, baseline} of manifest) {
-    const path = join(serverDir, baseline ? '' : 'migrations', file);
-    if (entries.get(id) !== sha256(await readFile(path))) throw invalid();
+  for (const [id, checksum] of checksums) {
+    if (entries.get(id) !== checksum) throw invalid();
   }
   return {migrationLevel:manifest.at(-1).id, checked:manifest.length};
 }
@@ -98,7 +107,30 @@ export async function verifyInstalledSchema({databaseUrl, sslMode, sslRootCert})
 export const getMigrationStatus = async (queryable, {rootDir = serverDir} = {}) => {
   const expected = await getMigrationManifest({rootDir});
   const result = await queryable.query('select id, checksum from schema_migrations');
-  const byId = new Map(result.rows.map(row => [row.id, row.checksum || null]));
+  return summarizeLedger(expected,result.rows);
+};
+
+// Pin the immutable build once. Read a fresh, single ledger snapshot on every
+// probe so a restore or database switch cannot inherit a previous ready result.
+export async function createRuntimeMigrationStatus(pool, startupSchema) {
+  const {manifest, checksums} = await packagedLedger(serverDir);
+  const legacy = new Set();
+  if (startupSchema === 'migrate') {
+    const {rows} = await pool.query('select id from public.schema_migrations where checksum is null');
+    for (const {id} of rows) legacy.add(id);
+  }
+  return async () => {
+    const {rows} = await pool.query('select id, checksum from public.schema_migrations');
+    const status = summarizeLedger(manifest,rows);
+    if (!status.isCurrent) return status;
+    const valid = rows.length === manifest.length && rows.every(({id, checksum}) =>
+      checksum === checksums.get(id) || (checksum === null && legacy.has(id)));
+    return valid ? status : {...status, isCurrent: false, checksumMismatch: true};
+  };
+}
+
+function summarizeLedger(expected, rows) {
+  const byId = new Map(rows.map(row => [row.id, row.checksum || null]));
   const expectedIds = expected.map(item => item.id);
   const unknownIds = [...byId.keys()].filter(id => !expectedIds.includes(id));
   const appliedIds = expectedIds.filter(id => byId.has(id));
@@ -118,7 +150,7 @@ export const getMigrationStatus = async (queryable, {rootDir = serverDir} = {}) 
     currentVersion,
     isCurrent: pendingIds.length === 0 && unknownIds.length === 0,
   };
-};
+}
 
 export const runMigrations = async ({
   databaseUrl = process.env.DATABASE_URL,
