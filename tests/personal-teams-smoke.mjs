@@ -4,6 +4,7 @@ import {activity,authorization,key,settings,serviceUrl,discovery} from './suppor
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
+import {changeAnswer} from '../server/modules/integrations/personal-change.mjs';
 import {reconcileWork} from '../server/modules/integrations/personal-gaps.mjs';
 import {fitPlan} from '../server/modules/planning/team-fit.mjs';
 import {capacityWindowAnswer} from '../server/modules/integrations/personal-capacity-window.mjs';
@@ -137,6 +138,28 @@ for (const question of ['Explain my utilization for my team','explain my utiliza
   });
   const answer=(result,id=employeeId,date=asOfDate)=>approvedAnswer({asOfDate:date,period:{worker:{id,name:'Private fixture'},result}},employeeId);
   const measured=period();
+  const prevStart=shiftCapacityDate(startsOn,-7),prevEnd=shiftCapacityDate(endsOn,-7);
+  const older=(hours,eligible='8')=>{
+    const cap=actualFixtureCapacity(prevEnd,{profiles:[{id:randomUUID(),effectiveFrom:prevStart,
+      definition:{...actualCapacityDefinition,calendarOverrideId:null,fullTimeWeeklyHoursExact:eligible==='8'?'56':'28',
+        hoursByWeekdayExact:Array(7).fill(eligible)}}]},prevStart);
+    const entries=[{...included,date:prevEnd,hoursExact:hours}];
+    return {...measured,sourceRefs:{...measured.sourceRefs,capacityToken:cap.sourceToken,entryCount:1},
+      ...calculateActualWork({employeeId,startsOn:prevStart,endsOn:prevEnd,capacity:cap,rows:entries})};
+  };
+  const compare=(before,after=measured)=>changeAnswer([before,after],employeeId,endsOn);
+  assert.match(compare(older('28')),/Down 25 percentage points[\s\S]*Included work decreased by 14h[\s\S]*capacity stayed at 56h/);
+  assert.match(compare(older('14','4')),/Down 25 percentage points[\s\S]*Included work stayed at 14h[\s\S]*capacity increased by 28h/);
+  assert.match(compare(older('14.0001')),/Down less than 0\.01 percentage points/);
+  assert.match(compare(older('0')),/Up 25 percentage points/);
+  assert.match(compare(older('14')),/Unchanged/);
+  assert.match(compare(older('0'),period([excluded])),/Unchanged[\s\S]*0%[\s\S]*0%/);
+  assert.match(compare(older('1'),period([pending])),/couldn’t verify/);
+  assert.match(compare(measured),/couldn’t verify/);
+  assert.match(compare({...older('14'),employeeId:'other'}),/couldn’t verify/);
+  assert.deepEqual(personalCommand('Why did my utilization drop compared with last week?'),{intent:'actual',change:true});
+  assert.deepEqual(personalCommand('Compare my utilisation week over week'),{intent:'actual',change:true});
+  assert.equal(personalCommand('Why did my utilization change for Sam?').intent,'help');
   const text=answer(measured);
   assert.match(text,/25%\n2026-10-17 to 2026-10-23\n16\.25h approved · 14h included · 2\.25h excluded by category\n56h eligible capacity/);
   assert.match(text,/included hours divided by eligible capacity\. Billable time is tracked separately/);
@@ -144,6 +167,7 @@ for (const question of ['Explain my utilization for my team','explain my utiliza
   assert.match(answer(period([excluded])),/· 0%\n[\s\S]*0h included/);
   const noCapacity=actualFixtureCapacity(endsOn,{profiles:[{id:randomUUID(),effectiveFrom:startsOn,
     definition:{...actualCapacityDefinition,calendarOverrideId:null,utilizationEligible:false}}]},startsOn);
+  assert.match(compare(older('14'),period(rows,noCapacity)),/no eligible capacity/);
   const zero=answer(period(rows,noCapacity));
   assert.match(zero,/Not applicable[\s\S]*0h eligible capacity/);
   assert.doesNotMatch(zero,/%|administrator/);
