@@ -109,7 +109,7 @@ export async function receivePersonalMessage(options,message,operationId=randomU
       text = 'Week ending '+week+'. Review the entry and choose any required category within 15 minutes. Nothing saved.\n'+
         settings.origin+'/timesheets?teamsPreview='+id;
     } else if (command.intent === 'settings') text = await changeSettings(c,req,message,command,options);
-    else text = await personalAnswer(c,req,command.intent,options);
+    else text = await personalAnswer(c,req,command,options);
     return {id,text,address:message.address,replyId:message.id};
   });
   if (request) await deliver(options,request);
