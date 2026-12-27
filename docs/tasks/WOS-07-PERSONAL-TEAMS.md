@@ -24,6 +24,14 @@ Install the approved app in personal scope. Open a private chat and send one mes
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
 
+### Find someone for next week
+
+Ask `Who can accommodate 16 hours of Testing next week?` or open Planning. The personal bot returns a link with the proposed hours and skill in its fragment. Never include personal or confidential information in a skill label. An authorized planner reviews the exact, case-sensitive label and presses **Check availability**. The link grants no rights. Names and results stay in Planning.
+
+The next work week runs Saturday through Friday UTC. Each page checks up to eight current profiles. **Check next group** continues even when no one qualifies on the current page. The proposed split assumes divisible work. Check the dates and confirm eligibility separately. No assignments are saved.
+
+Verify a permitted planner with employee, project, allocation and utilization-report access, an unauthorized employee, an exact skill mismatch and a scope change during review. Roll back the web and API builds together.
+
 ### Spot upcoming overloads
 
 Send `alerts on` to include the next seven UTC dates in the daily utilization check. Ask `my daily check` to preview it without subscribing. For example, 5 planned hours on a 4-hour day three days from now adds a dated 1-hour excess to the same message. Review the plan with the assignment owner. No assignment changes automatically. Existing subscribers receive the longer outlook. `alerts off` disables it.

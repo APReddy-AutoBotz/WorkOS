@@ -4,6 +4,7 @@ import {activity,authorization,key,settings,serviceUrl,discovery} from './suppor
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
+import {fitPlan} from '../server/modules/planning/team-fit.mjs';
 import {capacityWindowAnswer} from '../server/modules/integrations/personal-capacity-window.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {approvedAnswer} from '../server/modules/integrations/personal-actual.mjs';
@@ -200,6 +201,20 @@ for (const empty of [{status:'not_applicable'},{...load,eligibleHours:'0'}])
 const signal=(plannedHours,eligibleHours,low=50,status='available')=>loadSignal({status,plannedHours,eligibleHours},low);
 assert.equal(signal('8.0001','8'),'over_capacity');
 assert.equal(signal('8','8'),null);
+{
+  const days=Array.from({length:7},(_,i)=>({date:shiftCapacityDate('2027-01-02',i),eligibleHours:i===0?'0':'8',plannedHours:i===0?'0':'5.5'}));
+  assert.deepEqual(fitPlan(days,'5.0001'),{remaining:'9.9999',parts:[
+    {date:'2027-01-03',hours:'2.5'},{date:'2027-01-04',hours:'2.5'},{date:'2027-01-05',hours:'0.0001'}]});
+  assert.equal(fitPlan(null,'1'),null);
+  assert.equal(fitPlan(days,'15.0001'),null);
+  assert.equal(fitPlan(days.with(6,{eligibleHours:'4',plannedHours:'4.0001'}),'1'),null);
+  assert.equal(fitPlan(days.with(6,{eligibleHours:'4',plannedHours:null}),'1'),null);
+}
+assert.deepEqual(personalCommand('Who can accommodate 16 hours of Testing next week?'),
+  {intent:'plan',team:{hours:'16',skill:'Testing'}});
+for(const input of ['Who can fit 0h of QA next week?', 'Who can fit 169h of Testing next week?',
+  'Who can fit 6h of A&B next week?', 'Who can fit 2h of QA next week and assign it?'])
+  assert.equal(personalCommand(input).intent,'help');
 assert.equal(signal('4','8'),null);
 assert.equal(signal('3.9999','8'),'spare_capacity');
 assert.equal(signal('1','0'),null);

@@ -1,6 +1,7 @@
 import {MetricCard as Metric} from '../components/ui/MetricCard';
 import {ClientDeployment} from '../components/ClientDeployment';
 import {isEnterpriseFeatureEnabled} from '../config/featureFlags';
+import {TeamFit} from '../components/TeamFit';
 import {CapabilityPlanner} from '../components/CapabilityPlanner';
 import {ResourceDemandPanel} from '../components/ResourceDemandPanel';
 import { useEffect, useMemo, useState } from 'react';
@@ -227,6 +228,7 @@ export const PlanningWorkspace = () => {
         breadcrumb={[planning ? "Planning" : "Allocations"]}
       />
 
+      {planning && <TeamFit/>}
       <CapabilityPlanner/>
       <ResourceDemandPanel onFocusAllocation={canEditAllocations?focusAllocationControl:undefined}/>
 
