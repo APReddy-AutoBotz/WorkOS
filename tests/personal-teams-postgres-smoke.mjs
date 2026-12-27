@@ -230,6 +230,9 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
         assert.equal(reads,singleReads,'one range should use the same query count as one day');
         assert.equal(days.length,7);
         assert.ok(days.every(day=>day.plannedHours==='1' && day.eligibleHours==='4'));
+        const handoff=await personalAnswer(null,req,personalCommand('Who can take on 16h of C++ next week?'),options);
+        assert.ok(handoff.endsWith('/planning#team-fit?hours=16&skill=C%2B%2B'));
+        assert.ok(!handoff.includes(f.ownerId));
         const result=await personalAnswer(client,req,personalCommand('my capacity this week'),options);
         assert.ok(result.startsWith(today+' to '+end+' UTC'));
         const refused=await personalAnswer(client,req,personalCommand(rangeQuery.text),{...options,buildProjectScopeWhere:()=> 'false'});

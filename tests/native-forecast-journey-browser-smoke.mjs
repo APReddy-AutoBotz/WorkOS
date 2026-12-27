@@ -14,6 +14,30 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{await migrateCommercial
  try{const baseUrl=fixtureServer.url;browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1600,height:1200},timezoneId:'Pacific/Kiritimati'});await context.addInitScript(({session,scope,token})=>{sessionStorage.setItem('workos_session',JSON.stringify(session));sessionStorage.setItem('workos_organization_scope',JSON.stringify(scope));sessionStorage.setItem('workos_api_token',token);},{session:{id:identities.manager.id,employeeId:identities.manager.id,name:'Synthetic native planner',role:'Admin',permissionRole:'Admin',permissions:[...workPermissions,'reports.view_utilization','employees.manage']},scope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId},token:tokenFor()});const page=await context.newPage(),stale=await context.newPage(),errors=[],external=[],downloads=[];for(const p of[page,stale]){p.setDefaultTimeout(20000);p.on('pageerror',e=>errors.push(e.message));p.on('download',d=>downloads.push(d));p.on('request',r=>{if(/^https?:/.test(r.url())&&new URL(r.url()).origin!==baseUrl)external.push(r.url());});}
  const panel=p=>p.getByRole('region',{name:'Native percentage forecast',exact:true}),live=p=>panel(p).getByRole('article',{name:'Current native forecast',exact:true}),reply=(p,tail,method='GET')=>p.waitForResponse(r=>new URL(r.url()).pathname===path+tail&&r.request().method()===method),calculate=async p=>{const pending=reply(p,'/period');await panel(p).getByRole('button',{name:'Calculate native forecast',exact:true}).click();const r=await pending;assert.equal(r.status(),200,await r.text());await live(p).waitFor();return r.json();};
  const open=async p=>{await p.goto(baseUrl+'/tests/fixtures/native-forecast.html');await p.getByRole('button',{name:'Use native percentage forecast',exact:true}).click();const section=panel(p);await section.getByRole('button',{name:'Load forecast workers',exact:true}).click();await section.getByLabel('Forecast worker',{exact:true}).selectOption(f.ownerId);assert.equal(await section.getByLabel('Native forecast horizon',{exact:true}).inputValue(),'','no implicit horizon');await section.getByLabel('Forecast as-of date',{exact:true}).fill(today);await section.getByLabel('Native forecast horizon',{exact:true}).selectOption('3');return calculate(p);};
+ const skill='Testing', fitPath='/api/v1/native-forecast/team-fit?skill=Testing&hours=16';
+ const check=async()=>request(fitPath);
+ assert.equal((await request(fitPath,{identity:identities.reader})).status,403);
+ assert.equal((await request(fitPath+'&employeeId='+f.ownerId)).status,400);
+ assert.equal((await request(fitPath+'&hours=8')).status,400);
+ assert.deepEqual((await check()).body.matches,[]);
+ const profile=await request('/api/v1/workforce-capabilities/workers/'+f.ownerId,{method:'POST',body:{expectedLatestId:null,
+   profile:{skills:[{skill,proficiency:null}],certifications:[],availabilityNote:'Synthetic restricted note'},reason:'Synthetic capability'}});
+ assert.equal(profile.status,201,JSON.stringify(profile.body));
+ const fit=await check();
+ assert.equal(fit.status,200,JSON.stringify(fit.body));
+ assert.deepEqual(fit.body.matches.map(m=>[m.id,m.remaining,m.parts.map(p=>p.hours)]),[[f.ownerId,'26',['6','6','4']]]);
+ assert.doesNotMatch(JSON.stringify(fit.body),/restricted note|email|leave|project|cost_rate|margin/);
+ assert.deepEqual((await request(fitPath.replace('Testing','testing'))).body.matches,[]);
+ assert.deepEqual((await request(fitPath.replace('16','43'))).body.matches,[]);
+ const scoped=page.getByRole('region',{name:'Team availability'});
+ await page.goto(baseUrl+'/tests/fixtures/native-forecast.html#team-fit?hours=16&skill=Testing');
+ await page.waitForFunction(()=>document.querySelector('input[maxlength="100"]')?.value==='Testing');
+ assert.equal(await scoped.getByLabel('Required skill').inputValue(),'Testing');
+ await scoped.getByRole('button',{name:'Check availability'}).click();
+ await scoped.getByText('26h left after this work').waitFor();
+ await page.evaluate(()=>window.dispatchEvent(new Event('workos:organization-scope-switch-requested')));
+ await scoped.getByText('26h left after this work').waitFor({state:'detached'});
+ assert.equal(await scoped.getByLabel('Required skill').inputValue(),'');
  let initial=await open(page);assert.deepEqual(initial.result.points.map(p=>p.declaredPercentageExact),['25','25','20','20']);assert.equal(initial.result.assignments.find(a=>a.id===ids.zero).quantityExact,'0');await live(page).getByText(/Planned utilization for selected period: [0-9.]+%/).waitFor();await live(page).getByRole('columnheader',{name:'Planned hours'}).waitFor();for(const months of['1','2','3']){await panel(page).getByLabel('Native forecast horizon',{exact:true}).selectOption(months);assert.equal(await live(page).count(),0);const out=await calculate(page);assert.equal(out.result.months,Number(months));assert.equal(out.result.endsOn,nativeCheckpoint(today,Number(months)));}initial=await open(stale);
  const retain=async(p,reason)=>{await live(p).getByLabel('Forecast export reason',{exact:true}).fill(reason);const pending=reply(p,'/evidence','POST');await live(p).getByRole('button',{name:'Retain forecast and download CSV',exact:true}).click();const r=await pending;return{status:r.status(),body:await r.json()};};
  let download=page.waitForEvent('download'),saved=await retain(page,'Synthetic initial native forecast');assert.equal(saved.status,201,JSON.stringify(saved.body));const csv=await readFile(await(await download).path());assert.equal(sha(csv),saved.body.evidence.artifact.sha256);assert.equal(csv.toString('utf8'),saved.body.csv);const frozen=(await pool.query('select * from native_forecast_evidence where id=$1',[saved.body.evidence.id])).rows[0];

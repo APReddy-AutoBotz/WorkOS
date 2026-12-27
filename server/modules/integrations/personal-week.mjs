@@ -1,3 +1,4 @@
+import {validFit} from '../../../shared/team-fit.mjs';
 import {weekQuestion} from '../../../shared/week-question.mjs';
 import {relativeWork} from './personal-entry.mjs';
 import {findCapacity} from './personal-capacity-window.mjs';
@@ -17,6 +18,8 @@ export function personalCommand(text) {
   if (/^(follow[ -]?ups|alerts) (on|off)$/.test(command) || command === 'stop')
     return {intent:'settings',topic:command === 'stop' ? 'both' : command.startsWith('alerts') ? 'utilization' : 'follow_ups',
       enabled:command.endsWith(' on')};
+  const team=/^who can (?:accommodate|take on|fit) (\d{1,3}(?:\.\d{1,4})?) *(?:h|hours?) of ([a-z0-9][a-z0-9 +.#-]{0,99}) next week[?.]?$/i.exec(text.trim());
+  if (team && validFit(team[2],team[1])) return {intent:'plan',team:{hours:team[1],skill:team[2]}};
   const relative = relativeWork(text);
   if (relative) return {intent:'entry',relative};
   if (/^(?:log|add) (?:sat(?:urday)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?) \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
@@ -53,6 +56,8 @@ export async function personalAnswer(c,req,command,options) {
   const {origin,hour} = options.settings;
   switch (command.intent) {
     case 'plan': {
+      if (command.team) return 'Open Planning with an authorized role and check the exact skill and hours. No team information is shown in chat.\n'+
+        origin+'/planning#team-fit?'+new URLSearchParams(command.team);
       if (command.horizon) return await findCapacity(c,req,command,options)+'\n'+origin;
       const date = command.day === 'tomorrow' ? shiftCapacityDate(today,1) : today;
       const load = await readDailyLoad(c,req,id,date,options);

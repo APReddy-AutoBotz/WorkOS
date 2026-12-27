@@ -36,6 +36,8 @@ A verified personal Teams conversation can show the worker's own remaining capac
 
 For a private question about fitting a task into a plan, “this week” covers the server's UTC date through the current Friday. “The next seven days” includes today and the next six dates. Use the employee's scoped effective planned load and eligible capacity, preserving fixed-hour distribution over the whole assignment. Withhold the comparison if any required input is missing. Count only positive daily headroom. Prefer the earliest day that can absorb the request. Otherwise show a conditional split in date order or the exact shortfall. State that calendar slots were not checked. The reply creates no reservation or work entry.
 
+Authorized planners may request next week's availability for an exact skill and a positive amount up to 168 hours. Search active workers in the caller's organization, legal entity and relationship scope. Require current capability evidence and all seven scoped daily loads. Exclude overloads and unknown coverage. Suggest a chronological distribution, ordered by remaining hours on each bounded page. This does not decide proficiency, approvals or assignment eligibility.
+
 An employee who enables the existing utilization alerts receives exact overload warnings through six days after today in UTC. Keep low-load checks to today and tomorrow. Suppress later warnings if the range is incomplete and keep the individual checks independent. Send at most one optional daily message and stay quiet on an ineligible day.
 
 ## Lifecycle and history
