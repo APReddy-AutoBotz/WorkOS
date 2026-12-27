@@ -22,6 +22,8 @@ Show the server's approved total, hours included in utilization and hours exclud
 
 In personal Teams chat, the verified employee can ask for their utilization or an explanation of the same approved week. Use the employee self-service result and gap guidance above. Return only the dates, verified totals, percentage or availability and plain-language explanation with the application link. Exclude project and client details, raw diagnostics and entry text. A request for someone else or a different period must never silently return this week.
 
+The personal utilization change question uses the two consecutive Friday endings on or before today's UTC date. Both weeks must have approved, reconciled totals, verified inclusion rules and positive eligible capacity. Compare the original ratios before rounding the change to two decimal percentage points, half up. Report the direction of smaller nonzero changes. Never substitute a different week or infer a personal cause.
+
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.

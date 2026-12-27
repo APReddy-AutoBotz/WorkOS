@@ -1,3 +1,4 @@
+import {asksChange,utilizationChange} from './personal-change.mjs';
 import {gapQuestion,missingTime} from './personal-gaps.mjs';
 import {validFit} from '../../../shared/team-fit.mjs';
 import {weekQuestion} from '../../../shared/week-question.mjs';
@@ -27,6 +28,7 @@ export function personalCommand(text) {
   if (relative) return {intent:'entry',relative};
   if (/^(?:log|add) (?:sat(?:urday)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?) \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
     return {intent:'entry',entry:text};
+  if (asksChange(text)) return {intent:'actual',change:true};
   if (asksAboutActual(text)) return {intent:'actual'};
   return capacityQuestion(text) ?? {intent:weekQuestion(text) ?? 'help'};
 }
@@ -71,11 +73,12 @@ export async function personalAnswer(c,req,command,options) {
       if (command.previewChecks) return previewDailyCheck(c,req,options);
       return await workSummary(c,req,today)+'\n'+origin+'/timesheets';
     case 'actual': {
+      if (command.change) return await utilizationChange(c,req,options)+'\n'+origin;
       const latest = await readLatestActual(c,req,{id},options.buildEmployeeScopeWhere);
       return approvedAnswer(latest,id)+'\n'+origin;
     }
     default:
-      return 'Try “Explain my utilization”, “my plan today” or “what’s pending?”.\n'+
+      return 'Try “Explain my utilization”, “Why did my utilization change?”, “my plan today” or “what’s pending?”.\n'+
         'Ask “Can I take on 2 hours tomorrow?” or “When can I fit six hours this week?” to check capacity without booking time.\n'+
         'Ask “Show my missing hours this week” to compare saved work with daily capacity.\n'+
         'Try “log Mon 4h on PROJECT” or “I worked 90 minutes on AT1 today”. Review in the app before saving.'+

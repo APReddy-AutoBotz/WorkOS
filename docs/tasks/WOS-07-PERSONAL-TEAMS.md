@@ -24,6 +24,12 @@ Install the approved app in personal scope. Open a private chat and send one mes
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
 
+### Explain a change in utilization
+
+Ask `Why did my utilization drop compared with last week?` or `Compare my utilization week over week`. The reply checks the two most recent Friday endings through today in UTC. It shows the actual direction, even if the question assumed a drop. Missing approvals, incomplete evidence and zero capacity prevent a comparison. Use `Explain my utilization` for the latest approved week alone.
+
+Test 14 included hours against 28 then 56 eligible hours. That is a change from 50% to 25%, down 25 percentage points with unchanged work. Check that a missing approval prevents comparison and that no week is skipped. Restore the previous API to withdraw this command.
+
 ### Reconcile missing time
 
 Ask `Show my missing hours today`, `How many hours haven't I logged this week?` or `Show my missing hours last week`. This week runs from Saturday through today in UTC, including the full day. Last week is the previous Saturday through Friday. Saved draft, returned, submitted and approved lines all count here. Unsaved changes and Teams previews do not. A gap is a prompt to review recorded work. It creates no obligation to enter hours.

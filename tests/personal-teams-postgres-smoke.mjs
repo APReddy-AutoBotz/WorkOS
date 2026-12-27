@@ -255,6 +255,26 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.doesNotMatch(brief.text,/AT1|Below|reason/);
       assert.equal(await personalBrief(pool,req,{},options),null);
       assert.equal(await personalBrief(pool,req,alerts,{...options,buildProjectScopeWhere:()=> 'false'}),null);
+      const compareWeeks=personalCommand('Why did my utilization change?');
+      const notReady=await personalAnswer(pool,req,compareWeeks,options);
+      assert.match(notReady,/I need approved weeks ending/);
+      assert.doesNotMatch(notReady,/%|Private fixture/);
+      const history=await pool.connect();
+      try {
+        await history.query('begin');
+        const asOf=shiftCapacityDate(approved,-7);
+        for (const date of [asOf,shiftCapacityDate(asOf,-7)]) {
+          await history.query(`insert into timesheets(employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+            values($1,$2,'Approved',0,0,$3,$4)`,[f.ownerId,date,f.organizationId,f.legalEntityId]);
+        }
+        const flat=await personalAnswer(history,{...req,today:asOf},compareWeeks,options);
+        // Approved zero hours cannot produce a measured zero without a capacity history.
+        assert.match(flat,/couldn’t verify/);
+        assert.doesNotMatch(flat,/%|Unchanged/);
+        const unknown=await personalAnswer(history,{...req,today:approved},compareWeeks,options);
+        assert.match(unknown,/couldn’t verify/);
+        assert.doesNotMatch(unknown,/%|0\.75|Private fixture/);
+      } finally {await history.query('rollback');history.release();}
       const missing=personalCommand('Show my missing hours today');
       assert.match(await personalAnswer(pool,req,missing,options),/4h unrecorded/);
       const scratch=await pool.connect();
