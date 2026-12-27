@@ -1,3 +1,4 @@
+import {extensionQuestion,previewExtension} from './personal-extension.mjs';
 import {asksChange,utilizationChange} from './personal-change.mjs';
 import {gapQuestion,missingTime} from './personal-gaps.mjs';
 import {validFit} from '../../../shared/team-fit.mjs';
@@ -20,6 +21,8 @@ export function personalCommand(text) {
   if (/^(follow[ -]?ups|alerts) (on|off)$/.test(command) || command === 'stop')
     return {intent:'settings',topic:command === 'stop' ? 'both' : command.startsWith('alerts') ? 'utilization' : 'follow_ups',
       enabled:command.endsWith(' on')};
+  const extension=extensionQuestion(text);
+  if (extension) return extension;
   const gaps=gapQuestion(text);
   if (gaps) return gaps;
   const team=/^who can (?:accommodate|take on|fit) (\d{1,3}(?:\.\d{1,4})?) *(?:h|hours?) of ([a-z0-9][a-z0-9 +.#-]{0,99}) next week[?.]?$/i.exec(text.trim());
@@ -61,6 +64,7 @@ export async function personalAnswer(c,req,command,options) {
   const {origin,hour} = options.settings;
   switch (command.intent) {
     case 'plan': {
+      if (command.extension) return await previewExtension(c,req,command.extension,options)+'\n'+origin;
       if (command.team) return 'Open Planning with an authorized role and check the exact skill and hours. No team information is shown in chat.\n'+
         origin+'/planning#team-fit?'+new URLSearchParams(command.team);
       if (command.horizon) return await findCapacity(c,req,command,options)+'\n'+origin;
@@ -80,6 +84,7 @@ export async function personalAnswer(c,req,command,options) {
     default:
       return 'Try “Explain my utilization”, “Why did my utilization change?”, “my plan today” or “what’s pending?”.\n'+
         'Ask “Can I take on 2 hours tomorrow?” or “When can I fit six hours this week?” to check capacity without booking time.\n'+
+        'Try “What if I extend AT1 by two weeks?” or “Who can take on 16 hours of Testing next week?”.\n'+
         'Ask “Show my missing hours this week” to compare saved work with daily capacity.\n'+
         'Try “log Mon 4h on PROJECT” or “I worked 90 minutes on AT1 today”. Review in the app before saving.'+
         (hour === null || !req.canSubscribe ? '' :

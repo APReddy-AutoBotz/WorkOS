@@ -24,6 +24,14 @@ Install the approved app in personal scope. Open a private chat and send one mes
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
 
+### Preview an assignment extension
+
+Ask `What if I extend AT1 by two weeks?` using your exact project code. With only one current assignment, try `What happens if this assignment is extended by two weeks?`. Use one to four weeks. If several assignments share that code, review them in Planning. No change is submitted or saved.
+
+The comparison covers the added dates starting the day after the current end date. A percentage continues against available capacity. A fixed total stays constant and the preview redistributes it across the full extended term. The message shows projected utilization, the number of overloaded dates, newly overloaded dates and the first conflict. This is a capacity check. Project admission, overlap policy and any approvals still apply to a real change.
+
+Test a percentage with a future conflict, a fixed total, restricted project data, ambiguous choices and an extension beyond project dates. Compare assignment records before and after. To withdraw the preview restore the earlier API.
+
 ### Explain a change in utilization
 
 Ask `Why did my utilization drop compared with last week?` or `Compare my utilization week over week`. The reply checks the two most recent Friday endings through today in UTC. It shows the actual direction, even if the question assumed a drop. Missing approvals, incomplete evidence and zero capacity prevent a comparison. Use `Explain my utilization` for the latest approved week alone.

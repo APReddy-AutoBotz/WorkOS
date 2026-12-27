@@ -226,6 +226,14 @@ for (const empty of [{status:'not_applicable'},{...load,eligibleHours:'0'}])
 const signal=(plannedHours,eligibleHours,low=50,status='available')=>loadSignal({status,plannedHours,eligibleHours},low);
 assert.equal(signal('8.0001','8'),'over_capacity');
 assert.equal(signal('8','8'),null);
+assert.deepEqual(personalCommand('What if I extend AT1 by two weeks?'),{intent:'plan',extension:{code:'AT1',weeks:2}});
+assert.deepEqual(personalCommand('What happens if this assignment is extended by two weeks?'),
+  {intent:'plan',extension:{code:null,weeks:2}});
+assert.deepEqual(personalCommand('What if my XYZ.1 assignment is extended for 1 week?'),
+  {intent:'plan',extension:{code:'XYZ.1',weeks:1}});
+for(const text of ['Extend AT1 by two weeks','What if I extend AT1 by 5 weeks?', 'What if I extend AT1 by two weeks and save?',
+  'What if I extend AT1 for Sam by two weeks?', 'What if I extend AT1 by 0 weeks?'])
+  assert.equal(personalCommand(text).intent,'help');
 assert.deepEqual(personalCommand("How many hours haven't I logged this week?"),{intent:'actions',gaps:'this week'});
 assert.deepEqual(personalCommand('Show my missing hours last week'),{intent:'actions',gaps:'last week'});
 assert.equal(personalCommand('Show my missing hours for Sam').intent,'help');

@@ -212,11 +212,39 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
 
       // Eight hours across eight days, even when only seven dates were requested.
       await pool.query('update projects set start_date=$2 where id=$1',[f.projectId,today]);
+      const req={today,user:{employeeRecordId:f.ownerId},organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}};
+      const scenario=personalCommand('What happens if this assignment is extended by two weeks?');
+      const testPlan=await pool.connect();
+      try {
+        await testPlan.query('begin');
+        const addPlan=(start,finish,percent)=>testPlan.query(`insert into project_allocations
+          (id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
+          values($1,$2,$3,$4,$5,$6,false,'Active',$7,$8)`,[randomUUID(),f.ownerId,f.projectId,percent,
+          shiftCapacityDate(today,start),shiftCapacityDate(today,finish),f.organizationId,f.legalEntityId]);
+        await addPlan(0,0,50);
+        await addPlan(1,1,75);
+        const extended=await personalAnswer(testPlan,req,scenario,options);
+        assert.match(extended,/Keep 50% · 28h additional work/);
+        assert.ok(extended.includes('1 overloaded day (1 new). First conflict · '+tomorrow+' · 1h over'));
+        assert.doesNotMatch(extended,/legacy|billable|contract|SYNTHETIC/i);
+        assert.match(await personalAnswer(testPlan,req,scenario,{...options,buildProjectScopeWhere:()=> 'false'}),/couldn’t verify/);
+        await testPlan.query('update projects set end_date=$2 where id=$1',[f.projectId,tomorrow]);
+        assert.match(await personalAnswer(testPlan,req,scenario,options),/couldn’t verify/);
+        await addPlan(0,0,25);
+        assert.match(await personalAnswer(testPlan,req,scenario,options),/Choose one active assignment/);
+      } finally {await testPlan.query('rollback');testPlan.release();}
       const allocation=await request('/api/allocations',{method:'POST',body:{
         employee_id:f.ownerId,project_id:f.projectId,fixed_hours:'8',start_date:today,
         end_date:shiftCapacityDate(today,7),billable:false,status:'Active'}});
       assert.equal(allocation.status,200,JSON.stringify(allocation.body));
-      const req={today,user:{employeeRecordId:f.ownerId},organizationScope:{organizationId:f.organizationId,legalEntityId:f.legalEntityId}};
+      const extensionPreview=personalCommand('What if I extend SYNTHETIC-COMMERCIAL-LEGACY by one week?');
+      const snapshots=()=>pool.query('select * from project_allocations order by id').then(r=>r.rows);
+      const original=await snapshots();
+      const fixed=await personalAnswer(pool,req,extensionPreview,options);
+      assert.match(fixed,/Keep 8h total · 3\.733333h moves into these dates/);
+      assert.match(fixed,/No daily overload/);
+      assert.deepEqual(await snapshots(),original);
+      assert.match(await personalAnswer(pool,req,personalCommand('What if I extend UNKNOWN by two weeks?'),options),/Choose one active assignment/);
       const client=await pool.connect();
       try {
         await client.query('begin isolation level repeatable read read only');
