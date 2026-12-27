@@ -4,6 +4,7 @@ import {listAuthorizedOrganizationScopes} from '../../organization-setup.mjs';
 import {recordAuditEvent} from '../audit/audit-record.mjs';
 import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
 import {personalCommand,personalAnswer,personalBrief} from './personal-week.mjs';
+import {prepareRelativeWork} from './personal-entry.mjs';
 
 const digest = parts => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const denied = () => Object.assign(new Error('Personal Teams unavailable'),{statusCode:403});
@@ -105,9 +106,14 @@ export async function receivePersonalMessage(options,message,operationId=randomU
     let text;
     if (command.intent === 'entry') {
       const week = currentFridayWorkWeek(req.today);
-      await c.query('insert into personal_teams_previews(receipt_id,week_ending,entry) values($1,$2,$3)',[id,week,command.entry]);
-      text = 'Week ending '+week+'. Review the entry and choose any required category within 15 minutes. Nothing saved.\n'+
-        settings.origin+'/timesheets?teamsPreview='+id;
+      const item = command.relative ? prepareRelativeWork(command.relative,req.today,message.timestamp) : command;
+      if (item.error) text = item.error;
+      else {
+        await c.query('insert into personal_teams_previews(receipt_id,week_ending,entry) values($1,$2,$3)',[id,week,item.entry]);
+        const date = item.date ? item.date+' UTC · '+command.relative.hours+'h · ' : '';
+        text = date+'Week ending '+week+'. Review the entry and choose any required category within 15 minutes. Nothing saved.\n'+
+          settings.origin+'/timesheets?teamsPreview='+id;
+      }
     } else if (command.intent === 'settings') text = await changeSettings(c,req,message,command,options);
     else text = await personalAnswer(c,req,command,options);
     return {id,text,address:message.address,replyId:message.id};

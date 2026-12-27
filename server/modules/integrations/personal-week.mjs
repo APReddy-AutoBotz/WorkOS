@@ -1,4 +1,5 @@
 import {weekQuestion} from '../../../shared/week-question.mjs';
+import {relativeWork} from './personal-entry.mjs';
 import {capacityAnswer,capacityQuestion,planText} from './personal-capacity.mjs';
 import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
 import {shiftCapacityDate} from '../../../shared/worker-capacity.mjs';
@@ -13,7 +14,9 @@ export function personalCommand(text) {
   if (/^(follow[ -]?ups|alerts) (on|off)$/.test(command) || command === 'stop')
     return {intent:'settings',topic:command === 'stop' ? 'both' : command.startsWith('alerts') ? 'utilization' : 'follow_ups',
       enabled:command.endsWith(' on')};
-  if (/^(?:log|add) [a-z]{3,9} \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
+  const relative = relativeWork(text);
+  if (relative) return {intent:'entry',relative};
+  if (/^(?:log|add) (?:sat(?:urday)?|sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?) \d{1,2}(?:\.\d{1,4})? *(?:h|hours?) (?:internal|on [\p{L}\p{N}._ -]{1,140})(?: #[a-z0-9_.-]{1,80})?$/iu.test(text))
     return {intent:'entry',entry:text};
   return capacityQuestion(text) ?? {intent:weekQuestion(text) ?? 'help'};
 }
@@ -64,7 +67,7 @@ export async function personalAnswer(c,req,command,options) {
     default:
       return 'Try “my utilization”, “my plan today” or “what’s pending?”.\n'+
         'Ask “Can I take on 2 hours tomorrow?” to check daily capacity without booking time.\n'+
-        'To prepare a current-week entry, send “log Mon 4h on PROJECT” and review it in the app. No changes saved.'+
+        'Try “log Mon 4h on PROJECT” or “I worked 90 minutes on AT1 today”. Review in the app before saving.'+
         (hour === null || !req.canSubscribe ? '' :
           '\nTry “my daily check” for a preview. Send “follow ups on” or “alerts on” for daily messages, or “stop” to end both.');
   }

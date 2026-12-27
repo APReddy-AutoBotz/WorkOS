@@ -36,6 +36,7 @@ $commands = @(
     @{ title='my plan today'; description='See your planned hours and remaining capacity.' }
     @{ title='Can I take on 2 hours tomorrow?'; description='Check whether extra hours fit without changing your plan.' }
     @{ title='my week'; description='Check the current week and outstanding corrections.' }
+    @{ title='Log 90 minutes on AT1 today'; description='Replace AT1 with your code and review the unsaved entry.' }
     @{ title='my daily check'; description='Preview reminders and capacity alerts without changing your settings.' }
     @{ title='help'; description='Prepare work entries and manage personal checks.' }
     @{ title='stop'; description='Turn off optional follow-ups and utilization alerts.' }
