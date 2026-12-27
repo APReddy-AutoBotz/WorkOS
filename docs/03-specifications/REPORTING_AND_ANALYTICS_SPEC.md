@@ -20,6 +20,8 @@ Overview, Work & Utilization and the answer to “My utilization” use the same
 
 Show the server's approved total, hours included in utilization and hours excluded by category together. When approval evidence or classification is unresolved, label the included subtotal as confirmed and show hours needing verification separately. Leave the percentage unavailable. Omit the breakdown when the server supplies no reconciled totals. Show eligible capacity independently when known. A measured percentage uses included hours divided by eligible capacity. Billability is a separate decision.
 
+In personal Teams chat, the verified employee can ask for their utilization or an explanation of the same approved week. Use the employee self-service result and gap guidance above. Return only the dates, verified totals, percentage or availability and plain-language explanation with the application link. Exclude project and client details, raw diagnostics and entry text. A request for someone else or a different period must never silently return this week.
+
 The compatibility forecast counts projects below 100% allocated using eligible workers and projects in term at the horizon end. Peak pressure requires positive workforce capacity.
 
 Each worker’s active project count uses distinct project IDs on the reporting date or forecast horizon. Split assignments to one project contribute their individual loads and appear separately in planning detail.

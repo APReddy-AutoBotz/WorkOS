@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {activity,authorization,key,settings,serviceUrl,discovery} from './support/personal-teams-fixture.mjs';
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
+import {approvedAnswer} from '../server/modules/integrations/personal-actual.mjs';
+import {calculateActualWork} from '../shared/actual-work.mjs';
+import {actualCapacityDefinition,actualFixtureCapacity} from './support/actual-work-test.mjs';
 import {prepareRelativeWork} from '../server/modules/integrations/personal-entry.mjs';
 
 assert.equal(teamsSettings({}),null);
@@ -73,6 +76,50 @@ for (const question of ['my daily check','Preview my daily check','What needs my
 for (const question of ['show their daily check','my daily check and opt in','my daily check tomorrow','alerts on and my daily check'])
   assert.equal(personalCommand(question).intent,'help');
 assert.deepEqual(personalCommand('what’s pending?'),{intent:'actions'});
+for (const question of ['Explain my utilization', 'Break down my last approved utilisation.',
+  '  HOW is  my actual utilization calculated? ', 'Why is my utilisation at that level?', 'Why is my utilization unavailable?'])
+  assert.deepEqual(personalCommand(question),{intent:'actual'});
+for (const question of ['Explain my utilization for my team','explain my utilization today','Explain my planned utilization',
+  'How is their utilization calculated?', 'Why is my utilization 72%?', 'Explain my utilization\nand submit', 'Break down my utilization for March'])
+  assert.equal(personalCommand(question).intent,'help');
+{
+  const startsOn='2026-10-17',endsOn='2026-10-23',asOfDate='2026-10-26';
+  const capacity=actualFixtureCapacity(endsOn,{},startsOn);
+  const employeeId=capacity.employeeId;
+  const included={date:endsOn,status:'Approved',hoursExact:'14',disposition:'included'};
+  const excluded={...included,disposition:'excluded',hoursExact:'2.25'};
+  const pending={...included,disposition:'unresolved',hoursExact:'1.5',reason:'APPROVED_CATEGORY_UNMAPPED'};
+  const rows=[included,excluded,{...included,status:'Draft',hoursExact:'9'}];
+  const period=(entries=rows,cap=capacity,sourceLimited=false)=>({
+    ...calculateActualWork({employeeId,startsOn,endsOn,capacity:cap,rows:entries,sourceLimited}),
+    sourceToken:randomBytes(32).toString('hex'),observedAt:asOfDate+'T12:00:00Z',
+    sourceRefs:{capacityToken:cap.sourceToken,headerCount:2,entryCount:entries.length,submissionCount:1,decisionCount:1}
+  });
+  const answer=(result,id=employeeId,date=asOfDate)=>approvedAnswer({asOfDate:date,period:{worker:{id,name:'Private fixture'},result}},employeeId);
+  const measured=period();
+  const text=answer(measured);
+  assert.match(text,/25%\n2026-10-17 to 2026-10-23\n16\.25h approved · 14h included · 2\.25h excluded by category\n56h eligible capacity/);
+  assert.match(text,/included hours divided by eligible capacity\. Billable time is tracked separately/);
+  assert.doesNotMatch(text,/9h|Private fixture|synthetic|[a-f0-9]{64}/);
+  assert.match(answer(period([excluded])),/· 0%\n[\s\S]*0h included/);
+  const noCapacity=actualFixtureCapacity(endsOn,{profiles:[{id:randomUUID(),effectiveFrom:startsOn,
+    definition:{...actualCapacityDefinition,calendarOverrideId:null,utilizationEligible:false}}]},startsOn);
+  const zero=answer(period(rows,noCapacity));
+  assert.match(zero,/Not applicable[\s\S]*0h eligible capacity/);
+  assert.doesNotMatch(zero,/%|administrator/);
+  const unclear=answer(period([...rows,pending]));
+  assert.match(unclear,/Unavailable[\s\S]*17\.75h approved · 14h confirmed included · 2\.25h excluded by category\nNeeds verification · 1\.5h\n56h eligible capacity/);
+  assert.match(unclear,/no recorded category[\s\S]*administrator/);
+  assert.doesNotMatch(unclear,/%|APPROVED_|profile/);
+  const limited=answer(period([],capacity,true));
+  assert.match(limited,/56h eligible capacity[\s\S]*too many records/);
+  assert.doesNotMatch(limited,/h approved|%|h included/);
+  assert.equal(approvedAnswer({asOfDate,period:null},employeeId),'No approved week through '+asOfDate+'.');
+  for (const invalid of [answer(measured,'other'),answer({...measured,employeeId:'other'}),answer(measured,employeeId,startsOn),
+    answer(measured,employeeId,'invalid'),answer({...measured,capacity:{...capacity,reasonCodes:null}}),
+    answer({...measured,controls:{...measured.controls,knownExcludedHoursExact:'1'}})])
+    assert.equal(invalid,'Your latest approved week could not be verified.');
+}
 const preview=personalCommand('my daily check');
 for (const [canSubscribe,hour] of [[false,0],[true,null]]) {
   const req={user:{},canSubscribe};

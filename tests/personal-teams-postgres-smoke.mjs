@@ -18,6 +18,13 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
   await pool.query("update working_calendars set working_days=array[0,1,2,3,4,5,6] where id=$1",[calendarId]);
   await pool.query(`insert into timesheets(employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
     values($1,$2,'Draft',1,0,$3,$4)`,[f.ownerId,previous,f.organizationId,f.legalEntityId]);
+  // An older, completed week with a legacy uncategorized entry and no capacity profile.
+  const approved=shiftCapacityDate(previous,-7);
+  const header=randomUUID();
+  await pool.query(`insert into timesheets(id,employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+    values($1,$2,$3,'Approved',0.75,0,$4,$5)`,[header,f.ownerId,approved,f.organizationId,f.legalEntityId]);
+  await pool.query(`insert into timesheet_entries(timesheet_id,work_type,work_date,hours,remark,billable,client_name)
+    values($1,'Client Misc Task',$2,0.75,'Private fixture remark',false,'Private fixture client')`,[header,approved]);
   const needed=['employee_workspace.view','timesheets.submit','employees.view','projects.view','notifications.view'];
   await pool.query(`insert into role_permissions(role_name,permission_key,enabled)
     select role,key,true from unnest(array['Employee','Admin']) role cross join unnest($1::text[]) key
@@ -77,6 +84,25 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       const interactive={...options,connector:{send:async(address,text,replyId)=>replies.push({address,text,replyId})}};
       const address={conversationId:query.conversation.id,userId:query.from.id,serviceUrl:query.serviceUrl};
       const ask=text=>({oid,address,text,id:randomUUID(),timestamp:new Date().toISOString()});
+      const explanation=ask('How is my utilization calculated?');
+      const explanations=[];
+      const explainOptions={...options,connector:{send:async(_address,text,replyId)=>explanations.push({text,replyId})}};
+      await receivePersonalMessage(explainOptions,explanation);
+      await receivePersonalMessage(explainOptions,explanation);
+      assert.equal(explanations.length,1);
+      const answer=explanations[0].text;
+      assert.equal(explanations[0].replyId,explanation.id);
+      assert.ok(answer.includes(shiftCapacityDate(approved,-6)+' to '+approved));
+      assert.match(answer,/Unavailable[\s\S]*0\.75h approved[\s\S]*Needs verification · 0\.75h/);
+      assert.match(answer,/no recorded category[\s\S]*capacity profile[\s\S]*administrator/);
+      assert.doesNotMatch(answer,/Private fixture|APPROVED_|CAPACITY_|%|7\.25h/);
+      const actuals=(await pool.query("select * from personal_teams_receipts where intent='actual'")).rows;
+      assert.equal(actuals.length,2);
+      assert.ok(actuals.every(row=>row.employee_id===f.ownerId && row.state==='Accepted'));
+      assert.doesNotMatch(JSON.stringify(actuals),/calculated|approved work|0\.75h/);
+      const withoutProjects={...explainOptions,getEffectivePermissionsForUser:async()=>needed.filter(p=>p!=='projects.view')};
+      await assert.rejects(receivePersonalMessage(withoutProjects,ask(explanation.text)),{statusCode:403});
+      assert.equal(explanations.length,1,'no second reply after permission loss');
       const checks=[];
       const previewOptions={...options,connector:{send:async(_address,text)=>checks.push(text)}};
       const peek=()=>ask('my daily check');
@@ -128,6 +154,7 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.equal(await count('personal_teams_previews'),1,'only the earlier log command created a review');
       await pool.query("update teams_user_links set status='Disabled'");
       assert.equal(await post(activity(compare)),403);
+      assert.equal(await post(activity('Explain my utilization')),403);
       assert.equal(await post(activity('my daily check')),403);
       await runDailyChecks(options);
       assert.equal(sent.length,0);
