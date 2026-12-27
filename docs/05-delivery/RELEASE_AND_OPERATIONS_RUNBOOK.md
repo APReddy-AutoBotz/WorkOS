@@ -772,6 +772,10 @@ To roll back, restore the previous frontend bundle and preserve all batch, occup
 
 ## Verify invoice review actions
 
+After a refused action, check that focus moves to the guidance. Press Tab to reach **Load invoice batches and reviews**. For an access refusal, verify the account, role and organization. An authorized administrator can check the review route and reporting lines. For a conflict, check the current stage, policy and batch details before acting again. For invalid inputs, check the selections and reason. Reloading only reads current records. Inspect the draft again before submitting it.
+
+If the write response was lost, use **Read original invoice approval receipt**. A refused receipt read leaves the outcome unknown. Restore access and check the original receipt before taking further action. To roll back the guidance, restore the previous frontend bundle. No data conversion is required.
+
 In the confirmation dialog, compare the acting account and role with the named reviewer. An exact match without delegation shows the account once. For a delegate, verify both accounts and the binding. Open **Inspect batch lines** and check the amounts first. Open **Batch references** below the lines to verify the full batch identifier and retained lineage. Close it with Enter and check focus. Verify the review identifier and sequence before confirming.
 
 Inspect a time-based draft containing equal amounts on different days. Check the original work dates and line numbers against the retained source. Use Enter on each line's references to check the item version, event, snapshot and work entry. Repeat in the individual and bulk review screens. At phone width, open the confirmation dialog, expand **Inspect batch lines**, verify the same amounts and dates and dismiss with Escape. No decision should be recorded until confirmation.
