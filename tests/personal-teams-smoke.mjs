@@ -4,6 +4,7 @@ import {activity,authorization,key,settings,serviceUrl,discovery} from './suppor
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
 import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
+import {reconcileWork} from '../server/modules/integrations/personal-gaps.mjs';
 import {fitPlan} from '../server/modules/planning/team-fit.mjs';
 import {capacityWindowAnswer} from '../server/modules/integrations/personal-capacity-window.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
@@ -201,6 +202,19 @@ for (const empty of [{status:'not_applicable'},{...load,eligibleHours:'0'}])
 const signal=(plannedHours,eligibleHours,low=50,status='available')=>loadSignal({status,plannedHours,eligibleHours},low);
 assert.equal(signal('8.0001','8'),'over_capacity');
 assert.equal(signal('8','8'),null);
+assert.deepEqual(personalCommand("How many hours haven't I logged this week?"),{intent:'actions',gaps:'this week'});
+assert.deepEqual(personalCommand('Show my missing hours last week'),{intent:'actions',gaps:'last week'});
+assert.equal(personalCommand('Show my missing hours for Sam').intent,'help');
+{
+  const dates=['2027-01-04','2027-01-05'];
+  const days=dates.map(date=>({date,status:'available',eligibleHoursExact:'4'}));
+  const row={date:dates[0],ending:'2027-01-08',visible:true,hours:'8',total:'8',status:'Submitted'};
+  const check=rows=>reconcileWork(...dates,days,rows);
+  assert.match(check([row]),/Submitted[\s\S]*4h unrecorded across[\s\S]*2027-01-05 · 4h/);
+  assert.match(check([]),/8h unrecorded/);
+  for(const change of [{visible:false},{total:'9'},{date:'2027-01-01'}]) assert.match(check([{...row,...change}]),/couldn’t reconcile/);
+  assert.match(reconcileWork(...dates,days.slice(1),[]),/couldn’t reconcile/);
+}
 {
   const days=Array.from({length:7},(_,i)=>({date:shiftCapacityDate('2027-01-02',i),eligibleHours:i===0?'0':'8',plannedHours:i===0?'0':'5.5'}));
   assert.deepEqual(fitPlan(days,'5.0001'),{remaining:'9.9999',parts:[

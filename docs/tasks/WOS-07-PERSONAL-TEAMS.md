@@ -24,6 +24,12 @@ Install the approved app in personal scope. Open a private chat and send one mes
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
 
+### Reconcile missing time
+
+Ask `Show my missing hours today`, `How many hours haven't I logged this week?` or `Show my missing hours last week`. This week runs from Saturday through today in UTC, including the full day. Last week is the previous Saturday through Friday. Saved draft, returned, submitted and approved lines all count here. Unsaved changes and Teams previews do not. A gap is a prompt to review recorded work. It creates no obligation to enter hours.
+
+Test 1.5 saved hours against 4 eligible hours for a 2.5-hour gap. Check a full day of leave and an inconsistent saved total. A restricted project must suppress figures. Use the worklog link to check the dates. Saving still requires the existing controls. Restore the previous API to withdraw this question.
+
 ### Find someone for next week
 
 Ask `Who can accommodate 16 hours of Testing next week?` or open Planning. The personal bot returns a link with the proposed hours and skill in its fragment. Never include personal or confidential information in a skill label. An authorized planner reviews the exact, case-sensitive label and presses **Check availability**. The link grants no rights. Names and results stay in Planning.
