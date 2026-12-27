@@ -280,6 +280,8 @@ WOS-09, WOS-IAM-003/005, WOS-NFR-SEC-004/005 and WOS-NFR-RELSE-005. The [browser
 
 ## Commercial and invoice read access
 
+WOS-IAM-003/005/007 and WOS-NFR-UX-003. [Access Preview](../../src/components/admin/PermissionSettings.tsx) flags the missing direct role for existing and proposed contract viewing grants. The [permission review](../../src/components/admin/PermissionReview.tsx) explains the active role requirement. The [administrator journey](../../tests/permission-preview-journey-browser-smoke.mjs) checks account and permission changes, narrow screens and cancellation without writes. See [account review](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-account-permissions).
+
 WOS-IAM-003/004/005, WOS-INV-002, WOS-GOV-002 and WOS-NFR-SEC-004. [Production review checks](../../tests/support/production-review-access.mjs) verify role change audit records, the direct assignment requirement, foreign scope rejection, read-only UI and API behavior and grant revocation. [Operating procedure](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#rehearse-commercial-read-access).
 
 ## Pilot routing reconciliation

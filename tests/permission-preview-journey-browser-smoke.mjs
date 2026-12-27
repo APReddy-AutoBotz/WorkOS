@@ -7,6 +7,40 @@ import {
 } from './support/commercial-drafting-test.mjs';
 import {verifyCurrentAccess} from './support/current-access-journey.mjs';
 
+async function checkContractGuidance(page) {
+  const requests=[];
+  const record=req=>{
+    if(req.url().includes('/api/permissions/')) requests.push(req.method());
+  };
+  const search=page.getByPlaceholder('Search user');
+  const panel=page.getByRole('region',{name:'Access Preview'});
+  const note=panel.getByText('Contract access needs a direct role',{exact:true});
+  const grant=page.getByLabel('Extra permission to grant');
+  const key='commercial.contracts.view';
+  const review=page.getByRole('dialog');
+  await page.setViewportSize({width:375,height:812});
+  await search.fill('synthetic-unassigned-existing');
+  await note.waitFor();
+  assert.equal(await panel.getByLabel('Active role to preview').count(),0);
+  page.on('request',record);
+  await search.fill('synthetic-unassigned-new');
+  await panel.getByText(/synthetic-unassigned-new/).waitFor();
+  assert.equal(await note.count(),0);
+  await grant.selectOption(key);
+  await note.waitFor();
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.getByRole('button',{name:'Grant',exact:true}).click();
+  await review.getByText(/active role must be directly assigned/).waitFor();
+  await review.getByText(/Check report downloads/).waitFor();
+  await review.getByRole('button',{name:'Keep unchanged'}).click();
+  await review.waitFor({state:'hidden'});
+  await grant.selectOption('dashboard.view');
+  assert.equal(await note.count(),0);
+  page.off('request',record);
+  assert.deepEqual(requests,[]);
+  await page.setViewportSize({width:1280,height:900});
+}
+
 async function verifyCommercialPermissionReview(page, target, panel) {
   const key = 'commercial.invoice_export.deliver';
   const label = 'Deliver approved invoices';
@@ -24,6 +58,7 @@ async function verifyCommercialPermissionReview(page, target, panel) {
   };
   page.on('request',record);
   const inspect = async principal => {
+    assert.equal(await review.getByText(/active role must be directly assigned/).count(),0);
     await review.getByText(label,{exact:true}).waitFor();
     await review.getByText(key,{exact:true}).waitFor();
     await review.getByText(principal,{exact:true}).waitFor();
@@ -129,6 +164,14 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
   await migrateCommercialDatabase(pool);
   await seedCommercialReferences(pool);
   const identities=await seedCommercialIdentities(pool);
+  for(const suffix of ['existing','new']){
+    const id=randomUUID();
+    await pool.query("insert into users(id,username,email,status) values($1,$2,$3,'Active')",
+      [id,'synthetic-unassigned-'+suffix,'unassigned-'+suffix+'@example.test']);
+    await pool.query("insert into user_organization_scopes(user_id,organization_id,legal_entity_id,active) values($1,$2,$3,true)",
+      [id,scope.organizationId,scope.legalEntityId]);
+    if(suffix==='existing') await pool.query("insert into user_permission_grants(user_id,permission_key) values($1,'commercial.contracts.view')",[id]);
+  }
   const target={id:randomUUID(),name:'synthetic-role-preview-target'};
   await pool.query("insert into users(id,username,email,status) values($1,$2,'role-preview@example.test','Active')",[target.id,target.name]);
   await pool.query("insert into user_roles(user_id,role_id) select $1,id from roles where name in ('Admin','Employee','ProjectManager')",[target.id]);
@@ -298,6 +341,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         assert.equal(await threshold.inputValue(),'117');
         await reload.click();
         await page.getByRole('heading',{name:'Permission Settings',exact:true}).waitFor();
+        await checkContractGuidance(page);
         await page.getByPlaceholder('Search user').fill(target.name);
         await page.getByRole('button',{name:new RegExp(target.name)}).click();
         await Promise.race([started.promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Admin preview was not issued.')),8000).unref())]);
