@@ -24,6 +24,12 @@ Install the approved app in personal scope. Open a private chat and send one mes
 
 Use a project code when possible. Send no client details, notes or secrets. The assistant accepts bounded English commands in personal chats only. An unsupported message displays help. A review link carries an opaque ID. It confers no access. Choose the linked Employee account and scope when prompted. If the week changes, access is revoked, or the link expires, send a new message. A repeated review still requires the editor's duplicate, assignment, approval and lock checks.
 
+### Spot upcoming overloads
+
+Send `alerts on` to include the next seven UTC dates in the daily utilization check. Ask `my daily check` to preview it without subscribing. For example, 5 planned hours on a 4-hour day three days from now adds a dated 1-hour excess to the same message. Review the plan with the assignment owner. No assignment changes automatically. Existing subscribers receive the longer outlook. `alerts off` disables it.
+
+Verify a day exactly at capacity, a later overload and an unavailable plan. A missing range suppresses the extended outlook. Existing checks for today and tomorrow still run when authorized. No second delivery is scheduled. Restore the preceding API to roll back.
+
 ### Understanding your approved week
 
 Ask `Explain my utilization` in your personal chat. For example, if you have 16.25 approved hours and the saved work categories exclude 2.25 hours, 14 hours count. With 56 eligible hours, utilization is 25%. Billability is a separate decision. For a daily planning question use `my plan today`.
@@ -116,7 +122,7 @@ A preview uses a normal inbound `actions` receipt. It never saves a conversation
 
 Every minute while enabled the API purges expired previews. With a configured hour, it selects at most 30 due subscriptions per pass. Row locks coordinate replicas. Each worker is checked at most once per UTC day. New subscriptions and changes after a completed check take effect at the next check. Choose an early enough hour to handle the enrolled population. A missed day is skipped. There is no historical catch-up flood.
 
-Checks are quiet without known positive eligible capacity today, including on full leave. For utilization, today's and tomorrow's planned hours come from the same scoped calculation as the employee workspace. Thresholds use exact quantities before rounding. A date with missing, out-of-scope or zero capacity cannot trigger a percentage alert. An alert is a planning signal. It cannot adjust actual utilization, billability or financial evidence.
+Checks are quiet without known positive eligible capacity today, including on full leave. For utilization, planned hours for the next seven dates including today come from the same scoped calculation as the employee workspace. Thresholds use exact quantities before rounding. A date with missing, out-of-scope or zero capacity cannot trigger a percentage alert. An alert is a planning signal. It cannot adjust actual utilization, billability or financial evidence.
 
 The digest selects one unfinished week in the last 35 days, including today. It prioritizes returned work, then the oldest qualifying draft or missing week. Only open Friday-ending weekly periods qualify. Missing work requires existing notice evidence. A pending approval, a submitted or approved week, or today's canonical submission notice suppresses a personal follow-up for that week. Enable the existing [submission scheduler](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md) with a governed worker policy and `WORKOS_WORK_PERIOD_NOTICE_AUTOMATION_FROM` for missing-work detection. Existing approval reminders, overdue routing and escalations retain their own policies. No parallel approval decision or control event is created.
 

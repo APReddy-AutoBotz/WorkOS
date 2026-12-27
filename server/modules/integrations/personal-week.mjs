@@ -7,7 +7,8 @@ import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
 import {shiftCapacityDate} from '../../../shared/worker-capacity.mjs';
 import {actualPercent} from '../../../shared/actual-work.mjs';
 import {readLatestActual} from '../planning/actual-work-router.mjs';
-import {readDailyLoad} from '../planning/own-planned-load.mjs';
+import {decimalDifference} from '../../../shared/work-hours.mjs';
+import {dailyLoad,readDailyLoad,readPlannedDays} from '../planning/own-planned-load.mjs';
 
 export function personalCommand(text) {
   const command = text.toLowerCase().replace(/\s+/g,' ');
@@ -101,7 +102,11 @@ async function checkItems(c,req,subscription,options) {
   const {today,user:{employeeRecordId:id},organizationScope:{organizationId,legalEntityId}} = req;
   const {low,origin} = options.settings;
   const lines = [], signals = [], limits = [];
-  const load = await readDailyLoad(c,req,id,today,options);
+  // One range read in the common case. A restricted later assignment must
+  // neither leak nor suppress independent checks for the first two dates.
+  const days = subscription.utilization
+    ? await readPlannedDays(c,req,id,today,shiftCapacityDate(today,6),options) : null;
+  const load = days ? dailyLoad(days[0]) : await readDailyLoad(c,req,id,today,options);
   if (load.status !== 'available') {
     limits.push(planText(today,load)+' Both checks are paused for today.');
     return {lines,signals,limits};
@@ -131,16 +136,20 @@ async function checkItems(c,req,subscription,options) {
     }
   }
   if (subscription.utilization) {
-    for (const date of [today,shiftCapacityDate(today,1)]) {
-      const day = date === today ? load : await readDailyLoad(c,req,id,date,options);
+    if (!days) limits.push('The extended conflict check is unavailable.');
+    for (let i=0;i<(days?.length ?? 2);i++) {
+      const date = shiftCapacityDate(today,i);
+      const day = days ? dailyLoad(days[i]) : i===0 ? load : await readDailyLoad(c,req,id,date,options);
       if (day.status !== 'available') {
-        limits.push(planText(date,day));
+        if (i<2) limits.push(planText(date,day));
         continue;
       }
-      const signal = loadSignal(day,low);
+      const signal = loadSignal(day,i<2 ? low : null);
       if (!signal) continue;
-      signals.push(signal);
-      lines.push((signal === 'over_capacity' ? 'Over capacity' : 'Below '+low+'% planned')+' · '+planText(date,day));
+      if (!signals.includes(signal)) signals.push(signal);
+      const excess = signal === 'over_capacity'
+        ? ' · '+decimalDifference(day.plannedHours,day.eligibleHours)+'h over' : '';
+      lines.push((signal === 'over_capacity' ? 'Over capacity' : 'Below '+low+'% planned')+' · '+planText(date,day)+excess);
     }
   }
   return {lines,signals,limits};

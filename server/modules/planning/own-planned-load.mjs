@@ -63,8 +63,12 @@ export async function readPlannedDays(client,req,workerId,startsOn,endsOn,{build
 
 export async function readDailyLoad(client,req,workerId,date,options) {
   const days=await readPlannedDays(client,req,workerId,date,date,options);
-  if (!days) return {status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null};
-  const [{plannedHours,eligibleHours}]=days;
+  return dailyLoad(days?.[0]);
+}
+
+export function dailyLoad(day) {
+  if (!day) return {status:'unavailable',plannedHours:null,eligibleHours:null,displayPercent:null};
+  const {plannedHours,eligibleHours}=day;
   const percentage=actualPercent(plannedHours,eligibleHours);
   return {status:percentage?'available':'not_applicable',plannedHours,eligibleHours,
     displayPercent:percentage?.displayPercent??null};
