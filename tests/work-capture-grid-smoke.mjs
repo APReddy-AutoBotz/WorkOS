@@ -26,6 +26,16 @@ assert.equal(handoff.hours,'1.5');
 assert.equal(handoff.items[0].date,'2026-12-16');
 assert.equal(handoff.items[0].reference,'ISS-1');
 assert.equal(handoff.items[0].project.id,assignment.id);
+const hiddenYesterday = suggestWork(proposed.entry,{...scope,visibleDays:[5]});
+assert.deepEqual(hiddenYesterday.hiddenDay,{day:4,date:'2026-12-16'});
+assert.ok(hiddenYesterday.error && !hiddenYesterday.items,'a date hint never adds a row');
+const saturday = suggestWork('log Sat 1.5h internal',scope);
+assert.deepEqual(saturday.hiddenDay,{day:0,date:'2026-12-12'});
+assert.ok(saturday.error && !saturday.items);
+for (const line of ['Fri 1h internal','Sat 25h internal','Sun 0h internal','Sat 1h internal\nMon 2h internal']) {
+  const failed = suggestWork(line,{...scope,visibleDays:[3]});
+  assert.ok(failed.error && !failed.hiddenDay && !failed.items, line);
+}
 assert.match(suggestWork(proposed.entry,{...scope,occupied:()=>true}).error,/already has an entry/);
 assert.match(suggestWork(proposed.entry,{...scope,projects:[]}).error,/No active assignment/);
 const preview = suggestWork('Mon 4.25h on at1 #AT-42\nMonday 2 hours internal\nTue 0.1h on Atlas Delivery',scope);

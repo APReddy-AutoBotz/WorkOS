@@ -20,9 +20,11 @@ type Options = {
 const days = ['saturday','sunday','monday','tuesday','wednesday','thursday','friday'];
 const key = (value: string) => value.trim().toLowerCase();
 
+type SuggestionFailure = {error: string; hiddenDay?: Pick<EntrySuggestion, 'day' | 'date'>};
+
 // This constructs an unsaved editor preview. The existing save service checks
 // policy, dates, ownership, duplicate evidence and the write token as usual.
-export function suggestWork(input: string, options: Options): {error: string} | {items: EntrySuggestion[]; hours: string} {
+export function suggestWork(input: string, options: Options): SuggestionFailure | {items: EntrySuggestion[]; hours: string} {
   const lines = input.trim().split(/\r?\n/);
   if (input.length > 1600 || lines.length > 10) return {error: 'Enter up to 10 lines and 1,600 characters.'};
   const items: EntrySuggestion[] = [];
@@ -33,12 +35,16 @@ export function suggestWork(input: string, options: Options): {error: string} | 
     const [, weekday, quantity, target, reference] = match;
     const day = days.findIndex(name => name === key(weekday) || name.slice(0, 3) === key(weekday));
     if (day < 0) return fail('Use a weekday such as Mon or Monday.');
-    if (!options.visibleDays.includes(day)) return fail('Choose that day in the editor first. Only visible days can be filled.');
     const date = captureUtcDate(new Date(Date.parse(options.weekStart + 'T00:00:00Z') + day * 86400000));
     if (date > options.today) return fail('Future work cannot be added.');
     const hours = canonicalCaptureHourInput(quantity);
     if (!hours || hours === '0') return fail('Enter more than 0 and at most 24 hours.');
     if (reference && !workReferenceIsValid(reference)) return fail('Check the work reference.');
+    if (!options.visibleDays.includes(day)) {
+      // A single hidden date is a navigation hint only. Never create a row for it.
+      const error = fail('Choose that day in the editor first. Only visible days can be filled.');
+      return lines.length === 1 ? {...error, hiddenDay: {day, date}} : error;
+    }
     let project: AssignedWork | null = null;
     if (key(target) !== 'internal') {
       const value = key(target.slice(3));

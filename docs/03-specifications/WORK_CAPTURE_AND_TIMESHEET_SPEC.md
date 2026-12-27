@@ -24,6 +24,8 @@ Use the full decimal quantity for weekly, row and visible daily totals. Keep uni
 
 A single private Teams request may describe today or yesterday in UTC. Resolve the date once on the server. Decline a relative request that crossed midnight in transit or falls outside the current Saturday-to-Friday week. Preserve exact hours and reject a minute duration that would require rounding. The employee must open the existing short-lived preview, check the dated assignment, category and evidence, and explicitly save or submit through the authorized editor. A chat receipt alone records no work.
 
+If the original Teams line refers to a hidden day, offer to show that date in daily entry only when enabled for this worker. Preserve existing worklog edits and recheck the preview after switching. Keep the detailed weekly grid on Monday through Friday. A hidden, future or inaccessible day must never receive an entry through this shortcut. The employee still chooses whether to add the reviewed line and save.
+
 After the server confirms a whole-week draft, show a single dismissible status beside Save Draft in compact Day and Week views. Keep the total visible. Do not announce success while a write is pending or after a refusal. Retire the confirmation on the next change, including invalid hour text. Switching to the detailed editor keeps its existing notice location. Saving a draft does not submit it for review.
 
 ## Leaving an unfinished week

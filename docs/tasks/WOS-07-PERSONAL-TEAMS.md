@@ -38,6 +38,14 @@ Start with `log`, `add`, `I worked` or `I spent`. Include **today** or **yesterd
 
 To verify, replay the same activity and confirm there is one preview and no new hours. Try an unassigned code and a duplicate entry in the editor. Check that a previous-week request does not produce a link. Reverting the parser and optional menu update needs no migration. Existing normalized previews remain readable until expiry.
 
+### Reviewing a date outside the current view
+
+A Teams link may open when the editor is showing another day. Use **Show** followed by the date in Quick entry to open the requested day. The editor checks the link again. Review the hours, assignment and required category before adding anything. Switching dates keeps your worklog rows and leaves saving to you.
+
+The button appears only for an unedited Teams line when daily entry is enabled. If only the detailed weekly grid is enabled, it shows Monday to Friday. For weekend work, ask your administrator about daily entry. Keep the work on its original date. If the link has expired or access has changed, the editor clears the suggestion.
+
+To verify with a test account, send `log Sat 1.5h internal` in the current work week. In the detailed weekly grid use the keyboard to open Saturday. Verify the date and unchanged hours, then check that a disabled daily mode, an edited line and an expired link cannot open a fresh suggestion through that shortcut. No work should be saved. Roll back by restoring the previous web build. The previous date picker, server rules, preview links and stored records remain compatible.
+
 ### Checking an extra request
 
 Ask about **today** or **tomorrow** in UTC. Use a positive amount up to 24 hours with up to four decimal places, or spell out one through twelve. For example, with 6 hours planned out of 8 eligible, another 2.5 hours would bring the plan to 106.25%, half an hour over capacity. The comparison uses exact hours before rounding the displayed percentage. Daily capacity cannot tell you whether a specific calendar slot is free.
