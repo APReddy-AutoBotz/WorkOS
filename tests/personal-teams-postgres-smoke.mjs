@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {activity,authorization,settings,oid,tenant,key} from './support/personal-teams-fixture.mjs';
 import {commercialFixture as f,withCommercialDatabase,migrateCommercialDatabase,withCommercialApi} from './support/commercial-drafting-test.mjs';
 import {seedCapacity,capacityDefinition,insertLegacyCapacityLeave} from './support/worker-capacity-test.mjs';
-import {personalAnswer,personalCommand} from '../server/modules/integrations/personal-week.mjs';
+import {personalAnswer,personalCommand,personalBrief} from '../server/modules/integrations/personal-week.mjs';
 import {readDailyLoad,readPlannedDays} from '../server/modules/planning/own-planned-load.mjs';
 import {seedWorkPeriods} from './support/work-assignment-test.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
@@ -240,7 +240,20 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
         await client.query('rollback');
         client.release();
       }
+      const late=shiftCapacityDate(today,6);
+      // The fixed allocation already uses one of the four hours on each date.
+      await pool.query(`insert into project_allocations(id,employee_id,project_id,percentage,start_date,end_date,billable,status,organization_id,legal_entity_id)
+        values($1,$2,$3,100,$4,$4,false,'Active',$5,$6)`,[randomUUID(),f.ownerId,f.projectId,late,f.organizationId,f.legalEntityId]);
+      const alerts={utilization:true,follow_ups:false};
+      const onlyConflicts={...options,settings:{...options.settings,low:null}};
+      const brief=await personalBrief(pool,req,alerts,onlyConflicts);
+      assert.deepEqual(brief.signals,['over_capacity']);
+      assert.ok(brief.text.includes(late+' · 5h planned / 4h eligible (125%) · 1h over'));
+      assert.doesNotMatch(brief.text,/AT1|Below|reason/);
+      assert.equal(await personalBrief(pool,req,{},options),null);
+      assert.equal(await personalBrief(pool,req,alerts,{...options,buildProjectScopeWhere:()=> 'false'}),null);
       await insertLegacyCapacityLeave(pool,'synthetic-quiet-day',today,today,1);
+      assert.equal(await personalBrief(pool,req,alerts,onlyConflicts),null);
       const afterLeave=await personalAnswer(pool,req,personalCommand('When can I fit two hours in the next seven days?'),options);
       assert.match(afterLeave,/Earliest day for 2h/);
       assert.ok(afterLeave.split('\n')[1].endsWith(tomorrow));
