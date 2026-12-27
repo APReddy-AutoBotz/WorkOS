@@ -8,6 +8,8 @@ import {readDailyLoad} from '../planning/own-planned-load.mjs';
 
 export function personalCommand(text) {
   const command = text.toLowerCase().replace(/\s+/g,' ');
+  if (/^(?:(?:show |preview )?my daily check|daily check|what needs my attention(?: today)?|what should i follow up on)[?.]?$/.test(command.trim()))
+    return {intent:'actions',previewChecks:true};
   if (/^(follow[ -]?ups|alerts) (on|off)$/.test(command) || command === 'stop')
     return {intent:'settings',topic:command === 'stop' ? 'both' : command.startsWith('alerts') ? 'utilization' : 'follow_ups',
       enabled:command.endsWith(' on')};
@@ -49,6 +51,7 @@ export async function personalAnswer(c,req,command,options) {
       return capacityAnswer(date,load,command.extraHours)+'\n'+origin;
     }
     case 'actions':
+      if (command.previewChecks) return previewDailyCheck(c,req,options);
       return await workSummary(c,req,today)+'\n'+origin+'/timesheets';
     case 'actual': {
       const {period} = await readLatestActual(c,req,{id},options.buildEmployeeScopeWhere);
@@ -62,17 +65,45 @@ export async function personalAnswer(c,req,command,options) {
       return 'Try “my utilization”, “my plan today” or “what’s pending?”.\n'+
         'Ask “Can I take on 2 hours tomorrow?” to check daily capacity without booking time.\n'+
         'To prepare a current-week entry, send “log Mon 4h on PROJECT” and review it in the app. No changes saved.'+
-        (hour === null ? '' : '\nFor one daily message when needed, send “follow ups on” or “alerts on”. Send “stop” to end both.');
+        (hour === null || !req.canSubscribe ? '' :
+          '\nTry “my daily check” for a preview. Send “follow ups on” or “alerts on” for daily messages, or “stop” to end both.');
   }
+}
+
+// A preview is an ordinary inbound question. Only the scheduler may claim a daily delivery.
+async function previewDailyCheck(c,req,options) {
+  if (!req.canSubscribe || options.settings.hour === null) return 'Daily checks are unavailable.';
+  const {organizationScope:{organizationId,legalEntityId},user:{sub,employeeRecordId}} = req;
+  const {rows:[prefs]} = await c.query(`select follow_ups,utilization from personal_teams_subscriptions
+    where (organization_id,legal_entity_id,account_id,employee_id,binding)=($1,$2,$3,$4,$5)`,
+    [organizationId,legalEntityId,sub,employeeRecordId,req.binding]);
+  const {lines,limits} = await checkItems(c,req,{follow_ups:true,utilization:true},options);
+  const status = 'Follow-ups '+(prefs?.follow_ups?'on':'off')+' · Utilization alerts '+(prefs?.utilization?'on':'off');
+  const summary = lines.length || limits.length ? [...lines,...limits] : ['No optional reminders or capacity alerts apply right now.'];
+  return ['Preview of both daily checks · '+req.today+' UTC',...summary,
+    status+'. No settings changed.',
+    prefs?.follow_ups || prefs?.utilization ? 'Send “stop” to turn both off.' :
+      'Send “follow ups on” or “alerts on” to opt in.'].join('\n');
 }
 
 // Optional employee digest. Never emit a second protected submission or approval event.
 export async function personalBrief(c,req,subscription,options) {
+  const {lines,signals} = await checkItems(c,req,subscription,options);
+  if (!signals.length) return null;
+  return {signals,text:'Your daily check · '+req.today+' UTC\n'+lines.join('\n')+'\n'+options.settings.origin+
+    '\nSend “stop” to end personal checks.'};
+}
+
+async function checkItems(c,req,subscription,options) {
   const {today,user:{employeeRecordId:id},organizationScope:{organizationId,legalEntityId}} = req;
   const {low,origin} = options.settings;
-  const lines = [], signals = [];
+  const lines = [], signals = [], limits = [];
   const load = await readDailyLoad(c,req,id,today,options);
-  if (subscription.follow_ups && load.status === 'available') {
+  if (load.status !== 'available') {
+    limits.push(planText(today,load)+' Both checks are paused for today.');
+    return {lines,signals,limits};
+  }
+  if (subscription.follow_ups) {
     const {rows:[work]} = await c.query(`
       select p.ends_on::text as ending, t.status
       from reporting_periods p
@@ -96,15 +127,18 @@ export async function personalBrief(c,req,subscription,options) {
         ' for the week ending '+work.ending+'.\n'+origin+'/timesheets'+(work.status ? '?savedWeek='+work.ending : ''));
     }
   }
-  if (subscription.utilization && load.status === 'available') {
+  if (subscription.utilization) {
     for (const date of [today,shiftCapacityDate(today,1)]) {
       const day = date === today ? load : await readDailyLoad(c,req,id,date,options);
+      if (day.status !== 'available') {
+        limits.push(planText(date,day));
+        continue;
+      }
       const signal = loadSignal(day,low);
       if (!signal) continue;
       signals.push(signal);
       lines.push((signal === 'over_capacity' ? 'Over capacity' : 'Below '+low+'% planned')+' · '+planText(date,day));
     }
   }
-  if (!signals.length) return null;
-  return {signals,text:'Your daily check · '+today+' UTC\n'+lines.join('\n')+'\n'+origin+'\nSend “stop” to end personal checks.'};
+  return {lines,signals,limits};
 }

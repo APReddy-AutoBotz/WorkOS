@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {activity,authorization,key,settings,serviceUrl,discovery} from './support/personal-teams-fixture.mjs';
 import {createTeamsConnector,teamsSettings} from '../server/modules/integrations/teams-connector.mjs';
-import {personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
+import {personalAnswer,personalCommand,loadSignal} from '../server/modules/integrations/personal-week.mjs';
 import {capacityAnswer} from '../server/modules/integrations/personal-capacity.mjs';
 
 assert.equal(teamsSettings({}),null);
@@ -67,6 +67,18 @@ for (const text of ['my plan yesterday','my plan tomorrow for Sam','my actual ut
   'how much time does Alex have left today?','my capacity tomorrow at 4pm','log 2 hours tomorrow'])
   assert.equal(personalCommand(text).intent,'help',text);
 
+for (const question of ['my daily check','Preview my daily check','What needs my attention today?', 'What should I follow up on?'])
+  assert.deepEqual(personalCommand(question),{intent:'actions',previewChecks:true});
+for (const question of ['show their daily check','my daily check and opt in','my daily check tomorrow','alerts on and my daily check'])
+  assert.equal(personalCommand(question).intent,'help');
+assert.deepEqual(personalCommand('what’s pending?'),{intent:'actions'});
+const preview=personalCommand('my daily check');
+for (const [canSubscribe,hour] of [[false,0],[true,null]]) {
+  const req={user:{},canSubscribe};
+  const options={settings:{...settings,hour}};
+  assert.equal(await personalAnswer(null,req,preview,options),'Daily checks are unavailable.');
+  assert.doesNotMatch(await personalAnswer(null,req,{intent:'help'},options),/my daily check|alerts on/);
+}
 const date='2026-12-31';
 const load={status:'available',plannedHours:'6.1',eligibleHours:'8',displayPercent:'76.25'};
 assert.equal(capacityAnswer(date,load),'2026-12-31 UTC · 6.1h planned / 8h eligible (76.25%) · 1.9h remaining.');
