@@ -1,5 +1,6 @@
 import {weekQuestion} from '../../../shared/week-question.mjs';
 import {relativeWork} from './personal-entry.mjs';
+import {findCapacity} from './personal-capacity-window.mjs';
 import {approvedAnswer,asksAboutActual} from './personal-actual.mjs';
 import {capacityAnswer,capacityQuestion,planText} from './personal-capacity.mjs';
 import {currentFridayWorkWeek} from '../../../shared/own-work-actions.mjs';
@@ -51,6 +52,7 @@ export async function personalAnswer(c,req,command,options) {
   const {origin,hour} = options.settings;
   switch (command.intent) {
     case 'plan': {
+      if (command.horizon) return await findCapacity(c,req,command,options)+'\n'+origin;
       const date = command.day === 'tomorrow' ? shiftCapacityDate(today,1) : today;
       const load = await readDailyLoad(c,req,id,date,options);
       return capacityAnswer(date,load,command.extraHours)+'\n'+origin;
@@ -64,7 +66,7 @@ export async function personalAnswer(c,req,command,options) {
     }
     default:
       return 'Try “Explain my utilization”, “my plan today” or “what’s pending?”.\n'+
-        'Ask “Can I take on 2 hours tomorrow?” to check daily capacity without booking time.\n'+
+        'Ask “Can I take on 2 hours tomorrow?” or “When can I fit six hours this week?” to check capacity without booking time.\n'+
         'Try “log Mon 4h on PROJECT” or “I worked 90 minutes on AT1 today”. Review in the app before saving.'+
         (hour === null || !req.canSubscribe ? '' :
           '\nTry “my daily check” for a preview. Send “follow ups on” or “alerts on” for daily messages, or “stop” to end both.');

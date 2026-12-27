@@ -34,6 +34,8 @@ Reports identify bench, underload, overload, unstaffed demand and roll-off using
 
 A verified personal Teams conversation can show the worker's own remaining capacity for today or tomorrow in UTC. A question about adding hours compares the exact hypothetical planned total with eligible hours for that date. It shows the expected load and remaining or excess hours. Missing scoped inputs and nonpositive capacity prevent a fit decision. The answer grants no authority, checks no particular meeting slot and creates no booking or work entry.
 
+For a private question about fitting a task into a plan, “this week” covers the server's UTC date through the current Friday. “The next seven days” includes today and the next six dates. Use the employee's scoped effective planned load and eligible capacity, preserving fixed-hour distribution over the whole assignment. Withhold the comparison if any required input is missing. Count only positive daily headroom. Prefer the earliest day that can absorb the request. Otherwise show a conditional split in date order or the exact shortfall. State that calendar slots were not checked. The reply creates no reservation or work entry.
+
 ## Lifecycle and history
 
 Worker exit, assignment end and project closure identify dependencies. Ending/editing an assignment does not rewrite approved work, utilization history or commercial snapshots.

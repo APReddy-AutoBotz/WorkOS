@@ -35,6 +35,7 @@ $commands = @(
     @{ title='Explain my utilization'; description='See which approved hours count and how eligible capacity affects the percentage.' }
     @{ title='my plan today'; description='See your planned hours and remaining capacity.' }
     @{ title='Can I take on 2 hours tomorrow?'; description='Check whether extra hours fit without changing your plan.' }
+    @{ title='When can I fit 6h this week?'; description='Find a day or a possible split through Friday without booking time.' }
     @{ title='my week'; description='Check the current week and outstanding corrections.' }
     @{ title='Log 90 minutes on AT1 today'; description='Replace AT1 with your code and review the unsaved entry.' }
     @{ title='my daily check'; description='Preview reminders and capacity alerts without changing your settings.' }
