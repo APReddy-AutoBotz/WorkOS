@@ -1,3 +1,4 @@
+import {gapQuestion,missingTime} from './personal-gaps.mjs';
 import {validFit} from '../../../shared/team-fit.mjs';
 import {weekQuestion} from '../../../shared/week-question.mjs';
 import {relativeWork} from './personal-entry.mjs';
@@ -18,6 +19,8 @@ export function personalCommand(text) {
   if (/^(follow[ -]?ups|alerts) (on|off)$/.test(command) || command === 'stop')
     return {intent:'settings',topic:command === 'stop' ? 'both' : command.startsWith('alerts') ? 'utilization' : 'follow_ups',
       enabled:command.endsWith(' on')};
+  const gaps=gapQuestion(text);
+  if (gaps) return gaps;
   const team=/^who can (?:accommodate|take on|fit) (\d{1,3}(?:\.\d{1,4})?) *(?:h|hours?) of ([a-z0-9][a-z0-9 +.#-]{0,99}) next week[?.]?$/i.exec(text.trim());
   if (team && validFit(team[2],team[1])) return {intent:'plan',team:{hours:team[1],skill:team[2]}};
   const relative = relativeWork(text);
@@ -64,6 +67,7 @@ export async function personalAnswer(c,req,command,options) {
       return capacityAnswer(date,load,command.extraHours)+'\n'+origin;
     }
     case 'actions':
+      if (command.gaps) return missingTime(c,req,command.gaps,options);
       if (command.previewChecks) return previewDailyCheck(c,req,options);
       return await workSummary(c,req,today)+'\n'+origin+'/timesheets';
     case 'actual': {
@@ -73,6 +77,7 @@ export async function personalAnswer(c,req,command,options) {
     default:
       return 'Try “Explain my utilization”, “my plan today” or “what’s pending?”.\n'+
         'Ask “Can I take on 2 hours tomorrow?” or “When can I fit six hours this week?” to check capacity without booking time.\n'+
+        'Ask “Show my missing hours this week” to compare saved work with daily capacity.\n'+
         'Try “log Mon 4h on PROJECT” or “I worked 90 minutes on AT1 today”. Review in the app before saving.'+
         (hour === null || !req.canSubscribe ? '' :
           '\nTry “my daily check” for a preview. Send “follow ups on” or “alerts on” for daily messages, or “stop” to end both.');

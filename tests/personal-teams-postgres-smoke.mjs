@@ -255,8 +255,27 @@ await withCommercialDatabase(async ({pool,databaseUrl})=>{
       assert.doesNotMatch(brief.text,/AT1|Below|reason/);
       assert.equal(await personalBrief(pool,req,{},options),null);
       assert.equal(await personalBrief(pool,req,alerts,{...options,buildProjectScopeWhere:()=> 'false'}),null);
+      const missing=personalCommand('Show my missing hours today');
+      assert.match(await personalAnswer(pool,req,missing,options),/4h unrecorded/);
+      const scratch=await pool.connect();
+      try {
+        await scratch.query('begin');
+        const log=randomUUID();
+        await scratch.query(`insert into timesheets(id,employee_id,week_ending,status,total_hours,billable_hours,organization_id,legal_entity_id)
+          values($1,$2,$3,'Draft',1.5,0,$4,$5)`,[log,f.ownerId,end,f.organizationId,f.legalEntityId]);
+        assert.match(await personalAnswer(scratch,req,missing,options),/couldn’t reconcile/);
+        await scratch.query(`insert into timesheet_entries(timesheet_id,work_type,work_date,hours,remark,billable,project_id)
+          values($1,'Project Work',$2,1.5,'Synthetic confidential work',false,$3)`,[log,today,f.projectId]);
+        const gap=await personalAnswer(scratch,req,missing,options);
+        assert.match(gap,/Draft[\s\S]*2\.5h unrecorded/);
+        assert.doesNotMatch(gap,/AT1|confidential|project/i);
+        const hidden=await personalAnswer(scratch,req,missing,{...options,buildProjectScopeWhere:()=> 'false'});
+        assert.match(hidden,/couldn’t reconcile/);
+        assert.doesNotMatch(hidden,/Draft|1\.5h|2\.5h/);
+      } finally {await scratch.query('rollback');scratch.release();}
       await insertLegacyCapacityLeave(pool,'synthetic-quiet-day',today,today,1);
       assert.equal(await personalBrief(pool,req,alerts,onlyConflicts),null);
+      assert.match(await personalAnswer(pool,req,missing,options),/No eligible capacity/);
       const afterLeave=await personalAnswer(pool,req,personalCommand('When can I fit two hours in the next seven days?'),options);
       assert.match(afterLeave,/Earliest day for 2h/);
       assert.ok(afterLeave.split('\n')[1].endsWith(tomorrow));
