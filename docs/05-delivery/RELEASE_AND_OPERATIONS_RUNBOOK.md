@@ -431,6 +431,8 @@ Run `npm run test:project-import-ui-browser` with the browser fixture server. Ve
 
 ## Verify a native controller review
 
+For a receipt ending in `Nice work!`, check that the active controller revision recognizes this exact spelling. Keep the draft blocked while a proposed parser change is under review. Never edit a live receipt or use a candidate parser as merge evidence. After integration, recheck the latest request, both authenticated comments and every merge condition. Reverting the closing change restores the hold for this phrase.
+
 The controller recognizes two exact v1 receipt footers. The compact form ends without the follow-up help paragraph. Both require a fresh authenticated summary and receipt for the same revision. If a footer differs from both fixtures, hold the draft and follow step 3. To withdraw compact support, revert the compact template change through a reviewed PR. Existing compact receipts will then fail validation.
 
 1. Run `node .github/scripts/test-workos-continuous-controller.cjs` from the reviewed checkout. Require a clean read-only controller validation run for changes to the controller, its policy or workflows.
