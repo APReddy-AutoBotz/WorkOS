@@ -79,6 +79,42 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         const options=dialog.getByRole('listbox');
         assert.doesNotMatch(await options.innerText(),/Training|Non-billable client work|Priority support/);
       };
+      const picker=dialog.getByRole('combobox',{name:/or work type/});
+      const guidance=dialog.getByText(/^No assignments or internal activities/);
+      const checkLimitedChoices=async()=>{
+        // The assignment and catalog both start today. The previous week has neither.
+        await button('Previous week').click();
+        await button('Review week').waitFor();
+        for(const [mode,width] of [['Day',320],['Week',1280]]){
+          await page.setViewportSize({width,height:800});
+          await button(mode).click();
+          await start();
+          await guidance.waitFor();
+          assert.equal(await picker.getAttribute('aria-describedby'),await guidance.getAttribute('id'));
+          assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+          const options=dialog.getByRole('option');
+          assert.deepEqual(await options.allTextContents(),['Client work without an assignment']);
+          await picker.fill('missing assignment');
+          await dialog.getByText(/Clear the search/).waitFor();
+          assert.equal(await options.count(),0);
+          await picker.fill('');
+          await picker.press('ArrowDown');
+          await picker.press('Enter');
+          await dialog.getByLabel('Client name').waitFor();
+          assert.equal(await dialog.getByRole('checkbox').count(),0);
+          await button('Cancel').click();
+        }
+        await page.setViewportSize({width:1280,height:900});
+        await button('Next week').click();
+        await button('Day').click();
+        await start();
+        assert.equal(await guidance.count(),0);
+        assert.equal(await picker.getAttribute('aria-describedby'),null);
+        await picker.fill('missing assignment');
+        await dialog.getByText('No matches. Try another name or code.').waitFor();
+        assert.equal(await guidance.count(),0);
+        await button('Cancel').click();
+      };
       const finish=async(note)=>{
         await dialog.getByLabel('Note (optional)').fill(note);
         await dialog.getByRole('button',{name:'Add time',exact:true}).click();
@@ -121,6 +157,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
         }
         await button('Add time').waitFor();
       }
+      await checkLimitedChoices();
       page.off('request', countWrites);
       assert.equal(recoveryWrites, 0);
       await button('Day').click();

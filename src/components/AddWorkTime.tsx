@@ -32,14 +32,19 @@ function AssignmentPicker({options, target, choose}: {
     if (open && index >= 0) document.getElementById(id+index)?.scrollIntoView({block:'nearest'});
   },[open,index,id]);
   const label = termTitle('project')+' or work type';
+  const clientOnly = options.length === 1 && options[0].type === 'Client Misc Task';
   return <div className="relative" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
     <label htmlFor={id+'-search'} className="block font-medium">{label}</label>
+    {clientOnly && <p id={id+'-help'} className="my-2 rounded-lg border-s-4 border-primary bg-primary-soft px-3 py-2 text-sm">
+      No assignments or internal activities for these dates. Ask your manager if one is missing.
+    </p>}
     <div className="relative mt-1">
       <input ref={input} id={id+'-search'} role="combobox" autoComplete="off" aria-autocomplete="list"
+        aria-describedby={clientOnly ? id+'-help' : undefined}
         aria-controls={id} aria-expanded={open} aria-activedescendant={open && results[index] ? id+index : undefined}
-        placeholder="Select or search by name or code" className="entry-control pr-12"
+        placeholder={clientOnly ? 'Select or search' : 'Search by name or code'} className="entry-control pr-12"
         value={target?.label ?? query}
         onClick={event => {event.currentTarget.select();setOpen(true);setIndex(-1);}}
         onChange={event => {choose();setQuery(event.target.value);setIndex(0);setOpen(true);}}
@@ -67,7 +72,9 @@ function AssignmentPicker({options, target, choose}: {
         className={'flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-bg-secondary '+(index===i?'bg-primary-soft text-primary-strong':'text-heading')}>
         <span className="font-medium">{item.label}</span>{item.code && <small>{item.code}</small>}
       </div>)}
-      {!results.length && <p role="status" className="p-3">No matches. Try another name or code.</p>}
+      {!results.length && <p role="status" className="p-3">{clientOnly
+        ? 'No matches. Clear the search to see the available work type.'
+        : 'No matches. Try another name or code.'}</p>}
     </div>
   </div>;
 }
