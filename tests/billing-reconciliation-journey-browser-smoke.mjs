@@ -1757,6 +1757,50 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
               .status,
             403,
           );
+          // Finance must see partial confirmation without opening the evidence or adding occupied amounts.
+          {
+            const preview = async data => {
+              await requester.p.route(url => url.pathname === route + '/reconciliation/portfolio',
+                intercept => intercept.fulfill({json:{...portfolio, ...data}}), {times:1});
+              const response = wait(requester.p, route + '/reconciliation/portfolio');
+              await loadPortfolio.click();
+              await response;
+            };
+            const partial = {
+              totals: [
+                {currency:'EUR',status:'AVAILABLE',lineCount:1,amount:'-0.0123'},
+                {currency:'USD',status:'AVAILABLE',lineCount:2,amount:'1975.3'},
+                {currency:'USD',status:'OCCUPIED',lineCount:3,amount:'2592.58'},
+              ],
+              controls: [
+                {currency:'USD',boundary:'MANUALLY_CONFIRMED_LINE',lineCount:2,amount:'1604.93'},
+                {currency:'USD',boundary:'CURRENT_OCCUPANCY',lineCount:3,amount:'2592.58'},
+              ],
+              summary: [
+                {billingSource:'time_and_materials',currency:'EUR',charges:0,credits:1,gross:'0',adjustments:'-0.0123',net:'-0.0123'},
+                {billingSource:'time_and_materials',currency:'USD',charges:5,credits:0,gross:'4567.88',adjustments:'0',net:'4567.88'},
+              ],
+            };
+            if (await disclosure.evaluate(el => el.parentElement.open)) await disclosure.click();
+            await preview(partial);
+            const usd = balance.getByRole('listitem').filter({hasText:'2 of 5 manually confirmed'});
+            const eur = balance.getByRole('listitem').filter({hasText:'0 of 1 manually confirmed'});
+            await usd.getByText('USD 1604.93',{exact:true}).waitFor();
+            assert.match(await usd.innerText(), /Available to batch \(2\) USD 1975\.30/);
+            assert.doesNotMatch(await usd.innerText(), /2592\.58|EUR/);
+            assert.match(await eur.innerText(), /Available to batch \(1\) EUR -0\.0123/);
+            assert.doesNotMatch(await eur.innerText(), /USD|Manually confirmed EUR/);
+            assert.equal(await disclosure.evaluate(el => el.parentElement.open),false);
+            for (const width of [320,375,1280]) {
+              await requester.p.setViewportSize({width,height:900});
+              assert.ok(await balance.evaluate(el => el.scrollWidth <= el.clientWidth));
+            }
+            await requester.p.setViewportSize(desktop);
+            await preview({...partial,exceptionCount:1});
+            await balance.waitFor({state:'hidden'});
+            assert.equal(await disclosure.evaluate(el => el.parentElement.open),true);
+            assert.ok(await downloadCsv.isDisabled());
+          }
           // Exercise the browser contract without changing the database clock or exporting simulated evidence.
           {
             const agingUi = reconUi.getByRole('region', {name:'Unbatched billing aging'});

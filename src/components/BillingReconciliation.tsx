@@ -70,22 +70,39 @@ function PortfolioBalances({report}: {report: Portfolio}) {
       {report.summary.map(row => {
         const source = row.billingSource === 'both'
           ? 'Time and materials and accepted milestones' : billingSourceLabel[row.billingSource];
-        const confirmed = report.controls.find(control =>
-          ('billingSource' in control ? control.billingSource : report.source) === row.billingSource &&
-          control.currency === row.currency &&
-          (control.boundary === 'MANUALLY_CONFIRMED_LINE' || control.boundary === 'Confirmed line')
-        )?.lineCount ?? 0;
+        const matches = (item: { currency: string; billingSource?: string }) =>
+          item.currency === row.currency && (item.billingSource ?? report.source) === row.billingSource;
+        const confirmation = report.controls.find(control => matches(control) &&
+          (control.boundary === 'MANUALLY_CONFIRMED_LINE' || control.boundary === 'Confirmed line'));
+        const confirmed = confirmation?.lineCount ?? 0;
+        const count = row.charges + row.credits;
+        // Occupied items can already be confirmed. Never add the two boundaries together.
+        const available = report.totals.filter(item => matches(item) &&
+          (item.status === 'AVAILABLE' || item.status === 'Available charges' || item.status === 'Available credits'));
         return (
           <li key={row.billingSource + '/' + row.currency}>
             <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h4 className="font-semibold text-heading">{source} · {row.currency}</h4>
-              <span className="text-xs">{confirmed} of {row.charges + row.credits} manually confirmed</span>
+              <span className="text-xs">{confirmed} of {count} manually confirmed</span>
             </header>
             <dl>
               <div><dt>Gross charges · {row.charges}</dt><dd>{formatNativeAmount(row.currency, row.gross)}</dd></div>
               <div><dt>Credits · {row.credits}</dt><dd>{formatNativeAmount(row.currency, row.adjustments)}</dd></div>
-              <div><dt>Net billing</dt><dd>{row.currency} {formatNativeAmount(row.currency, row.net)}</dd></div>
+              <div><dt>Net across all items</dt><dd>{row.currency} {formatNativeAmount(row.currency, row.net)}</dd></div>
             </dl>
+            {confirmed < count && (confirmation || available.length > 0) && (
+              <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border-light px-4 py-3 text-sm [overflow-wrap:anywhere]">
+                {confirmation && (
+                  <span>Manually confirmed <strong className="text-heading">{row.currency} {formatNativeAmount(row.currency, confirmation.amount)}</strong></span>
+                )}
+                {available.map(item => (
+                  <span key={item.status}>
+                    {item.status === 'AVAILABLE' ? 'Available to batch' : item.status} ({item.lineCount}){' '}
+                    <strong className="text-primary-strong">{item.currency} {formatNativeAmount(item.currency, item.amount)}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
           </li>
         );
       })}
