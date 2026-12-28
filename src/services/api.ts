@@ -380,8 +380,7 @@ export const employeeService = {
         capacity_type: emp.capacityType || null,
         contract_type: emp.contractType || null,
         leave_policy_id: emp.leavePolicyId || null,
-        entra_object_id: emp.entraObjectId || null,
-        teams_user_id: emp.teamsUserId || null,
+        // Profile editors do not manage provider links. A loaded identifier can be stale.
         status: emp.status,
       });
       return;

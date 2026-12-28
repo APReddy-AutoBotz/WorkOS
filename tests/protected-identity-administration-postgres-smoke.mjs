@@ -788,6 +788,12 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
     const unlinkProfile={...profile,employee_id:'SYNTHETIC-UNLINK-CORRECTION',email:'unlink-correction@example.test'};
     const unlinkCreated=await save({...unlinkProfile,initial_password:initialPassword});
     assert.equal(unlinkCreated.status,200);
+    const teamId = async () => (await pool.query('select teams_user_id from employees where id=$1',[unlinkCreated.body.id])).rows[0].teams_user_id;
+    assert.equal((await save({...unlinkProfile,teams_user_id:'synthetic-team-recipient'})).status,200);
+    assert.equal((await save(unlinkProfile)).status,200);
+    assert.equal(await teamId(),'synthetic-team-recipient','An omitted Teams recipient must survive profile edits');
+    assert.equal((await save({...unlinkProfile,teams_user_id:null})).status,200);
+    assert.equal(await teamId(),null,'Explicit clearing still works');
     for (const legacy of ['both','employee','user']) {
       await pool.query('delete from identity_provider_links where employee_id=$1',[unlinkCreated.body.id]);
       await pool.query('update employees set entra_object_id=$2 where id=$1',[unlinkCreated.body.id,legacy==='user'?null:'synthetic-cleared-subject']);

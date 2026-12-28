@@ -1988,7 +1988,7 @@ app.post('/api/employees', requireDatabase, requireAuth, requirePermission('empl
       parsed.data.contract_type || 'Permanent',
       parsed.data.leave_policy_id || null,
       parsed.data.entra_object_id === undefined ? (previous?.entra_object_id || null) : (parsed.data.entra_object_id || null),
-      parsed.data.teams_user_id || null,
+      parsed.data.teams_user_id === undefined ? (previous?.teams_user_id || null) : (parsed.data.teams_user_id || null),
       req.organizationScope.organizationId, req.organizationScope.legalEntityId,
     ]);
     const employee = employeeResult.rows[0];
