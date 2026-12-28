@@ -3,6 +3,21 @@ import { capacityCanonical, capacityHash } from '../planning/worker-capacity-ser
 
 export const RECONCILIATION_VERSION = 'workos.tm-reconciliation/1';
 export const MILESTONE_RECONCILIATION_VERSION = 'workos.milestone-reconciliation/1';
+export const SIGNED_DECIMAL = 'signed-decimal-v1';
+
+// Only the server's monetary columns can contain signed numbers. Do not coerce,
+// trim or round the decimal strings, or relax the shared protection for text.
+function encodeRow(columns, cells, amountEncoding) {
+  return cells.map((value, index) => {
+    const column = columns[index];
+    if (amountEncoding === SIGNED_DECIMAL && (column === 'amount' || column === 'base_amount') &&
+        typeof value === 'string' && /^-(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(value)) {
+      return '"' + value + '"';
+    }
+    return quoteCsvCell(value);
+  }).join(',');
+}
+
 export const reconciliationToken = (scope, report) =>
   capacityHash(
     capacityCanonical({
@@ -17,7 +32,7 @@ export const reconciliationToken = (scope, report) =>
     }),
   );
 
-export const reconciliationCsv = (scope, report, token) => {
+export const reconciliationCsv = (scope, report, token, amountEncoding) => {
   const fields = [
     'record_type',
     'report_version',
@@ -52,7 +67,7 @@ export const reconciliationCsv = (scope, report, token) => {
     token,
   ];
   const encode = (values) =>
-    [...values, ...Array(fields.length - values.length).fill('')].map(quoteCsvCell).join(',');
+    encodeRow(fields, [...values, ...Array(fields.length - values.length).fill('')], amountEncoding);
   const lines = [encode(fields), encode(['REPORT', ...base])];
   for (const control of report.controls)
     lines.push(
@@ -108,7 +123,7 @@ export const reconciliationCsv = (scope, report, token) => {
   return lines.join('\r\n') + '\r\n';
 };
 
-export const portfolioReconciliationCsv = (scope, report) => {
+export const portfolioReconciliationCsv = (scope, report, amountEncoding) => {
   const columns = [
     'record_type',
     'report_version',
@@ -176,5 +191,5 @@ export const portfolioReconciliationCsv = (scope, report) => {
         rate?.sourceReference??'',rate?.rate??'',amount??'');
     }
   }
-  return rows.map((cells) => cells.map(quoteCsvCell).join(',')).join('\r\n') + '\r\n';
+  return rows.map((cells) => encodeRow(columns, cells, amountEncoding)).join('\r\n') + '\r\n';
 };
