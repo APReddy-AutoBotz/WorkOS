@@ -1078,6 +1078,19 @@ For accepted unit receipts, open closure inspection for the contract or a single
 
 For an approved retainer statement, open the contract's closure inspection with commercial view, retainer registration, billing-rate and utilization access, and contract-wide worker visibility. Compare the retained amount with the latest approved statement. If the view reports overlapping periods, reconcile the approved statements before using a total. Open retainer billing registration to verify current work and the responsible engagement before issuing.
 
+### Checking leave access in the Approvals Inbox
+
+Run `npm run test:legacy-approval-browser` with an isolated test database. The test varies the synthetic role's permissions. With Leave enabled and an in-scope pending direct request, expect the following.
+
+| Active leave permissions | Request details | Approve and Reject |
+| --- | --- | --- |
+| Neither | No request | Hidden |
+| `leave.self_service` | Once per refresh | Hidden |
+| `leave.approve` | No request | Shown |
+| Both | Once per refresh | Shown |
+
+Opening the inbox must not submit a decision. If the inbox fetches leave details without read access, check the active role and release settings before retrying. Keep the API denial in place. Roll back by restoring the preceding frontend bundle. No database or permission change is required.
+
 ### Rejecting a request
 
 In the shared approval inbox or team leave calendar, select Reject and enter the reason for the requester. Cancel the prompt to leave the request pending. The recorded reason appears alongside the rejected status in Approval History and on the worker’s leave request. For generic approvals opened through a Teams link, enter a decision comment before selecting Execute Action. A missing reason leaves the link available for retry.
