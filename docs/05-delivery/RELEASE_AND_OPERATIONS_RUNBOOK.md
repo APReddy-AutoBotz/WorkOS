@@ -14,9 +14,11 @@ During acceptance, restore the original reviewer’s scope between inspection an
 
 ## Check a returned work week
 
-Return a week containing work on multiple days. As the employee, open that week in daily mode. Confirm the feedback appears before history. In **Choose a day to review**, use the arrow keys to select a different date. The counts refer to entries with hour shortcuts. Select a shortcut and check focus on the matching hours. Check that **Work date** follows the selection in both directions.
+Run `npm run test:work-capture-role-journey` with Chromium and a disposable local PostgreSQL database. Return a week containing work on multiple days. As the employee, open the week in the compact editor. Check the reason above the entries, then open **Jump to hours in this view** with Enter. Choose a populated date and verify focus on the matching input. Check the day counts in **Day** and the grouped hours in **Week**.
 
-Leave invalid hours on one day and switch dates. Confirm submission stays disabled and returning to that day restores the text. Check that switching dates records no save or decision. Correct the values, resubmit and check both submissions in history. Reverting the frontend restores the previous date picker without changing records, policy or approvals.
+In **Detailed editor**, select daily mode. In **Choose a day to review**, use the arrow keys to select a different date. The counts refer to entries with hour shortcuts. Select a shortcut and check focus on the matching hours. Check that **Work date** follows the selection in both directions.
+
+Leave invalid hours on one day and switch dates and editors. Confirm submission stays disabled and returning to that day restores the text. Check that switching dates records no save or decision. Correct the values, select **Review week**, resubmit and check both submissions in history. Reverting the frontend restores detailed corrections without changing records, policy or approvals.
 
 ## Check a draft work approval route
 
