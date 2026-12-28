@@ -39,6 +39,8 @@ import { termTitle } from '../config/terminology';
 const sheetKey = (sheet: TimesheetSummary) => sheet.id || `${sheet.employeeId}:${sheet.weekEnding}`;
 type BulkAttempt = Pick<TimesheetSummary, 'employeeId' | 'employeeName' | 'weekEnding'> & {key: string; outcome: string};
 const reviewChanged = (error: unknown) => error instanceof ApiClientError && error.code === 'WORK_REVIEW_VERSION_CHANGED';
+const noLongerPending = (error: unknown) => error instanceof ApiClientError &&
+  error.status === 422 && error.code === 'WORK_REVIEW_NO_LONGER_PENDING';
 
 function approvalContext() {
   const user = authService.getCurrentUser();
@@ -80,6 +82,10 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
   const [recovery, setRecovery] = useState<BulkAttempt[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
+  const reloadButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (needsReload && !recovery) reloadButton.current?.focus();
+  }, [needsReload, recovery]);
   const decisionLock = useRef(false);
   const user = authService.getCurrentUser();
 
@@ -279,7 +285,8 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       if (isCurrent()) {
         setRejectionTarget(null);
         setNeedsReload(true);
-        setActionNotice(reviewChanged(error) ? 'This timesheet changed after you reviewed it. Reload approvals and review the revised work.' :
+        setActionNotice(noLongerPending(error) ? 'This timesheet is no longer awaiting review. Reload approvals and choose All Statuses to check the outcome.' :
+          reviewChanged(error) ? 'This timesheet changed after you reviewed it. Reload approvals and review the revised work.' :
           'The latest decision status could not be confirmed. Reload approvals before retrying.');
       }
     } finally {
@@ -364,6 +371,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
       const outcomes = await Promise.allSettled(batch.map(ts => timesheetService.approve(sheetKey(ts), undefined, isCurrent, ts.writeToken)));
       outcomes.forEach((outcome, index) => {
         const message = outcome.status === 'fulfilled' ? 'Decision acknowledged' :
+          noLongerPending(outcome.reason) ? 'No longer awaiting review' :
           reviewChanged(outcome.reason) ? 'Work changed. Review the revised timesheet.' :
           outcome.reason instanceof ApiClientError && outcome.reason.status === 403 ? 'Approval denied' : 'No acknowledgement';
         decisionOutcomes.set(sheetKey(batch[index]), message);
@@ -501,22 +509,28 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
           <button className="btn-secondary" disabled={busy} onClick={() => setPreview(null)}>Cancel</button>
         </section>
       )}
-      {actionNotice && (
-        <div className={cn("my-4 flex flex-wrap items-start gap-3 rounded-xl border p-4 text-sm [overflow-wrap:anywhere]",
-          needsReload ? "border-amber-300 bg-amber-50 text-amber-950" : "border-border-light bg-white text-heading")}>
+      {needsReload && !recovery && (
+        <section aria-label="Approval queue out of date" className="my-5 rounded-2xl border border-border-light bg-white p-5 shadow-sm">
+          <h2 className="font-semibold text-heading">Approval queue out of date</h2>
+          <p id="approval-reload-reason" role="status" className="mt-1 text-sm text-body">{actionNotice}</p>
+          <button ref={reloadButton} aria-describedby="approval-reload-reason" className="btn-primary mt-4 min-h-11"
+            onClick={() => window.location.reload()}>Reload approvals</button>
+        </section>
+      )}
+      {actionNotice && !needsReload && (
+        <div className="my-4 flex flex-wrap items-start gap-3 rounded-xl border border-border-light bg-white p-4 text-sm text-heading [overflow-wrap:anywhere]">
           <div role="status" className="min-w-0 flex-auto">{actionNotice}
             {results.length > 0 && <details><summary>View individual outcomes</summary><ul>
               {results.map(row => <li key={row.key}>{row.label} · {row.status} · {row.outcome}</li>)}
             </ul></details>}
           </div>
-          {needsReload && <button className="btn-secondary" onClick={() => window.location.reload()}>Reload approvals</button>}
-          <button disabled={needsReload} onClick={() => setActionNotice('')} className="text-[10px] font-bold uppercase tracking-widest text-emerald-700 hover:text-emerald-950">
+          <button onClick={() => setActionNotice('')} className="text-[10px] font-bold uppercase tracking-widest text-emerald-700 hover:text-emerald-950">
             Dismiss
           </button>
         </div>
       )}
 
-      {!recovery && <div className="mt-5 flex flex-col items-start gap-5 xl:flex-row">
+      {!recovery && !needsReload && <div className="mt-5 flex flex-col items-start gap-5 xl:flex-row">
         <section aria-label="Approval queue" className="w-full min-w-0 flex-1 overflow-clip rounded-2xl border border-border-light bg-white shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-5">
             <h2 ref={queueHeading} tabIndex={-1} className="text-base font-semibold">Review queue</h2>
@@ -735,7 +749,7 @@ function ApprovalWorkspace({invalidate}: {invalidate: () => void}) {
         )}
       </div>}
 
-      {!recovery && !selectedTimesheet && (
+      {!recovery && !needsReload && !selectedTimesheet && (
         <p className="mt-4 text-sm leading-6 text-body">
           Review the work category, hours and supporting evidence before deciding. Approved work can include non-billable time.
         </p>

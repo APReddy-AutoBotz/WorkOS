@@ -491,6 +491,8 @@ Run `node --test tests/commercial-utc-window-smoke.mjs` for the boundary cases. 
 
 ## Verify the approval queue
 
+Open the same submitted week in two authorized sessions. Decide it in one, then attempt a decision in the other. Check that the second reviewer sees **Approval queue out of date**, with no pending count or detail, and keyboard focus on **Reload approvals**. Reload and verify the current queue and one recorded decision. If the employee has already resubmitted, inspect the revised work before deciding. An unconfirmed response requires checking the current status before retrying. Older servers can show the generic warning until upgraded.
+
 Interrupt the refresh after a synthetic bulk decision. The previous queue should disappear. Use Check saved decisions twice in quick succession. Confirm a single scoped GET per group of up to 25 original IDs, with no new decision, export or audit mutation. The current status and original response should appear separately. A removed direct report must have no visible name or date. A conflicting or duplicate result should withhold the entire check. A scope change during a read must close the review.
 
 For an interrupted check, verify the record and audit history before retrying. Reload approvals to start a fresh review. If the recovery panel needs rollback, restore the preceding queue and its tests together. Keep receipt validation and retained decisions in place.
