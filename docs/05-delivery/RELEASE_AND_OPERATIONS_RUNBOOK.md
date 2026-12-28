@@ -6,6 +6,12 @@ Run `npm run test:commercial-drafting-service` and `npm run test:commercial-draf
 
 If search fails, retry from the first page. Check the active role and legal entity before attempting another save. Release the API before the client. Revert the frontend first to return to the initial dropdowns. No schema changes or data rollback are required. Existing drafts retain their recorded links.
 
+## Review a timesheet handoff
+
+In an isolated pilot, use a two-line reason to replace a reviewer who lost authority. Have the replacement review the submitted hours on a phone. Check the stage, UTC time and full reason. Enter a decision reason on two lines. Use Enter to open and close **Reviewer and audit details**. Confirm that both reviewer references are available and the draft reason is unchanged. If the decision response is lost, choose **Check decision history** before taking another action.
+
+Run `npm run test:work-approval-journey` against disposable PostgreSQL. Revert and rebuild the frontend to restore the earlier layout. Recorded reasons and server permissions remain unchanged.
+
 ## Recover an unconfirmed reviewer transfer
 
 In Approvals Inbox, reload the current work approval and read its reassignment history. If the transfer is already recorded or the stage has ended, stop. Otherwise select **Inspect pending stage reviewer**. A reviewer who has regained authority needs no replacement. Only choose a replacement and enter a new reason if the fresh inspection still permits it.

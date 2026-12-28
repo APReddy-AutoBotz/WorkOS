@@ -218,6 +218,8 @@ The worker retains the correlation ID, provider outcome and scheduled retry. An 
 
 ## Reassign a pending timesheet reviewer
 
+Keep the stage, UTC time and reason visible for each reassignment. Expand **Reviewer and audit details** to inspect the original reviewer role, both account references, actor, operation and exact timestamp. Opening these details must preserve the draft decision and cause no write. Accept multiline reasons for reassignment and stage decisions within the existing length limits. Keep line breaks visible in the history.
+
 Sending a reassignment retires the displayed assessment, replacement choice and reason. If the result is unconfirmed, the administrator must inspect the pending reviewer again. The interface must not imply that the previous reviewer still lacks authority or that the transfer succeeded or failed. A new attempt requires a fresh eligible choice and reason.
 
 An independent scoped Admin with permission to manage approval configuration can reassign the current governed timesheet stage when its named reviewer loses current decision authority. Select an eligible account with the same held role and direct authority over this source. The replacement must be independent of the requester and worker. It cannot be the administrator performing the reassignment, a reviewer named at another stage or an earlier decision actor.
