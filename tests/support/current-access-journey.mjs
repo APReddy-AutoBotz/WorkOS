@@ -1,6 +1,61 @@
 import assert from 'node:assert/strict';
 
+async function verifyDeniedWorkspace({context, baseUrl, user}) {
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  const denied = page.getByRole('region',{name:'Access denied',exact:true});
+  const home = denied.getByRole('link',{name:'Return home',exact:true});
+  const blocked = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.includes('client-profiles') && path.startsWith('/api/') ||
+        (path.startsWith('/api/permissions/') && request.method() !== 'GET')) blocked.push(path);
+  });
+  const refresh = async () => {
+    await page.getByRole('button',{name:/^Account menu for /}).click();
+    const [response] = await Promise.all([
+      page.waitForResponse('**/api/auth/me'),
+      page.getByRole('button',{name:/^Refresh my access/}).press('Enter'),
+    ]);
+    assert.equal(response.status(),200);
+  };
+  try {
+    for (const width of [320,1280]) {
+      await page.setViewportSize({width,height:800});
+      await page.goto(baseUrl+'/client-profiles?from=hidden-source');
+      await page.waitForURL(baseUrl+'/no-access');
+      await home.waitFor();
+      assert.match(await denied.innerText(),/Refresh my access/);
+      assert.doesNotMatch(await denied.innerText(),/hidden-source|client profiles/i);
+      assert.ok(await denied.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth));
+      assert.ok(await home.evaluate(el=>el.getBoundingClientRect().height>=44));
+      await page.locator('#workspace-main').focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await home.evaluate(el=>el===document.activeElement));
+      await page.keyboard.press('Enter');
+      await page.waitForURL(baseUrl+'/');
+      await denied.waitFor({state:'detached'});
+    }
+    // A successful access refresh can still leave this role without a landing page.
+    await page.goto(baseUrl+'/client-profiles');
+    await home.waitFor();
+    await page.route('**/api/auth/me',route=>route.fulfill({json:{...user,permissions:[]}}),{times:1});
+    await refresh();
+    await home.waitFor({state:'detached'});
+    await denied.waitFor();
+    assert.equal(await home.count(),0);
+    await refresh();
+    await page.waitForURL(baseUrl+'/');
+    await denied.waitFor({state:'detached'});
+    assert.deepEqual(blocked,[]);
+    console.log('Denied workspace recovery passed at 320 and 1280 pixels, including missing and restored home access.');
+  } finally {
+    await page.close();
+  }
+}
+
 export async function verifyCurrentAccess({context, baseUrl, request, user}) {
+  await verifyDeniedWorkspace({context,baseUrl,user});
   const page = await context.newPage();
   page.setDefaultTimeout(9000);
   const account = page.getByRole('button',{name:/^Account menu for /});

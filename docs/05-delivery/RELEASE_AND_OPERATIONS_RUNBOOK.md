@@ -1,5 +1,13 @@
 # WorkOS Release and Operations Runbook
 
+## Check a denied workspace
+
+After a permission withdrawal, sign in as the affected user and open the protected link. Confirm that **Access denied** appears without the original query or protected data. Check the active role and organization in the account menu. If permissions have changed, choose **Refresh my access**. This checks the current session and returns to the normal landing route. It never grants access.
+
+Use Tab and Enter to follow **Return home** on a phone and desktop. If the usual landing page is also unavailable, the link should be absent. Use the account menu or contact the access administrator. Verify the protected API still rejects the user. Record the time, role and result without copying session data.
+
+Run `node tests/permission-preview-journey-browser-smoke.mjs` with the built frontend and disposable PostgreSQL. Restore the prior compatible frontend to roll back the guidance. Leave the permission decisions in place.
+
 ## Check draft client and owner search
 
 Run `npm run test:commercial-drafting-service` and `npm run test:commercial-drafting-journey` with the isolated PostgreSQL and Chromium test configuration. With over 200 clients and workers, use **Find client** and the owner search on a new engagement. Page through duplicate names, check the code or record reference, and reload the saved drafts to confirm both links. Check that removing workforce viewing access prevents searching by employee code. Removing contract management access must deny the search.
