@@ -20,6 +20,7 @@ import {recordAuditEvent} from '../server/modules/audit/audit-record.mjs';
 import {readUnregisteredApprovedRetainerPeriods} from '../server/modules/commercial-drafting/closure-retainer-periods.mjs';
 import {readUnregisteredApprovedServicePeriods} from '../server/modules/commercial-drafting/closure-service-periods.mjs';
 import {readClosureBillingRegisterDependencies} from '../server/modules/commercial-drafting/closure-billing-preflight.mjs';
+import {readClosureFinanceApprovalDependencies} from '../server/modules/commercial-drafting/closure-finance-reviews.mjs';
 import {readChargeControls, readChargeUnbatchedAging} from '../server/modules/invoice-drafts/charge-reconciliation.mjs';
 import {shiftCapacityDate} from '../shared/worker-capacity.mjs';
 import {readClosureContractRegistrationDependencies} from '../server/modules/commercial-drafting/closure-contract-registration.mjs';
@@ -2328,6 +2329,22 @@ const verifyCommercialDrafting = async reversalScenario => {
         const submitted=await submit(periodPolicyId);assert.equal(submitted.status,201,JSON.stringify(submitted.body));
         const instance=submitted.body.approval.id;
         periodApprovalId=instance;
+        const checkPeriod=await pool.connect();
+        try {
+          await checkPeriod.query('begin');
+          // Preflight requires visibility across both service charge models.
+          await checkPeriod.query(`insert into role_permissions(role_name,permission_key,enabled)
+            values($1,'commercial.service_units.issue',true)
+            on conflict(role_name,permission_key) do update set enabled=true`,[finance.role]);
+          const check=()=>readClosureFinanceApprovalDependencies(checkPeriod,
+            {organizationScope:scope,user:{sub:finance.id,activeRole:finance.role}},[serviceEng.body.id],null);
+          assert.deepEqual(await check(),['invoiceApprovalsAwaitingDecision']);
+          await checkPeriod.query('update role_permissions set enabled=false where role_name=$1 and permission_key=$2',[finance.role,periodIssueGrant]);
+          assert.equal(await check(),null);
+        } finally {
+          await checkPeriod.query('rollback');
+          checkPeriod.release();
+        }
         await approveServiceBatchInBrowser({reviewer,sourceGrant:periodIssueGrant,engagementId:serviceEng.body.id,instance,reviewId:periodReview.id});
         assert.equal((await call('/sources/'+serviceBatchId,finance)).body.batch.state,'Approved');
         const delivery=await verifyInvoiceExport({engagementId:serviceEng.body.id,batchId:serviceBatchId,ownerKey:key,instance,

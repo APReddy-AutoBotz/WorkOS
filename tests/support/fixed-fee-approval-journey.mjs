@@ -7,6 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {executeReviewedInvoiceSource,queueInvoiceSource} from './reviewed-invoice-source-journey.mjs';
 import {withMissingInvoiceReservation} from './invoice-action-remediation.mjs';
 import {assertPoCommitmentAudit} from './invoice-po-commitment-audit-test.mjs';
+import {readClosureFinanceApprovalDependencies} from '../../server/modules/commercial-drafting/closure-finance-reviews.mjs';
 
 export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext,baseUrl,identities,engagementId,today,draftGrants,grant,createCommand,lineCommand,registered,reversalScenario,order,releaseCommand}) {
   const preparer=identities.reader,reviewer=identities.manager;
@@ -76,6 +77,15 @@ export async function verifyFixedFeeBatchApproval({pool,apiRequest,createContext
     const policy=ok(await configure(reviewer,self.policy.id)).policy;
     assert.equal((await submit(policy.id,'0'.repeat(64))).status,409);
     const instance=ok(await submit(policy.id)).approval.id;
+    if (reversalScenario==='stale reviewer') {
+      const check=()=>readClosureFinanceApprovalDependencies(pool,
+        {organizationScope:scope,user:{sub:reviewer.id,activeRole:reviewer.role}},[engagementId],null);
+      assert.deepEqual(await check(),['invoiceApprovalsAwaitingDecision']);
+      await change(reviewer.role,[grant],false);
+      try { assert.equal(await check(),null); }
+      finally { await change(reviewer.role,[grant],true); }
+      assert.deepEqual(await check(),['invoiceApprovalsAwaitingDecision']);
+    }
     const decisionPath='/instances/'+instance+'/decisions';
     const attempt=(who,key)=>act(decisionPath,who,{expectedOwnerKey:key,requestId:randomUUID(),expectedSequence:0,
       decision:'Approved',reason:'Verify the named stage and original installment identities'});

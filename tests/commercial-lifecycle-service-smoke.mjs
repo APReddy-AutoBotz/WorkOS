@@ -36,6 +36,19 @@ const closureInput = {expectedSequence: 1, requestId: 'b4e98f99-cb52-4509-85c0-2
 const closedEvent = {...event, id: 'event-closed', sequence: 2, state: 'Closed', reason: closureInput.reason, approvalReference:null};
 const readyToClose = {checkedOn:'2026-11-22', state: 'Active', sequence: 1, available: true, terminalBlockers: [], unresolvedChecks: []};
 const preflightResult = {...readyToClose, entityType: 'Project', entityId: project.id};
+const {createElement} = await import('react');
+const {renderToStaticMarkup} = await import('react-dom/server');
+const {ClosureCheckSummary} = await import('../src/components/ClosureCheckSummary.tsx');
+const renderBlocked = terminalBlockers => renderToStaticMarkup(createElement(ClosureCheckSummary, {
+  check:{...readyToClose, available:false, terminalBlockers},
+}));
+const pending = renderBlocked(['invoiceApprovalsAwaitingDecision','awaitingBillingConfirmation']);
+assert.match(pending, /An invoice is awaiting approval/);
+assert.match(pending, /Billing confirmation is outstanding/);
+assert.doesNotMatch(pending, /could not be verified/);
+assert.match(renderBlocked(['unverifiedFinanceApprovalSource']), /could not be verified/);
+assert.match(renderBlocked(['creditReviewsAwaitingDecision']), /A credit is awaiting review/);
+assert.match(renderBlocked(['approvedCreditsAwaitingRegistration']), /Approved credits still need to be registered/);
 const projectInput = {engagementId: project.engagementId, projectId: null, code: project.code, name: project.name, managerId: project.managerId, startsOn: project.startsOn, endsOn: project.endsOn, billable: true, budgetAllocation: project.budgetAllocation, reason: 'Synthetic project creation'};
 const extra = {organizationId: 'forged-org', legalEntityId: 'forged-legal', actorId: 'forged-actor', role: 'Admin', effectiveOn: '2000-01-01', status: 'Completed', lifecycle: {}, contractId: 'forged-contract', currency: 'USD', unexpected: true};
 const prefix = '/api/v1/commercial-drafting/lifecycle';

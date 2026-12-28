@@ -181,6 +181,8 @@ Finance can reopen an adopted billing or cost rate to inspect its recorded reaso
 
 ### Check closure obligations
 
+If **An invoice is awaiting approval** appears, open the invoice review and resolve the pending decision. A fixed-fee installment or managed-service period can appear here before export. **Billing confirmation is outstanding** is a separate check. For a credit, complete the review, register the approved adjustment and confirm the credit file. Run **Check closure** again after each outstanding item is resolved.
+
 Use **Inspect closure dependencies** for a scoped review. If you manage the lifecycle, select **Check closure** on the specific record. Check its UTC date, lifecycle state and sequence. Resolve blocking dependencies and ask an authorized reviewer to verify missing evidence. **Back to record** returns you to the selected row.
 
 A passing check lets you open the confirmation. Verify the record and sequence again, enter a reason and use **Confirm permanent closure** only when authorized to close it permanently. **Cancel lifecycle editor** returns to the check without submitting a decision. If the outcome is unclear, reload the workspace and inspect history first.

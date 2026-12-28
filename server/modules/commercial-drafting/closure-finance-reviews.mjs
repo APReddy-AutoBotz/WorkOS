@@ -85,7 +85,8 @@ export async function readClosureFinanceApprovalDependencies(client,req,engageme
           and invoice_notice_actor_has($1,$2,$3::uuid,$4,kind.permission) is not true
       ) then (
       with batches as materialized (
-        select batch.id,batch.engagement_id,invoice_batch_governed_state(batch.id)='Under Review' as under_review
+        select batch.id,batch.engagement_id,batch as reserved_batch,
+          invoice_batch_governed_state(batch.id)='Under Review' as under_review
         from invoice_draft_batches batch join engagements e on e.id=batch.engagement_id
         where batch.organization_id=$1 and batch.legal_entity_id=$2
       ), candidates as materialized (
@@ -99,7 +100,14 @@ export async function readClosureFinanceApprovalDependencies(client,req,engageme
           ($6::text is null or original.source_type is distinct from 'TM_SNAPSHOT'
             or binding.project_id is null or binding.project_id=$6) as in_project,
           original.id is not null and (original.source_type<>'TM_SNAPSHOT' or binding.id is not null)
-            and invoice_source_historical_visible($1,$2,line,$3::uuid,$4) is true as verified
+            -- For these two models historical visibility requires an export.
+            -- A pending invoice has only its immutable reservation and eligibility event.
+            and case when batch.under_review and line.source_type in ('FIXED_FEE_INSTALLMENT','MANAGED_SERVICE_PERIOD')
+              then invoice_reserved_line_visible(batch.reserved_batch,line,$3::uuid,$4)
+                and (line.source_type<>'MANAGED_SERVICE_PERIOD'
+                  or ev.service_period_review_id::text=line.billing_evidence->>'reviewId')
+              else invoice_source_historical_visible($1,$2,line,$3::uuid,$4)
+            end is true as verified
         from candidates batch
         join invoice_draft_lines line on line.batch_id=batch.id and line.organization_id=$1 and line.legal_entity_id=$2
         left join billing_eligibility_events ev on ev.id=line.event_id and ev.organization_id=$1 and ev.legal_entity_id=$2
