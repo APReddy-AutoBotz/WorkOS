@@ -699,6 +699,12 @@ Roll back by reverting the client change and rebuilding. Saved settings and perm
 
 Inspect the saved values and the audit record together. For concurrent edits to a catalog item or country director, distinguish the creator from a later editor. For role permissions, check the preceding value and administrator in permission history and the audit log. Confirming an existing individual grant records the confirming administrator and preserves the original grantor. For Microsoft Entra group mappings, verify one creation and the committed predecessor of each update. A refused audit write must roll back both the mapping and its integration event. [Original settings acceptance](../tasks/WOS-02-SETTINGS-SAVE-OUTCOMES.md)
 
+## Check permission reads under load
+
+Run `npm run test:authorization-convergence`, then `npm run test:protected-identity-postgres` and `npm run test:standard-profile` against disposable test databases. Verify that each effective permission lookup uses one statement on the current schema, an explicitly disabled role stays disabled and the next check sees changes visible in the caller's transaction. Older installations without the organization audit table still consult configured roles and individual grants.
+
+Compare read, submit and approval times on the same runner. Record missed targets and lock waits separately from query counts. A lower query count alone does not establish acceptance. Preserve approval sequencing, commercial lifecycle locks and audit controls. Roll back by restoring the previous API build. No grant, schema or data changes are needed.
+
 ## Verify permission changes
 
 1. Open **Permission Settings** as an authorized administrator. Search the role matrix by label or key. On a phone choose **Role to review**. Compare the account, active role preview and extra grants before editing.

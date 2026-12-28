@@ -7,6 +7,7 @@ import {assignmentPlannedPercentage} from './modules/planning/assignment-planned
 import {startOverdueWorkWorker} from './modules/approvals/overdue-work.mjs';
 import {createRuntimeShutdown} from './runtime-lifecycle.mjs';
 import { commercialPermissionOptions, canEditCommercialOptIn } from './modules/identity-access/commercial-permissions.mjs';
+import {createEffectivePermissionReader} from './modules/identity-access/effective-permissions.mjs';
 import { permissionPreview } from './modules/identity-access/permission-preview.mjs';
 import {processMonthEndMarginAlerts} from './modules/commercial-drafting/month-end-margin-alerts.mjs';
 import {startRetainerRiskWorker} from './modules/commercial-drafting/retainer-risk-worker.mjs';
@@ -383,35 +384,9 @@ const permissionPayloadDefinitions = () => permissionDefinitions.map(([key, modu
 
 const getDefaultPermissionsForRole = (roleName) => defaultRolePermissions[roleName] || [];
 
-const getEffectivePermissionsForUser = async (client, userId, activeRole) => {
-  try {
-    const roleResult = await client.query(
-      'select permission_key, enabled from role_permissions where role_name = $1',
-      [activeRole],
-    );
-    const rolePermissions = roleResult.rows.length > 0
-      ? roleResult.rows.filter(row => row.enabled).map(row => row.permission_key)
-      : getDefaultPermissionsForRole(activeRole);
-    const grantResult = await client.query(
-      'select permission_key from user_permission_grants where user_id = $1',
-      [userId],
-    );
-    const effectivePermissions = [...new Set([...rolePermissions, ...grantResult.rows.map(row => row.permission_key)])];
-    try {
-      const organizationAuditGrant = await client.query(
-        'select 1 from organization_audit_grants where user_id = $1 limit 1',
-        [userId],
-      );
-      if (organizationAuditGrant.rowCount > 0) effectivePermissions.push(organizationAuditPermissionKey);
-    } catch (error) {
-      if (error?.code !== '42P01') throw error;
-    }
-    return [...new Set(effectivePermissions)].filter(key => key !== 'permissions.manage' || activeRole === 'Admin');
-  } catch (error) {
-    if (error?.code === '42P01') return getDefaultPermissionsForRole(activeRole);
-    throw error;
-  }
-};
+const getEffectivePermissionsForUser = createEffectivePermissionReader(
+  getDefaultPermissionsForRole, organizationAuditPermissionKey,
+);
 
 const requirePermission = (permissionKey) => async (req, res, next) => {
   try {
