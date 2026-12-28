@@ -36,6 +36,8 @@ Inspect a pending week in the approvals inbox and in batch review. Check that ea
 
 ## Review submitted and approved hours
 
+Open Week details on a phone. Check that the first dated total leads directly into its entries. Compare notes, activity names and billing choices with the saved work. Use Enter and Space on Category details to check the recorded classification without editing. Check the remaining dates and the work-type breakdown below the entries. Include any preserved hours when reconciling each date.
+
 For work saved without a category, verify “No category recorded” in Week details, the approval view and retained submissions. A saved code without a matching snapshot should show its code without asking the reader to save. A recorded snapshot keeps its label and classification. Do not backfill old work to change the display. Restore the previous frontend to roll back the wording.
 
 In an isolated employee session, submit a week with a reference and a safe evidence link. Open Week details with Enter. Check the seven totals, exact hours, notes and evidence against the saved work. Collapse with Space. Repeat after approval and verify that changing views sends no timesheet writes. Check at 320 pixels and desktop width. No save, delete or edit controls should appear for either status. A returned week must still allow correction. If a regression hides evidence, restore the previous web build and verify the same saved week without resubmitting it. On the weekly closing date, run `npm run test:actual-work-journey` against a disposable database. After approval the employee should see the corrected 1.5h entry and a 6.5h total in both views. On other dates this journey edits a separate open draft.

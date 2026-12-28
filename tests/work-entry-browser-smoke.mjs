@@ -373,7 +373,7 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           };
           await verifyLocked();
           const details=page.locator('details').filter({has:page.getByText('Week details',{exact:true})});
-          const toggle=details.locator('summary');
+          const toggle=details.locator(':scope > summary');
           if (enabled) {
             await button('Day').click();
             // Collapsed week details retain a second copy of each note and amount.
@@ -386,7 +386,27 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
           await week.getByText('4h',{exact:true}).first().waitFor();
           assert.equal(await entries.locator('input,select,textarea,button').count(),0);
           await toggle.press('Enter');
-          await details.getByText('Improved the internal reporting tool',{exact:true}).waitFor();
+          const daily=details.getByRole('region',{name:'Daily hours',exact:true});
+          const recorded=daily.getByRole('region',{name:today,exact:true});
+          const note=recorded.getByText('Improved the internal reporting tool',{exact:true});
+          await note.waitFor();
+          const dates=await daily.locator('time').evaluateAll(items=>items.map(el=>el.dateTime));
+          assert.equal(dates.length,7);
+          assert.equal(new Set(dates).size,7);
+          assert.equal(dates[0],today);
+          assert.deepEqual(await daily.locator('time').evaluateAll(items=>items.map(el=>
+            el.closest('div').querySelector('strong').textContent)),['4h',...Array(6).fill('0h')]);
+          assert.equal(await recorded.getByRole('article').count(),3);
+          const category=recorded.getByRole('article').filter({hasText:'Improved the internal reporting tool'}).locator('summary');
+          const snapshot=recorded.getByText(/Category: Internal tooling \(PRODUCT\).*catalog/);
+          assert.equal(await snapshot.count(),1);
+          assert.equal(await snapshot.isVisible(),false);
+          await category.press('Enter');
+          await snapshot.waitFor();
+          assert.equal(await recorded.locator('details[open]').count(),1);
+          await category.press('Space');
+          await snapshot.waitFor({state:'hidden'});
+          assert.ok(await note.isVisible());
           assert.equal(await details.getByRole('article').count(),3);
           assert.equal(await details.locator('input,select,textarea,button').count(),0);
           for (const [note,request,hours] of [
@@ -401,6 +421,15 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
             assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
             assert.ok(await week.evaluate(el=>el.scrollWidth<=el.clientWidth));
             assert.ok(await details.evaluate(el=>el.scrollWidth<=el.clientWidth));
+            assert.ok(await details.evaluate(el=>{
+              const first=el.querySelector('article').getBoundingClientRect();
+              const top=el.querySelector('summary').getBoundingClientRect().bottom;
+              return first.top-top<80 && first.bottom<=el.querySelector('dl').getBoundingClientRect().top;
+            }),'show the first entry immediately below its dated heading');
+            assert.ok(await category.evaluate(el=>el.offsetHeight>=44));
+            if (width===375 && process.env.WORKOS_ENTRY_SHOTS) {
+              await details.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/'+status+'-'+enabled+'-mobile.png'});
+            }
           }
           if (process.env.WORKOS_ENTRY_SHOTS) await page.screenshot({path:process.env.WORKOS_ENTRY_SHOTS+'/'+status+'-'+enabled+'.png',fullPage:true});
           await toggle.press('Space');
