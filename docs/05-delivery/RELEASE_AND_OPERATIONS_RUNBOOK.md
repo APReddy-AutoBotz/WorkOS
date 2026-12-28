@@ -78,6 +78,8 @@ For an authorized export, reconcile the CSV against all current matches for the 
 
 Deploy the API before the frontend. Older readers omit the optional summary parameter. Roll back the frontend first if necessary. No migration or grant is required.
 
+In isolation, open a populated portfolio before switching to an older API that rejects the summary parameter. Request the same report. Verify that the old amount and download action disappear, focus returns to Load portfolio reconciliation and the message advises saving other work before a page reload. Restore the matching web build and reload open tabs. Recheck the dates and filters, then compare totals with the original report. Confirm that an employee without reporting access is still refused. A rejected read does not justify granting additional access.
+
 Check gross charges, signed credits and net by source and currency. An equal credit and charge should remain visible even when the net is zero. A reservation does not imply confirmation. Manual confirmation does not establish payment. Open **Control totals and register states** to inspect the evidence. Exceptions open the controls automatically and suppress the balance summary.
 
 Check a single day and a period spanning two years. Confirm the heading reflects the eligibility dates and the snapshot time shows UTC. Both export fields must explain the reason requirement. With valid controls and permission, two characters surrounded by spaces keep the download disabled. Three characters enable it. Clearing the field disables it again.

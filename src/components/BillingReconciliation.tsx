@@ -100,7 +100,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
   const chargeLabel=selected?.source==='fixed-fee'?'Fixed-fee':selected?.source==='retainer'?'Retainer':selected?.source==='service-units'?'Managed-service unit':'Managed-service period';
   const [report, setReport] = useState<Report | null>(null);
   const [balances,setBalances]=useState<Awaited<ReturnType<typeof invoiceDrafts.chargeReport>> | null>(null);
-  const [message, setMessage] = useState<string | { reload: 'portfolio' | 'engagement' }>('');
+  const [message, setMessage] = useState<string | { reload: 'portfolio' | 'engagement' } |
+    { reload: 'portfolioRead'; rejected: boolean }>('');
   const portfolioButton = useRef<HTMLButtonElement>(null);
   const engagementButton = useRef<HTMLButtonElement>(null);
   const reload = typeof message === 'string' ? null : message.reload;
@@ -112,7 +113,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     [end, setEnd] = useState('');
   useEffect(() => {
     if (!busy && reload) {
-      const button = reload === 'portfolio' ? portfolioButton : engagementButton;
+      const button = reload === 'engagement' ? engagementButton : portfolioButton;
       button.current?.focus();
     }
   }, [busy, reload]);
@@ -146,7 +147,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setEngagement('');
     setMessage('Reports cleared. Check your active role and choose Refresh my access from the account menu.');
   }, [clear]);
-  const reportFailure = (run: number, error: unknown, fallback: string) => {
+  const reportFailure = (run: number, error: unknown, fallback: typeof message) => {
     if (generation.current !== run) return;
     if (error instanceof ApiClientError && [401, 403, 404].includes(error.status)) {
       clearReports();
@@ -200,7 +201,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       );
       if (generation.current === run) setPortfolio(value);
     } catch (error) {
-      reportFailure(run, error, 'Portfolio reconciliation could not be confirmed. Check access and reload.');
+      reportFailure(run, error, {
+        reload: 'portfolioRead',
+        rejected: error instanceof ApiClientError && [400, 422].includes(error.status),
+      });
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -377,6 +381,14 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
             >
               Load portfolio reconciliation
             </button>
+            {typeof message !== 'string' && message.reload === 'portfolioRead' && (
+              <p role="alert" className="billing-issues mt-3">
+                Portfolio reconciliation could not be confirmed.{' '}
+                {message.rejected
+                  ? 'Save any other edits, then reload the page and try again. If the problem continues, check the dates and filters.'
+                  : 'Try loading the portfolio again. If the problem continues, contact support.'}
+              </p>
+            )}
             {reload === 'portfolio' && (
               <p role="alert" className="billing-issues mt-3">
                 Billing records changed. No CSV was downloaded. Reload the portfolio and review the new totals before exporting.

@@ -1846,6 +1846,31 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
             await loadPortfolio.click();
             await agingUi.getByText('No aging threshold is set for this workspace.').waitFor();
           }
+          // An older server can reject summary=true. A refused read must not suggest a permission change.
+          const portfolioUrl = route + '/reconciliation/portfolio';
+          const failure = reconUi.getByRole('alert').filter({hasText:'Portfolio reconciliation could not be confirmed.'});
+          for (const [status, width] of [[400, 320], [422, 1280], [503, 375]]) {
+            await requester.p.setViewportSize({width, height:800});
+            await requester.p.route(url => url.pathname === portfolioUrl && url.searchParams.get('summary') === 'true',
+              intercept => intercept.fulfill({status,json:{error:{code:'INVOICE_DRAFT_INVALID',message:'Synthetic private diagnostic'}}}), {times:1});
+            const pending = wait(requester.p, portfolioUrl);
+            await loadPortfolio.press('Enter');
+            assert.equal((await pending).status(),status);
+            await failure.waitFor();
+            const hint = await failure.innerText();
+            assert.match(hint, status===503 ? /Try loading the portfolio again/ : /reload the page and try again/);
+            assert.doesNotMatch(hint,/access|private diagnostic|audit history|CSV/i);
+            assert.equal(await reconUi.getByRole('region',{name:'Portfolio reconciliation results'}).count(),0);
+            assert.equal(await reconUi.getByRole('button',{name:'Download audited portfolio CSV'}).count(),0);
+            assert.equal(await reconUi.getByLabel('Eligible from',{exact:true}).inputValue(),eligible);
+            assert.equal(await reconUi.getByLabel('Eligible through',{exact:true}).inputValue(),eligible);
+            await requester.p.waitForFunction(button=>document.activeElement===button, await loadPortfolio.elementHandle());
+            assert.ok(await failure.evaluate(el=>el.scrollWidth<=el.clientWidth && el.previousElementSibling===document.activeElement));
+            await loadPortfolio.press('Enter');
+            await reconUi.getByLabel('Portfolio export reason').waitFor();
+            assert.equal(await failure.count(),0);
+          }
+          await requester.p.setViewportSize(desktop);
           const portfolioExports = route + '/reconciliation/portfolio/exports';
           const command = {
             expectedOwnerKey: portfolio.ownerKey,
