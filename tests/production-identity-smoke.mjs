@@ -475,6 +475,26 @@ try {
   assert.equal(initialReadiness.status, 200);
   assertBrowserHeaders(initialReadiness);
   assert.equal((await initialReadiness.json()).identityProvider, 'available');
+  // The API may stay up across a database restore. Every probe must check the
+  // installed ledger again, including the baseline and the latest migration.
+  const latest = (await pool.query('select id, checksum from schema_migrations order by id desc limit 1')).rows[0];
+  for (const [entry, changed] of [[baseline, null], [latest, baseline.checksum]]) {
+    assert.notEqual(entry.checksum,changed);
+    try {
+      await pool.query('update schema_migrations set checksum=$2 where id=$1',[entry.id,changed]);
+      const response = await fetchWithTimeout(`${serviceOrigin}/api/health/ready`, {}, 1000);
+      assert.equal(response.status,503,'A changed ledger must invalidate the running service');
+      assert.equal(response.headers.get('cache-control'),'no-store');
+      assert.deepEqual(await response.json(),{status:'unready', database:'connected', migrations:'unverified'});
+      assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/health/live`, {}, 1000)).status,200);
+      const stored = (await pool.query('select checksum from schema_migrations where id=$1',[entry.id])).rows[0];
+      assert.equal(stored.checksum,changed,'Readiness must never repair the ledger');
+    } finally {
+      await pool.query('update schema_migrations set checksum=$2 where id=$1',[entry.id,entry.checksum]);
+    }
+    assert.equal((await fetchWithTimeout(`${serviceOrigin}/api/health/ready`, {}, 1000)).status,200);
+  }
+  results.push({name:'running-migration-verification', missing:503, changed:503, restored:200});
   if (process.env.WORKOS_TEST_PRODUCTION_IMAGE) {
     const build = await fetchWithTimeout(`${serviceOrigin}/api/health/build`, {}, 1000);
     assert.equal(build.status,200);

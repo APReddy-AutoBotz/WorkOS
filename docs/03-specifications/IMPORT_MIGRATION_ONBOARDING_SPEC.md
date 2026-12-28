@@ -49,6 +49,8 @@ Migration 230 adds scoped batch references to protected commercial audit events.
 
 Migrations are ordered, versioned and ledgered. CI proves fresh install and supported upgrade. Data conversions define preconditions, backup, counts/control totals, postchecks and roll-forward/rollback. Startup is not the only production migration mechanism.
 
+Production readiness compares the live migration IDs and checksums with the packaged SQL throughout the life of the process. Verification mode requires a checksum for every entry. Migration mode permits a null checksum only for a legacy entry already unverified at startup. A mismatch makes the service unready without changing the ledger or exposing migration details.
+
 ## Production readiness
 
 Readiness covers required configuration, safe secrets, database/schema, identity, named admin, demo-disabled state, provider status, backup ownership, monitoring/alerts, support contacts and release version.
