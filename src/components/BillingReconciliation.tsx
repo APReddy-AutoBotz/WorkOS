@@ -39,6 +39,21 @@ const reportTime = new Intl.DateTimeFormat('en-GB', {
 const ReportTime = ({value}: {value: string}) =>
   <time dateTime={value} title={value}>{reportTime.format(new Date(value))} UTC</time>;
 
+type ExportCheck = { requestId: string; recorded: boolean };
+
+function ExportNotice({check, report}: {check: ExportCheck; report: 'Portfolio' | 'Engagement'}) {
+  const notice = useRef<HTMLDivElement>(null);
+  useEffect(() => { notice.current?.focus(); }, [check]);
+  return (
+    <div role="alert" tabIndex={-1} ref={notice} className="billing-issues min-w-0 space-y-1 focus:outline focus:outline-2">
+      <strong>{report} export {check.recorded ? 'was already recorded.' : 'could not be confirmed.'}</strong>
+      <p>Check audit history and reload this report before requesting another CSV.</p>
+      <p>Search Audit Trail for this reference or share it with an authorized reviewer.</p>
+      <code className="block select-all break-all text-xs">{check.requestId}</code>
+    </div>
+  );
+}
+
 function ExportReason({label, value, disabled, onChange}: {
   label: string;
   value: string;
@@ -106,6 +121,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
   const reload = typeof message === 'string' ? null : message.reload;
   const [reason, setReason] = useState('');
   const [portfolioReason, setPortfolioReason] = useState('');
+  const [portfolioCheck, setPortfolioCheck] = useState<ExportCheck | null>(null);
+  const [engagementCheck, setEngagementCheck] = useState<ExportCheck | null>(null);
   const [busy, setBusy] = useState(false);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [start, setStart] = useState(''),
@@ -137,6 +154,8 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     setReport(null); setBalances(null);
     setReason('');
     setPortfolioReason('');
+    setPortfolioCheck(null);
+    setEngagementCheck(null);
     setShowBaseCurrency(false);
     setBusy(false);
     setMessage('Account, role or scope changed. Reload the report.');
@@ -198,7 +217,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       const value = await invoiceDrafts.portfolio(
         start, end, source, context, agingAfter, compareCurrency ? currencyInput : undefined,
       );
-      if (generation.current === run) setPortfolio(value);
+      if (generation.current === run) {
+        setPortfolioCheck(null);
+        setPortfolio(value);
+      }
     } catch (error) {
       reportFailure(run, error, 'Portfolio reconciliation could not be confirmed. Check access and reload.');
     } finally {
@@ -223,7 +245,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
         return;
       }
       const result = await invoiceDrafts.reconciliation(engagement, context);
-      if (generation.current === run) setReport(result);
+      if (generation.current === run) {
+        setEngagementCheck(null);
+        setReport(result);
+      }
     } catch (error) {
       reportFailure(run, error, 'The scoped reconciliation could not be confirmed. Check access or report size and reload.');
     } finally {
@@ -237,10 +262,12 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
     if (exportReason.trim().length < 3) return;
     setBusy(true);
     setMessage('');
+    let requestId: string | undefined;
     try {
+      requestId = crypto.randomUUID();
       const result = await invoiceDrafts.exportReconciliation(
         selected,
-        crypto.randomUUID(),
+        requestId,
         exportReason.trim(),
         context,
       ).catch((error: unknown) => {
@@ -266,7 +293,21 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setMessage(`Report export recorded. Reference ${result.requestId}; SHA-256 ${result.sha256}.`);
     } catch (error) {
-      reportFailure(run, error, 'Export could not be confirmed. Check audit history and reload before another explicit request.');
+      if (generation.current !== run) return;
+      if (!requestId || (error instanceof ApiClientError && [401, 403, 404].includes(error.status))) {
+        reportFailure(run, error, 'Could not start the export. Reload the page and try again.');
+        return;
+      }
+      if (!isRateContextCurrent(context)) { clear(); return; }
+      const check = { requestId, recorded: error instanceof ApiClientError &&
+        error.status === 409 && error.code === 'BILLING_REPORT_ALREADY_RECORDED' };
+      if ('source' in selected) {
+        setPortfolioReason('');
+        setPortfolioCheck(check);
+      } else {
+        setReason('');
+        setEngagementCheck(check);
+      }
     } finally {
       if (generation.current === run) setBusy(false);
     }
@@ -383,6 +424,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               </p>
             )}
           </fieldset>
+          {portfolioCheck && <ExportNotice check={portfolioCheck} report="Portfolio" />}
           {portfolio && (!portfolio.baseCurrency || canCompareCurrency) && (
             <section aria-label="Portfolio reconciliation results" className="space-y-4">
               <h3>
@@ -501,10 +543,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               )}
               {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">
-                  <ExportReason label="Portfolio export reason" value={portfolioReason} disabled={busy} onChange={setPortfolioReason} />
+                  <ExportReason label="Portfolio export reason" value={portfolioReason} disabled={busy || !!portfolioCheck} onChange={setPortfolioReason} />
                   <button
                     type="button"
-                    disabled={busy || portfolioReason.trim().length < 3 || portfolio.exceptionCount > 0 ||
+                    disabled={busy || !!portfolioCheck || portfolioReason.trim().length < 3 || portfolio.exceptionCount > 0 ||
                       (baseCurrency !== undefined && !baseCurrency.available)}
                     onClick={() => void exportReport(portfolio, portfolioReason)}
                   >
@@ -544,6 +586,7 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
             Load billing reconciliation
           </button>
           </div>
+          {engagementCheck && <ExportNotice check={engagementCheck} report="Engagement" />}
           {reload === 'engagement' && (
             <p role="alert" className="billing-issues">
               Billing records changed. No CSV was downloaded. Reload the engagement and review the new totals before exporting.
@@ -649,10 +692,10 @@ export const BillingReconciliation = ({ choices, sectionId }: { choices: Choice[
               ))}
               {hasRatePermission(reportExportKey) && (
                 <div className="billing-actions">
-                  <ExportReason label="Report export reason" value={reason} disabled={busy} onChange={setReason} />
+                  <ExportReason label="Report export reason" value={reason} disabled={busy || !!engagementCheck} onChange={setReason} />
                   <button
                     type="button"
-                    disabled={busy || reason.trim().length < 3 || report.exceptionCount > 0}
+                    disabled={busy || !!engagementCheck || reason.trim().length < 3 || report.exceptionCount > 0}
                     onClick={() => void exportReport(report, reason)}
                   >
                     Download audited reconciliation CSV

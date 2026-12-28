@@ -146,6 +146,8 @@ WOS-RPT-006/007, WOS-INV-003 and WOS-NFR-UX-001/002. [Billing reconciliation](..
 
 WOS-RPT-006/007 and WOS-NFR-UX-001/005. [Billing reconciliation](../../src/components/BillingReconciliation.tsx) withdraws both reports when an export detects changed evidence. The [browser journey](../../tests/billing-reconciliation-journey-browser-smoke.mjs) checks both download actions against stale tokens, preserved filters, keyboard recovery and the separate already-recorded response.
 
+WOS-RPT-006/007, WOS-IAM-005 and WOS-NFR-UX-001/005. The same journey checks the reference for an [audit check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-billing-report-download) after a recorded duplicate and a lost response after commit. It covers focus, independent reload, one retained event per reference and access withdrawal.
+
 ## Commercial policy setup failures
 
 WOS-COM-006/014, WOS-APR-003, WOS-NFR-OBS-005 and WOS-NFR-UX-005. The [validator access check](../../server/modules/commercial-drafting/policy-validation.mjs) runs after scope, replay and revision checks, before publishing a candidate approval or valuation policy. The [approval](../../tests/commercial-approval-sql-smoke.mjs) and [valuation](../../tests/governed-tm-sql-smoke.mjs) PostgreSQL suites remove each required execution privilege individually and verify recovery. Browser journeys cover [rate approval](../../tests/commercial-approval-journey-browser-smoke.mjs), [direct valuation](../../tests/governed-tm-journey-browser-smoke.mjs) and [reviewed publication](../../tests/tm-valuation-policy-review-browser-smoke.mjs). See [operator recovery](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#commercial-policy-setup-failures).
