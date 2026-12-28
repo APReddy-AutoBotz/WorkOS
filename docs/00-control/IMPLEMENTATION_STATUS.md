@@ -1,5 +1,11 @@
 # WorkOS implementation status
 
+## Enterprise pilot through PR #972
+
+**Integrated source.** The [main commit](https://github.com/APReddy-AutoBotz/WorkOS/commit/e4c9bf65ae2749484b12e6d478bb37e56894c6cb) and [tested PR head](https://github.com/APReddy-AutoBotz/WorkOS/commit/a3fb98943ec6734f0b82a6538feb81226bb1e534) share Git tree `a5d864231fbe039056b19a09c45568ecdb734da4`. All 13 jobs passed in each workflow. The [PR run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/51815743001) passed 270 steps. The [main run](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/51817979362) passed 267 and skipped two PR-only documentation checks. The [release notes](../../CHANGELOG.md#enterprise-pilot-through-pr-972) summarize 41 merged changes since #931.
+
+**Gate D remains open.** This checkpoint covers integrated source through #972 only. Record the deployed revision and artifact before running the [pilot checks](../04-quality/WOS_07_ACCEPTANCE_REVIEW.md#checks-for-the-972-checkpoint). Keep named user access, independent Finance acceptance, provider delivery and buyer operations evidence separate from isolated tests. Later draft changes and their combined local tests require fresh review and release evidence.
+
 ## Enterprise pilot through PR #931
 
 The [integrated revision](https://github.com/APReddy-AutoBotz/WorkOS/commit/f70fe6c5f610531a4443584b4493042908b44e0e) and the [tested PR head](https://github.com/APReddy-AutoBotz/WorkOS/commit/8d6e771539ac073d8782f63db599611ba01d32d0) share Git tree `bdb039b6ea9bcdc7796b331352b3ae5f2cc18f4e`. All 13 jobs in the [PR workflow](https://github.com/APReddy-AutoBotz/WorkOS/actions/runs/51425622419) passed. The [changelog](../../CHANGELOG.md#enterprise-pilot-through-pr-931) covers the integrated changes through migration 244.

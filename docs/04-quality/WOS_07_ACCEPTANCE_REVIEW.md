@@ -1,5 +1,19 @@
 # WOS-07 engineering acceptance review
 
+## Checks for the 972 checkpoint
+
+Use the [tested revision](../00-control/IMPLEMENTATION_STATUS.md#enterprise-pilot-through-pr-972) and [changes since #931](../../CHANGELOG.md#enterprise-pilot-through-pr-972) to select the applicable checks. Record the installed revision, artifact checksum, migration ledger, active role, legal entity, UTC observation time and evidence location. Mark each result as isolated or hosted. Keep credentials and private business records out of the evidence.
+
+| Area | Evidence to collect | When to hold acceptance |
+| --- | --- | --- |
+| WOS-IAM-001/005/008 | Follow [workspace links](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-production-sign-in) as separate authorized users. Test an expired [second tab](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-expired-tabs) and a separate valid session. | A forbidden workspace opens, expired data remains visible or the valid session closes. |
+| WOS-TIM-001/006/008 | [Recover a stalled week](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-a-stalled-worklog), save a draft, correct a [returned day](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-returned-work-week) and compare the [retained hours](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-submitted-and-approved-hours). | The daily and weekly records disagree, a correction disappears or a historical category is inferred. |
+| WOS-APR-003/006 | Check the [current reviewer](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#recover-an-unconfirmed-reviewer-transfer) and [decision history](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-an-interrupted-work-decision) after separate interruptions. | Authority is unclear, the wrong reviewer can decide or a duplicate decision appears. |
+| WOS-INV-001/002/003 and WOS-RPT-006/007 | Verify [owner scope](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#select-a-batch-owner), compare [work and eligibility dates](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-billing-reconciliation) and tie charges less credits to the audited export in each currency. | An item is duplicated, a stale amount can be exported or the signed totals differ. |
+| WOS-OPS-003/005/010 | Reconcile the [migration ledger](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#reconcile-a-migration-after-an-interruption), [access](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-access-records), [invoices](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-recovered-invoice-records) and [delivery records](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#compare-restored-channel-deliveries) before restarting. Check [queues](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#monitor-external-notification-queues) separately. | A cutoff is untrusted, a withdrawal is missing, occupancy differs or a delivery outcome is uncertain. Keep affected workers stopped until reconciled. |
+
+For Gate D, attach the exact release candidate’s [engineering and environment evidence](RELEASE_ACCEPTANCE_CRITERIA.md#release-candidate-acceptance) and the [buyer checklist](../05-delivery/BUYER_HANDOVER_CHECKLIST.md). Record independent Finance review and owner acceptance separately. If only one tester is available, keep the live role and independent review items open.
+
 ## Recovery checks for the integrated pilot
 
 Use the [PR #931 checkpoint](../00-control/IMPLEMENTATION_STATUS.md#enterprise-pilot-through-pr-931) to identify the tested source. Record the installed revision, migration ledger, scope, observation time and reviewer for each check. Use a protected copy for failures that require changing access, delaying responses or restoring data.

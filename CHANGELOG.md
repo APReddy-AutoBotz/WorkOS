@@ -1,5 +1,32 @@
 # Changelog
 
+## Enterprise pilot through PR #972
+
+These changes are integrated since the [#931 checkpoint](#enterprise-pilot-through-pr-931). Check the [tested revision and acceptance limits](docs/00-control/IMPLEMENTATION_STATUS.md#enterprise-pilot-through-pr-972) before using them in a pilot.
+
+### Sign-in and administration
+
+- A link to a supported workspace can return you there after Microsoft sign-in. The tab remembers the workspace for up to 15 minutes and discards filters and record details. If session confirmation fails, start the retry yourself. Open the original link again for a Teams review.
+- A refusal from either required startup check ends the wait. Administration offers another attempt after an outage. After confirmed sign-out, other tabs check their own sessions and close expired workspaces.
+
+### Worklogs and review
+
+- Day and Week views separate notes from removal. Check the saved draft confirmation beside the week controls. For a stalled week, check the latest saved entries before entering time again.
+- A returned week links feedback to the work date. Submitted and approved hours open as a read-only record. Reviewers can see when an entry has no recorded category.
+- After an interrupted decision, inspect decision history before retrying. After a reviewer transfer with no confirmation, check who currently holds the review.
+
+### Commercial work and reporting
+
+- Search beyond the first 200 clients or owners in commercial drafts. Find permitted batch owners by name or employee code. Continue from the saved invoice draft after reserving items.
+- Match work dates, eligibility dates and retained references before approval. After competing exports, reconcile the batch and export history before sending another file.
+- Portfolio reconciliation separates charges, credits and net billing. The approved-unbilled register has a different scope from engagement review. Reload a changed report before exporting. A failed read can clear prior balances. An unavailable amount does not mean zero.
+- Managed-service margins support paging and narrow screens. A period reopening preview shows restrictions that still apply. A refused workforce download can require a fresh plan.
+
+### Operations
+
+- Migration progress reports applied changes only after PostgreSQL confirms the commit. This checkpoint adds no migration files.
+- Before restoring service, compare access, delivery and invoice records against trusted evidence. Check delivery backlog and uncertain outcomes separately. The [pilot checks](docs/04-quality/WOS_07_ACCEPTANCE_REVIEW.md#checks-for-the-972-checkpoint) link to each procedure.
+
 ## Enterprise pilot through PR #931
 
 Changes since the [previous checkpoint](#enterprise-pilot-through-pr-921) are in the integrated source. Verify the deployed revision before using these recovery steps in a pilot.
