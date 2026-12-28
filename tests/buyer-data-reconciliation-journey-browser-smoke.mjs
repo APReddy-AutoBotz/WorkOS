@@ -284,14 +284,66 @@ await withImportAuditJourney(async ({pool, browserUrl, producer, producerId, rev
     assert.equal((await request(weeklyPath, {method:'POST',body:command,identity:reviewer})).response.status,409,
       'another actor with the same role and entity cannot reuse a report token');
     assert.equal((await request(weeklyPath, {method:'POST',body:command,...otherScope})).response.status,409);
+    const refresh = page.getByRole('button', {name:'Refresh utilization reports'});
+    const overview = page.getByRole('group', {name:'Choose a utilization report'});
+    const removed = async message => {
+      await page.getByRole('alert').filter({hasText:message}).waitFor();
+      assert.equal(await roster.count(),0);
+      assert.equal(await overview.count(),0);
+      assert.equal(await weeklyExport.count(),0);
+      assert.equal(await page.getByText(employeeName,{exact:true}).count(),0);
+      assert.ok(await refresh.evaluate(button => document.activeElement === button));
+    };
+    const restoreWeekly = async () => {
+      await refresh.press('Enter');
+      await worker.getByText(firstWeek, {exact:true}).waitFor();
+      assert.equal(await roster.getByRole('searchbox').inputValue(),'');
+      assert.ok(await weeklyExport.isEnabled());
+    };
+    await roster.getByRole('searchbox').fill(employeeCode);
+    await worker.waitFor();
     await pool.query('update employees set name=$1 where id=$2', ['Synthetic weekly revision',employee.id]);
     try {
-      await weeklyExport.click();
-      await page.getByRole('alert').filter({hasText:'Weekly actuals changed'}).waitFor();
-      assert.equal(await weeklyExport.isDisabled(),true);
+      await weeklyExport.press('Enter');
+      await removed('Weekly actuals changed');
     } finally {
       await pool.query('update employees set name=$1 where id=$2', [employeeName,employee.id]);
     }
+    await restoreWeekly();
+    for (const status of [403,404]) {
+      await page.route('**'+weeklyPath, route => route.fulfill({status,json:{error:'Unavailable'}}),{times:1});
+      await weeklyExport.click();
+      await removed('Access to the weekly report could not be confirmed');
+      await restoreWeekly();
+    }
+    for (const switchLens of [true,false]) {
+      const pending = Promise.withResolvers();
+      await page.route('**'+weeklyPath,route => pending.resolve(route),{times:1});
+      await weeklyExport.click();
+      const response = await pending.promise;
+      if (switchLens) {
+        await overview.getByRole('button',{name:/Forecast/}).click();
+        await weeklyExport.waitFor({state:'detached'});
+      } else {
+        await restoreWeekly();
+      }
+      await response.fulfill({status:409,json:{error:'Changed'}});
+      if (switchLens) {
+        await removed('Weekly actuals changed');
+        await refresh.click();
+        await overview.getByRole('button',{name:/Current/}).click();
+        await worker.waitFor();
+      } else {
+        await page.waitForLoadState('networkidle');
+        assert.ok(await worker.isVisible(),'A late refusal must not clear a newer read');
+        assert.equal(await page.getByRole('alert').filter({hasText:'Weekly actuals changed'}).count(),0);
+      }
+    }
+    // A service interruption may follow a committed receipt. Keep the history warning.
+    await page.route('**'+weeklyPath, route => route.fulfill({status:503,json:{error:'Unavailable'}}),{times:1});
+    await weeklyExport.click();
+    await page.getByRole('alert').filter({hasText:'Check export history'}).waitFor();
+    assert.ok(await worker.isVisible());
     const {rows:exports} = await pool.query("select new_value from audit_logs where action='Export Utilization Analysis'");
     assert.equal(exports.length,1);
     assert.equal(exports[0].new_value.sha256,file.sha256);

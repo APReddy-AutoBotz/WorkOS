@@ -6,14 +6,18 @@ import { ApiClientError } from '../services/apiClient';
 import { hasRatePermission, isRateContextCurrent, type RateContext } from '../services/rateCandidates';
 import type { UtilizationReport } from '../types';
 
-export function WeeklyActualExport({ report, context }: { report: UtilizationReport; context?: RateContext | null }) {
+export function WeeklyActualExport({ report, context, onInvalidated }: {
+  report: UtilizationReport;
+  context?: RateContext | null;
+  onInvalidated: (reason: 'changed' | 'denied') => void;
+}) {
   const sending = useRef(false);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const [state, setState] = useState<'idle' | 'sending' | 'complete' | 'changed' | 'error'>('idle');
+  const [state, setState] = useState<'idle' | 'sending' | 'complete' | 'error'>('idle');
   const { exportToken, sourceDate, summary } = report;
   if (report.localDemo || !exportToken || !context || !isRateContextCurrent(context) || !hasRatePermission('reports.export')) {
     return null;
@@ -30,8 +34,13 @@ export function WeeklyActualExport({ report, context }: { report: UtilizationRep
       downloadCsvText(file.fileName, file.csv);
       setState('complete');
     } catch (error) {
-      if (!mounted.current || !isRateContextCurrent(context)) return;
-      setState(error instanceof ApiClientError && error.status === 409 ? 'changed' : 'error');
+      // Switching lenses unmounts this control but keeps the same scoped overview.
+      if (!isRateContextCurrent(context)) return;
+      if (error instanceof ApiClientError && [401, 403, 404, 409].includes(error.status)) {
+        onInvalidated(error.status === 409 ? 'changed' : 'denied');
+      } else if (mounted.current) {
+        setState('error');
+      }
     } finally {
       sending.current = false;
     }
@@ -39,7 +48,7 @@ export function WeeklyActualExport({ report, context }: { report: UtilizationRep
 
   return (
     <div className="mt-4 border-t border-border-light pt-4 text-sm">
-      <button type="button" disabled={state === 'sending' || state === 'changed'} onClick={download}
+      <button type="button" disabled={state === 'sending'} onClick={download}
         aria-describedby="weekly-export-scope"
         className="btn-secondary inline-flex min-h-11 items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60">
         <Download size={16} aria-hidden="true" />
@@ -49,7 +58,6 @@ export function WeeklyActualExport({ report, context }: { report: UtilizationRep
         Includes all {summary.rows} eligible workers through {sourceDate} UTC, regardless of list filters.
       </p>
       {state === 'complete' && <p role="status" className="mt-2">Weekly CSV verified. Download started.</p>}
-      {state === 'changed' && <p role="alert" className="mt-2 text-heading">Weekly actuals changed. Refresh the report before exporting.</p>}
       {state === 'error' && <p role="alert" className="mt-2 text-heading">Weekly export could not be verified. Check export history before retrying.</p>}
     </div>
   );

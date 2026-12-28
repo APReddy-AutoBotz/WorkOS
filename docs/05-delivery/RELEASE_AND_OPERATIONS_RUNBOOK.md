@@ -671,6 +671,8 @@ Run `npm run test:utilization-overview`, the `utilization-reports` fixture throu
 
 Use **Current → Export weekly CSV** with utilization and export rights. Compare the UTC date, weekly denominator and total rows with the reviewed snapshot. The list search, coverage filter and current page do not constrain the file. Average only nonblank actual percentages, including measured zeroes. Each measured worker contributes one latest qualifying week. Compare the file’s SHA-256 with the **Export Utilization Analysis** audit receipt and match its history reference. A stale report requires a fresh read. After a transport or checksum failure, inspect history before retrying because the server may have committed the receipt.
 
+In an isolated pilot, leave the weekly report open for a team lead. Transfer a visible worker to another lead, then export from the old page. Verify HTTP 409, no file, no success receipt and no previous roster or metrics. Focus should move to **Refresh**. Use Enter, confirm the worker is absent, then request a new CSV and verify its scope. Run `npm run test:buyer-reconciliation` for access refusals and interrupted replies. After rollback, close stale report tabs and reopen them before reviewing or exporting.
+
 Run `npm run test:project-import-ui`, `npm run test:buyer-reconciliation`, `npm run test:native-forecast-postgres` and `npm run test:standard-profile` against synthetic data. Confirm the original Reports Center and selected-plan downloads as well. Roll back the web client and API together. Existing file versions, history and receipts remain readable. No migration or correction to past exports is required.
 
 ## Verify administration workspace
