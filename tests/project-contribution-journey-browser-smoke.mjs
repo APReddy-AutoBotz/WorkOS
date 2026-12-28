@@ -62,10 +62,25 @@ await withCommercialDatabase(async ({pool, databaseUrl}) => {
       await pool.query(`insert into working_calendar_holidays(id,organization_id,calendar_id,holiday_date,label,holiday_type,active,effective_from)
         values('synthetic-browser-holiday',$1,'synthetic-actual-calendar',$2,'Synthetic holiday','Company',true,'1970-01-01')`, [f.organizationId, today]);
       await page.getByRole('button', {name: 'Retain report for export', exact: true}).click();
-      await page.getByText('Sources changed before retention. Reload the contribution before saving another report.', {exact: true}).waitFor();
+      const warning = page.getByRole('alert').filter({hasText: 'The data changed before this report could be saved.'});
+      await warning.waitFor();
+      const reload = page.getByRole('button', {name: 'Reload project contribution', exact: true});
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-describedby') === document.querySelector('[role="alert"]')?.id);
+      assert.ok(await reload.evaluate(el => el === document.activeElement));
+      assert.equal(await reload.getAttribute('aria-describedby'), await warning.getAttribute('id'));
+      assert.equal(await report.count(), 0);
+      assert.equal(await page.getByRole('button', {name: 'Retain report for export'}).count(), 0);
+      assert.equal(await page.getByRole('button', {name: 'Download confirmed report CSV'}).count(), 0);
+      for (const label of ['Project period starts', 'Project period ends']) {
+        assert.equal(await page.getByLabel(label).inputValue(), today);
+        assert.ok(await page.getByLabel(label).isEnabled());
+      }
       assert.equal((await pool.query('select count(*)::int n from project_contribution_evidence')).rows[0].n, 1);
-      await page.getByRole('button', {name: 'Load project contribution', exact: true}).click();
+      await page.keyboard.press('Enter');
       await report.getByText('Not applicable', {exact: true}).first().waitFor();
+      assert.equal(await warning.count(), 0);
+      assert.equal(await page.getByLabel('Report retention reason').inputValue(), '');
+      assert.equal(writes.length, 2, 'reload must not resubmit the rejected retention');
       await page.getByRole('button', {name: 'Load retained report history', exact: true}).click();
       const oldDownload = page.getByRole('button', {name: 'Download retained CSV', exact: true}); await oldDownload.waitFor();
       const oldPromise = page.waitForEvent('download'); await oldDownload.click();

@@ -3,7 +3,7 @@ import {ApiClientError} from '../services/apiClient';
 import {isProjectContributionContextCurrent, type ProjectContributionContext, type ProjectContributionResult} from '../services/projectContribution';
 import {projectContributionEvidenceService as service, type ProjectEvidence, type ProjectRetentionIntent} from '../services/projectContributionEvidence';
 
-export const ProjectContributionExport = ({result, context, onPendingChange, onAccessDenied}: {result: ProjectContributionResult; context: ProjectContributionContext; onPendingChange: (pending: boolean) => void; onAccessDenied: () => void; key?: string}) => {
+export const ProjectContributionExport = ({result, context, onPendingChange, onSourceChanged, onAccessDenied}: {result: ProjectContributionResult; context: ProjectContributionContext; onPendingChange: (pending: boolean) => void; onSourceChanged: () => void; onAccessDenied: () => void; key?: string}) => {
   const [reason, setReason] = useState(''), [message, setMessage] = useState('');
   const [pending, setPending] = useState<ProjectRetentionIntent | null>(null), pendingRef = useRef<ProjectRetentionIntent | null>(null);
   const [saved, setSaved] = useState<ProjectEvidence | null>(null), [busy, setBusy] = useState(false), busyRef = useRef(false);
@@ -34,7 +34,7 @@ export const ProjectContributionExport = ({result, context, onPendingChange, onA
       if (!active()) return;
       if (denied(error)) return;
       if (error instanceof ApiClientError && error.status === 409 && error.code === 'PROJECT_EVIDENCE_SOURCE_CHANGED') {
-        track(null); setMessage('Sources changed before retention. Reload the contribution before saving another report.');
+        onSourceChanged();
       } else setMessage('Retention is not confirmed. Reconcile the original request before changing the period or creating another report.');
     } finally {end();}
   };
