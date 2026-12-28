@@ -52,6 +52,10 @@ WOS-INV-002, WOS-INV-003, WOS-COM-015 and WOS-NFR-PERF-007. [Draft source access
 
 WOS-APR-002, WOS-NFR-UX-001 and WOS-NFR-UX-003. The [policy editor](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#select-workers-for-staged-review) preserves draft selections across searches and directory pages. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) verifies scoped adoption, the 200-worker limit, later-page selections, reviewer guidance and scope loss. See [routing checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-a-draft-work-approval-route).
 
+## Work approval outcome recipients
+
+WOS-05 · WOS-APR-006, WOS-INT-002, WOS-IAM-005/010 and WOS-NFR-PERF-002. [Outcome resolution](../../server/modules/approvals/work-approval-service.mjs) retains each relationship reason and validates each distinct account for the current event. [Scope tests](../../tests/work-approval-smoke.mjs) exercise overlapping recipients and independent denials. [PostgreSQL tests](../../tests/work-approval-postgres-smoke.mjs) verify completion, rejection, rollback and replay. See [verification steps](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#verify-work-outcome-recipients).
+
 ## Recover a work stage decision
 
 WOS-APR-003, WOS-APR-006, WOS-NFR-UX-001 and WOS-NFR-UX-002. [Decision recovery](../03-specifications/APPROVAL_AND_POLICY_ENGINE_SPEC.md#check-an-unconfirmed-work-decision) uses a fresh authorized read. The [approval journey](../../tests/work-approval-journey-browser-smoke.mjs) distinguishes a stale request from a committed decision with a lost response, including another failed read and keyboard recovery. See [recovery checks](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#check-an-interrupted-work-decision).

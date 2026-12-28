@@ -123,14 +123,30 @@ const requiredRecipients = async (c, req, v, key, stage, o) => {
     if (key === 'approval.action_required') {
         return approvalRecipients(await canonicalStageRecipients(c,req,v,v.effectiveStages,stage,await sourceHeader(c,req,v.i.timesheet_id),workApprovalActor,o));
     }
-    await workApprovalUser(c, req, v.i.requester_user_id, o);
-    const users = (await c.query('select u.id from users u join user_organization_scopes s on s.user_id=u.id where u.employee_record_id=$1 and u.status=\'Active\'and s.organization_id=$2 and s.legal_entity_id=$3 and s.active order by u.id limit 2', [v.i.employee_id, ...workApprovalScope(req)])).rows;
-    if (users.length !== 1)
-        workApprovalFail('WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE', 'The affected worker must have one current scoped account; no recipient can be omitted or redirected.');
-    await workApprovalRecipientScope(c, req, v.i.requester_user_id, [v.i.employee_id], o);
-    await workApprovalRecipientScope(c, req, users[0].id, [v.i.employee_id], o);
-    return approvalRecipients([{ userId: v.i.requester_user_id, reason: 'requester' }, { userId: users[0].id, reason: 'affected_worker' }]);
+    return workOutcomeRecipients(c, req, v.i, o);
 };
+
+// Rejection and completion may concern the same person in two capacities.
+// Resolve the worker independently, then authorize every distinct account for this event.
+export async function workOutcomeRecipients(c, req, instance, o) {
+    const { employee_id: workerId, requester_user_id: requesterId } = instance;
+    const { rows: workers } = await c.query(`
+        select u.id from users u
+        join user_organization_scopes s on s.user_id=u.id
+        where u.employee_record_id=$1 and u.status='Active'
+          and s.organization_id=$2 and s.legal_entity_id=$3 and s.active
+        order by u.id limit 2`, [workerId, ...workApprovalScope(req)]);
+    if (workers.length !== 1)
+        workApprovalFail('WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE', 'The affected worker must have one current scoped account; no recipient can be omitted or redirected.');
+    const recipients = approvalRecipients([
+        { userId: requesterId, reason: 'requester' },
+        { userId: workers[0].id, reason: 'affected_worker' },
+    ]);
+    for (const { userId } of recipients) {
+        await workApprovalRecipientScope(c, req, userId, [workerId], o);
+    }
+    return recipients;
+}
 const emit = async (c, req, v, key, sequence, stage, operationId, reason, o) => {
     const recipients = await requiredRecipients(c, req, v, key, stage, o), template = (await c.query('select * from work_approval_templates where policy_id=$1 and event_key=$2', [v.policy.id, key])).rows[0];
     if (!template)

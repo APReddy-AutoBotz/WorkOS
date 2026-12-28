@@ -1,3 +1,4 @@
+import {workOutcomeRecipients} from '../server/modules/approvals/work-approval-service.mjs';
 import assert from 'node:assert/strict';
 import { validWorkApprovalPolicy, approvalState, approvalRecipients, approvalEventIdentity, renderApprovalTemplate } from '../shared/work-approval.mjs';
 const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'], stages = ids.map(userId => ({ userId, role: 'Admin' })), templates = ['approval.action_required', 'approval.rejected_or_correction_required', 'approval.completed'].map(key => ({ key, subject: 'Work {{sourceRef}}', body: '{{workerCode}} {{stageNumber}} {{decisionReason}}' })), definition = { entityType: 'Timesheet', workerIds: ['synthetic-worker'], stages, locale: 'en-GB', templates, completionInApp: true };
@@ -34,3 +35,69 @@ assert.deepEqual(renderApprovalTemplate(templates[0], { workerCode: 'SYN-WORKER'
 assert.throws(() => renderApprovalTemplate({ ...templates[0], body: '{{recipient}}' }, {}));
 console.log('Staged work policy explicit configuration, bounded ordered stages, retirement selection, canonical template/variable/operation identity and deduplicated protected recipient reasons passed; no default, quorum, conversion, external channel or reopen authority inferred.');
 assert.equal(validWorkApprovalPolicy({ ...definition, stages: [{ ...definition.stages[0], userId: 'ABCDEF01-1111-4111-8111-111111111111' }] }), false, 'Configuration requires the same canonical lowercase account identity emitted by the API');
+
+async function verifyOutcomeRecipients() {
+    const [requester, other] = ids;
+    const req = {organizationScope: {organizationId: 'org', legalEntityId: 'entity'}};
+    const instance = {employee_id: 'worker', requester_user_id: requester};
+    const accounts = [], permissions = [], scopes = [];
+    let workerAccounts = [requester], denied, outside, inactive;
+    const db = {
+        async query(sql, params) {
+            if (sql.includes('from users u')) {
+                assert.deepEqual(params, ['worker', 'org', 'entity']);
+                return {rows: workerAccounts.map(id => ({id}))};
+            }
+            if (sql.includes('from user_organization_scopes')) {
+                assert.deepEqual(params.slice(1), ['org', 'entity']);
+                return {rowCount: 1};
+            }
+            assert.match(sql, /from employees/);
+            assert.deepEqual(params, [['worker']]);
+            return {rows: scopes.at(-1) === outside ? [] : [{id:'worker'}]};
+        },
+    };
+    const options = {
+        async fetchUserAuthRowByWhere(client, where, [id]) {
+            assert.equal(client, db);
+            accounts.push(id);
+            return {id, status:id === inactive ? 'Inactive' : 'Active', roles:['Employee']};
+        },
+        async getEffectivePermissionsForUser(client, id, role) {
+            assert.equal(client, db);
+            assert.equal(role, 'Employee');
+            permissions.push(id);
+            return id === denied ? ['employees.view'] : ['employees.view', 'notifications.view'];
+        },
+        buildEmployeeScopeWhere(actor) {
+            scopes.push(actor.user.sub);
+            return 'true';
+        },
+    };
+    const resolve = () => workOutcomeRecipients(db, req, instance, options);
+    const refusal = {code:'WORK_APPROVAL_RELATIONSHIP_UNAVAILABLE'};
+    assert.deepEqual(await resolve(), [{userId:requester, reasons:['affected_worker','requester']}]);
+    for (const checks of [accounts,permissions,scopes]) assert.deepEqual(checks,[requester]);
+    workerAccounts = [other];
+    assert.deepEqual(await resolve(), [
+        {userId:requester, reasons:['requester']}, {userId:other, reasons:['affected_worker']},
+    ]);
+    for (const checks of [accounts,permissions,scopes]) assert.deepEqual(checks,[requester,requester,other]);
+    for (const id of ids) {
+        inactive = id;
+        await assert.rejects(resolve,refusal);
+        inactive = undefined;
+        denied = id;
+        await assert.rejects(resolve,refusal);
+        denied = undefined;
+        outside = id;
+        await assert.rejects(resolve,refusal);
+        outside = undefined;
+    }
+    for (const unmatched of [[],ids]) {
+        workerAccounts = unmatched;
+        await assert.rejects(resolve,refusal);
+    }
+}
+await verifyOutcomeRecipients();
+console.log('One scope check per distinct work outcome account, both recipient reasons and independent denial checks passed.');
