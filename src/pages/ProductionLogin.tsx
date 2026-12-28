@@ -23,6 +23,24 @@ async function check(path:string, signal:AbortSignal, valid:(data:Record<string,
   }
 }
 
+// The callback needs tab storage and must also clear any previous local login.
+// Probe only a disposable marker. Never copy session data between stores.
+function canSaveSignIn(): boolean {
+  try {
+    void localStorage.length;
+    const key = 'workos:sign-in-check:' + performance.now();
+    if (sessionStorage.getItem(key) !== null) return false;
+    sessionStorage.setItem(key, '1');
+    try {
+      return sessionStorage.getItem(key) === '1';
+    } finally {
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    return false;
+  }
+}
+
 async function availability(controller:AbortController):Promise<Check> {
   const {signal} = controller;
   // A refusal settles this pair. Only transient failures need the other result.
@@ -72,17 +90,21 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
   const {search, state: workspace} = useLocation();
   const query = new URLSearchParams(search);
   const [attempt,retry] = useState(0);
-  const [state,setState] = useState<'checking'|'ready'|'unavailable'|number>('checking');
+  const [state,setState] = useState<'checking'|'ready'|'unavailable'|'storage'|number>('checking');
   const checkNow = useRef<(() => void) | null>(null);
   const focusResult = useRef(false);
   const continueLink = useRef<HTMLAnchorElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!focusResult.current || (state !== 'ready' && state !== 'unavailable')) return;
+    if (!focusResult.current || (state !== 'ready' && state !== 'unavailable' && state !== 'storage')) return;
     focusResult.current=false;
     if (document.activeElement===document.body) (continueLink.current ?? retryButton.current)?.focus();
   },[state]);
   useEffect(() => {
+    if ((attempt === 0 && search === '?storage=unavailable') || !canSaveSignIn()) {
+      setState('storage');
+      return;
+    }
     const started = performance.now();
     let current = true;
     let timer:number;
@@ -121,7 +143,7 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
     }
     void probe(0);
     return () => { current=false; checkNow.current=null; window.clearTimeout(timer); controller.abort(); };
-  },[attempt,onReady]);
+  },[attempt,onReady,search]);
   const action = 'flex min-h-13 w-full items-center justify-center gap-3 rounded-xl bg-heading px-5 py-3.5 text-center text-sm font-bold text-white hover:brightness-110 focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-primary';
   return (
     <main className="min-h-dvh grid bg-white lg:grid-cols-[1.04fr_1fr]">
@@ -175,8 +197,15 @@ export function ProductionLogin({onReady}:{onReady:()=>void}) {
           {state==='ready' && <a ref={continueLink} onClick={()=>rememberSignInDestination(workspace)} href={start+'?returnTo=%2F'} className={action}>
             <LockKeyhole size={18} aria-hidden="true"/>Continue with Microsoft Entra<ArrowRight size={18} aria-hidden="true"/>
           </a>}
-          {state==='unavailable' && <>
-            <p role="alert" className="mb-5 rounded-xl bg-bg-secondary p-4 text-sm leading-6">Single sign-on is unavailable. Try again or contact your administrator.</p>
+          {(state==='unavailable' || state==='storage') && <>
+            {state==='storage' ? (
+              <div role="alert" className="mb-5 rounded-xl border-s-4 border-primary bg-primary-soft p-4 text-sm leading-6 text-heading">
+                <p className="font-semibold">This tab couldn’t save your sign-in</p>
+                <p className="mt-1">Allow site storage for this workspace or free up browser space, then try again.</p>
+              </div>
+            ) : (
+              <p role="alert" className="mb-5 rounded-xl bg-bg-secondary p-4 text-sm leading-6">Single sign-on is unavailable. Try again or contact your administrator.</p>
+            )}
             <button type="button" ref={retryButton} onClick={()=>{focusResult.current=true;resetBackendCheck();setState('checking');retry(v=>v+1);}} className={action}>
               <RefreshCw size={17} aria-hidden="true"/>Try again
             </button>

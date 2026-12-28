@@ -237,15 +237,18 @@ export const authService = {
     }
   },
 
-  completeEntraLogin: async (signal: AbortSignal): Promise<UserSession | null> => {
+  completeEntraLogin: async (signal: AbortSignal): Promise<'signed-in' | 'storage-unavailable' | null> => {
     const generation = ++authGeneration;
     try {
       resetBackendCheck();
       // A callback may follow an earlier session in the same browser tab. Do
       // not let that stale bearer token override the new Entra session cookie.
-      clearToken();
-      sessionStorage.removeItem(SESSION_KEY);
-      localStorage.removeItem(STORAGE_KEYS.AUTH);
+      try {
+        clearToken();
+        localStorage.removeItem(STORAGE_KEYS.AUTH);
+      } catch {
+        return 'storage-unavailable';
+      }
       if (!(await checkBackend(signal))) return null;
       if (signal.aborted || generation !== authGeneration) return null;
       const res = await fetch('/api/auth/me', {
@@ -258,9 +261,16 @@ export const authService = {
       const data = await res.json() as ApiLoginResponse;
       if (signal.aborted || generation !== authGeneration) return null;
       const session = buildApiSession(data);
-      storeToken(data.token);
-      saveSession(session);
-      return session;
+      try {
+        storeToken(data.token);
+        saveSession(session);
+      } catch {
+        // The small bearer can fit even when the profile exceeds the quota.
+        // Roll back this synchronous pair before returning to the sign-in page.
+        clearToken();
+        return 'storage-unavailable';
+      }
+      return 'signed-in';
     } catch {
       return null;
     }

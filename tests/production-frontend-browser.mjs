@@ -125,6 +125,7 @@ try {
   await page.getByText(/Server sign-out could not be confirmed/).waitFor();
   assert.equal(await enter.getAttribute('href'),'/api/auth/entra/start?returnTo=%2F');
   assert.deepEqual(errors, []);
+  await verifyStorageRecovery(browser,origin,valid);
   await verifyRefusedPair(browser,origin,valid);
   await verifyStartupRecovery(browser,origin,valid);
   await verifySessionRecovery(browser,origin,valid);
@@ -290,6 +291,101 @@ async function verifyWorkspaceReturn(browser,origin,provider) {
     await page.close();
   }
   assert.deepEqual(unexpected,[]);
+}
+
+async function verifyStorageRecovery(browser, origin, provider) {
+  const ready = {status:'ready',database:'connected',identityProvider:'available',migrations:'current'};
+  for (const failure of ['blocked', 'local', 'full', 'token', 'profile']) {
+    const page = await browser.newPage({viewport:{width:320,height:740}});
+    const unexpected = [];
+    const callback = failure === 'token' || failure === 'profile';
+    let starts = 0;
+    let sessions = 0;
+    page.on('pageerror', error => unexpected.push(error.name));
+    await page.addInitScript(mode => {
+      if (sessionStorage.getItem('test-restored')) return;
+      let blocked = true;
+      const store = Storage.prototype.setItem;
+      const tab = sessionStorage;
+      const local = localStorage;
+      const fail = () => {throw new DOMException('Test storage unavailable', 'SecurityError');};
+      Object.defineProperty(window, 'sessionStorage', {
+        get: () => blocked && mode === 'blocked' ? fail() : tab,
+      });
+      Object.defineProperty(window, 'localStorage', {
+        get: () => blocked && mode === 'local' ? fail() : local,
+      });
+      Storage.prototype.setItem = function(key, value) {
+        if (blocked && this === tab && (mode === 'full'
+          || (mode === 'profile' && key === 'workos_session')
+          || (mode === 'token' && key === 'workos_api_token'))) {
+          throw new DOMException('Test capacity reached', 'QuotaExceededError');
+        }
+        store.call(this, key, value);
+      };
+      window.addEventListener('storage-restored', () => {blocked = false; tab.setItem('test-restored','1');}, {once:true});
+    }, failure);
+    await page.route('**/api/**', async route => {
+      const req = route.request();
+      const {pathname} = new URL(req.url());
+      if (pathname === '/api/auth/organization-scopes' && req.method() === 'GET' && starts && sessions === starts) {
+        return route.fulfill({json:[]});
+      }
+      if (req.method() !== 'GET' || await req.headerValue('authorization')) unexpected.push(pathname);
+      if (pathname === '/api/health/ready' || pathname === '/api/health') return route.fulfill({json:ready});
+      if (pathname === '/api/organization-setup/login-brand') return route.fulfill({json:{}});
+      if (pathname === '/api/auth/entra/config') return route.fulfill({json:provider});
+      if (pathname === '/api/auth/me') {
+        sessions++;
+        return route.fulfill({json:{
+          id:'synthetic',username:'synthetic',roles:['Employee'],activeRole:'Employee',permissions:[],token:crypto.randomUUID(),
+        }});
+      }
+      if (pathname === '/api/auth/entra/start') {
+        starts++;
+        assert.equal(req.url(),origin+'/api/auth/entra/start?returnTo=%2F');
+        return route.fulfill({status:302,headers:{Location:'/auth/entra/complete'}});
+      }
+      unexpected.push(pathname);
+      return route.abort();
+    });
+    await page.goto(origin+'/timesheets');
+    const enter = page.getByRole('link',{name:'Continue with Microsoft Entra'});
+    if (callback) await enter.press('Enter');
+    const message = page.getByRole('alert');
+    await message.getByText('This tab couldn’t save your sign-in').waitFor({timeout:5000});
+    if (failure === 'profile' && process.env.WORKOS_LOGIN_CAPTURE) {
+      await page.screenshot({path:process.env.WORKOS_LOGIN_CAPTURE+'-storage.png',fullPage:true});
+    }
+    const retry = page.getByRole('button',{name:'Try again'});
+    assert.equal(await enter.count(),0);
+    assert.equal(await page.getByText(/Check your work account/).count(),0);
+    assert.equal(sessions, callback ? 1 : 0);
+    if (!callback) {
+      await retry.press('Enter');
+      await message.waitFor();
+      assert.equal(await enter.count(),0);
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event('storage-restored')));
+    assert.ok(await page.evaluate(() =>
+      [sessionStorage,localStorage].every(store =>
+        ['workos_api_token','workos_session','workos_organization_scope'].every(key=>store.getItem(key)===null))
+      && document.documentElement.scrollWidth<=innerWidth));
+    await retry.press('Enter');
+    await enter.waitFor({timeout:5000});
+    assert.ok(await enter.evaluate(el=>el===document.activeElement));
+    assert.ok(await page.evaluate(()=>!Object.keys(sessionStorage).some(key=>key.startsWith('workos:sign-in-check:'))));
+    assert.equal(await message.count(),0);
+    assert.equal(starts,callback ? 1 : 0);
+    assert.equal(sessions, callback ? 1 : 0);
+    await enter.press('Enter');
+    await page.getByTestId('organization-scope-empty').waitFor({timeout:5000});
+    assert.equal(page.url(),origin+'/timesheets');
+    assert.equal(starts,callback ? 2 : 1);
+    assert.equal(sessions,starts);
+    await page.close();
+    assert.deepEqual(unexpected,[]);
+  }
 }
 
 async function verifySessionRecovery(browser,origin,provider) {

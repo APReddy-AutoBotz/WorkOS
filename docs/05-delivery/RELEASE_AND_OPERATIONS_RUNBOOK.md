@@ -302,6 +302,12 @@ In a fresh tab without an opener, follow a link to Commercial Drafting, My Workl
 
 Only a fixed workspace name is remembered for up to 15 minutes in the requesting tab. Filters, fragments and individual records are discarded. The existing Teams preview ID takes precedence on worklog links. A missing, expired or unrecognized hint falls back to the normal home route. If session confirmation fails or times out, choose Continue with Microsoft Entra again in the same tab. Check that no second sign-in starts automatically. The original 15-minute deadline still applies. A retry carries no Teams review ID. Reopen the original link after expiry or to resume a Teams review. Roll back the frontend as a unit to restore the previous home landing. No identity-provider, database or permission change is required.
 
+### Check browser storage at sign-in
+
+Run `node tests/production-frontend-browser.mjs` in the isolated checkout. Confirm that a blocked tab or a full store shows storage guidance and that a failed profile write leaves no tab token. Allow site storage for the workspace or free space without discarding unsaved work. Choose **Try again**, then **Continue with Microsoft Entra**. Retry alone must never start sign-in. Tab cleanup does not confirm server sign-out. Keep local login disabled. To roll back, restore the previous frontend bundle as a unit. The previous version may retain a token after an incomplete save.
+
+### Check sign-in branding and readiness
+
 On an unbranded deployment, check the default mark in a fresh tab, on the sign-in screen and in both navigation widths. Check light and dark browser chrome. Verify that a configured logo, compact mark and favicon each take precedence on their intended surface. Confirm the configured name fits a phone screen and is announced only once beside the image. If needed, restore the prior frontend bundle and refresh cached icons. No brand configuration or database changes are needed.
 
 Build with `VITE_APP_MODE=production` as in the release image. If set, `APP_MODE` takes precedence during the frontend build and must agree. Use the registered HTTPS origin on desktop and mobile. The production page shows the configured brand and no username, password, role selector or test shortcuts. Only a ready database, current migrations, available identity discovery and an enabled Entra configuration with the exact callback origin permit the sign-in link. The link opens the fixed same-origin start route. The server remains responsible for authentication.

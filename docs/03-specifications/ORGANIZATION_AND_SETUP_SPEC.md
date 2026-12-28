@@ -2,6 +2,8 @@
 
 After the server acknowledges sign-out, send an account-free notice to other tabs on the same origin. Each listening tab with a bearer checks its own identity without the browser cookie. A page restored from browser memory repeats that check. Only a current 401 can retire that tab through this path. Preserve independent sessions, ignore stale refusals and do not send a second logout or save a draft. A notice cannot grant access or choose a workspace.
 
+If the browser blocks the storage needed for production sign-in, offer recovery before starting another identity redirect. If either the token or the profile fails to save, clear the incomplete tab session and keep the workspace closed. Never fall back to persistent token storage. Retry checks availability only. Starting sign-in requires a separate user action.
+
 On a current session expiry (HTTP 401), clear the tab’s stored profile, access token and workspace selection before returning to sign-in. A delayed refusal from an earlier session or workspace must leave its replacement intact. A denied workspace choice (HTTP 403) keeps the requested workspace closed and permits a fresh access check.
 
 In the scoped workforce directory, selecting a worker changes the list and count to visible direct reports. A zero count describes the authorized view only. A dated worker type starts with the UTC day of the server observation. The administrator can choose another effective date. The server validates the date, authority and assignment history. A verified write receipt survives the follow-up directory read, including a failed read. Clear the confirmation when leaving the selection or changing access context.
