@@ -380,7 +380,7 @@ function WorkStageReassignmentControl({page,reload}:{key?:string;page:WorkApprov
 }
 
 export const GovernedWorkApprovalInbox = () => {
-    const [rows, setRows] = useState<WorkApprovalInstance[] | null>(null), [next, setNext] = useState<string | null>(null), [selected, setSelected] = useState(''), [page, setPage] = useState<WorkApprovalPage | null>(null), [reason, setReason] = useState(''), [receipt, setReceipt] = useState<WorkDecisionReceipt | null>(null);
+    const [rows, setRows] = useState<(WorkApprovalInstance & {weekEnding?: string})[] | null>(null), [next, setNext] = useState<string | null>(null), [selected, setSelected] = useState(''), [page, setPage] = useState<WorkApprovalPage | null>(null), [reason, setReason] = useState(''), [receipt, setReceipt] = useState<WorkDecisionReceipt | null>(null);
     const [correctionEvidence, setCorrectionEvidence] = useState<ApprovedWorkCorrectionEvidence | null>(null);
     const [reopenReason,setReopenReason]=useState(''),[reopenReceipt,setReopenReceipt]=useState<WorkReopenReceipt|null>(null);
     const [pendingReopen,setPendingReopen]=useState<{id:string;basis:ApprovedWorkReopenBasis;requestId:string;reason:string}|null>(null);
@@ -426,6 +426,11 @@ export const GovernedWorkApprovalInbox = () => {
         clearList();
         const out = await workApprovals.instance(id, c);
         if (!live()) return;
+        const listed = rows?.find(row => row.id === id);
+        if (listed?.weekEnding && (listed.weekEnding !== out.instance.source?.weekEnding ||
+            listed.submissionId !== out.instance.submissionId)) {
+            throw new Error('The inspected submission does not match the selected week.');
+        }
         setSelected(id);
         setPage(out);
         setAttempt(null);
@@ -548,13 +553,16 @@ export const GovernedWorkApprovalInbox = () => {
             className="scroll-mt-24 rounded-lg bg-primary-soft p-3 font-semibold text-primary-strong focus:outline focus:outline-primary">
             {decisionCheck}
         </p>}
-        {rows?.map(r => <article key={r.id} aria-label={`Approval source ${r.id}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-3">
-            <div className="min-w-0">
-                <h3>{r.worker.name} · {r.worker.code}</h3>
+        {rows?.map(r => <article key={r.id} aria-label={`Approval source ${r.id}${r.weekEnding ? ' · Week ending ' + r.weekEnding : ''}`} className="flex flex-wrap items-center justify-between gap-3 border-t border-border-light pt-3">
+            <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                <h3 className="font-semibold text-heading">{r.worker.name} · {r.worker.code}</h3>
+                {r.weekEnding && <p className="font-semibold text-primary-strong">
+                    Week ending <time className="whitespace-nowrap tabular-nums" dateTime={r.weekEnding}>{r.weekEnding}</time>
+                </p>}
                 <p>Submission {r.submissionSequence} · {r.state.status}{r.state.currentStage !== null && ` · Stage ${r.state.currentStage + 1} of ${r.policy.stages.length}`}</p>
                 <p className="text-xs">Reference · {r.id}</p>
             </div>
-            <button disabled={lease.waiting} onClick={() => void load(r.id)}>Inspect work approval<span className="sr-only"> {r.id}</span></button>
+            <button disabled={lease.waiting} onClick={() => void load(r.id)}>Inspect work approval<span className="sr-only"> for {r.worker.name}{r.weekEnding && ' · Week ending ' + r.weekEnding} · {r.id}</span></button>
         </article>)}
         {next && <button disabled={lease.waiting} onClick={() => void list(next)}>More governed work approvals</button>}
         <div className="flex flex-wrap items-end gap-2 border-t border-border-light pt-3">

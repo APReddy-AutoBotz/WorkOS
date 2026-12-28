@@ -162,9 +162,17 @@ export const createWorkApprovalRouter = options => {
             and (not $${n}::boolean or i.submission_id=(select s.id from work_submission_evidence s
               where s.timesheet_id=i.timesheet_id order by s.sequence desc limit 1))
           order by i.id limit 21`, p)).rows, instances = [];
-        for (const row of rows.slice(0, 20))
-            instances.push(workApprovalView(await scopedWorkApproval(c, req, row.id, options)));
-        return { instances, nextAfter: rows.length > 20 ? rows[19].id : null };
+        // Keep the strict instance payload compatible with clients that predate the date index.
+        const weekEndings = {};
+        for (const row of rows.slice(0, 20)) {
+            const approval = await scopedWorkApproval(c, req, row.id, options);
+            const weekEnding = JSON.parse(approval.i.source_canonical)?.header?.weekEnding;
+            if (!z.string().date().safeParse(weekEnding).success)
+                workApprovalFail('WORK_APPROVAL_SOURCE_UNAVAILABLE', 'The retained week ending is unavailable.');
+            weekEndings[row.id] = weekEnding;
+            instances.push(workApprovalView(approval));
+        }
+        return { instances, weekEndings, nextAfter: rows.length > 20 ? rows[19].id : null };
     }));
     router.get('/instances/:id', read, handle(false, async (c, req) => { parse(z.object({}).strict(), req.query); const id = parse(uuid, req.params.id); return { instance: workApprovalView(await scopedWorkApproval(c, req, id, options, false, true)) }; }));
     router.get('/instances/:id/correction-evidence', read, handle(false, async (c, req) => {

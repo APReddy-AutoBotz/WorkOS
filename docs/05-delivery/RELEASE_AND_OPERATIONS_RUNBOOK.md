@@ -100,6 +100,8 @@ In **Approvals Inbox**, confirm the active role and legal entity. Choose **Load 
 
 Choose **Load governed work approvals** to read routed submissions, including retained history. An empty result applies only to this scope. Check ordinary worklog approvals separately. Opening one reference replaces the list with the current record. Reload the list to return.
 
+When one worker has multiple submissions, choose by **Week ending** and check the dates in the opened record before deciding. The date belongs to the work week, even if the employee submitted later. On older servers, open the reference to check the dates. If inspection fails, reload the list and check the reference again. If the discrepancy persists, pause the decision and report the reference.
+
 If access or a source cannot be confirmed, check the account and scope and repeat the read. After an uncertain write, inspect the saved versions or reload the instance and verify its history before considering another action. Rolling back the frontend leaves policies, decisions and audit history intact.
 
 ## Catalog review and recovery

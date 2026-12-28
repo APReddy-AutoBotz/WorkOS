@@ -44,7 +44,20 @@ await assert.rejects(s.adopt(null, policy.effectiveFrom, definition, policy.reas
 raw = { ...envelope, policies: [policy], nextBefore: 1 };
 await assert.rejects(s.policies(null, capture('configure')), { status: 503 });
 raw = { ...envelope, instances: [{ ...instance, source: null }], nextAfter: null };
-assert.equal((await s.list(null, capture('read'))).instances.length, 1);
+const legacyList = await s.list(null, capture('read'));
+assert.equal(legacyList.instances.length, 1);
+assert.equal(legacyList.instances[0].weekEnding, undefined);
+const legacyRaw = raw;
+const alternateId = 'ffffffff-1111-4111-8111-111111111111';
+raw = { ...legacyRaw, instances: [...legacyRaw.instances, { ...instance, id: alternateId, source: null }],
+    weekEndings: { [alternateId]: '2026-12-18', [instanceId]: '2026-12-25' } };
+assert.deepEqual((await s.list(null, capture('read'))).instances.map(r => r.weekEnding), ['2026-12-25', '2026-12-18']);
+for (const weekEndings of [null, [], {}, { [alternateId]: '2026-12-18' }, raw.weekEndings,
+    { [instanceId]: '2026-02-29' }, { [instanceId]: 123 }, { [instanceId]: 'Friday' }]) {
+    raw = { ...legacyRaw, weekEndings };
+    await assert.rejects(s.list(null, capture('read')), { status: 503 });
+}
+raw = legacyRaw;
 raw = { ...raw, instances: [{ ...instance, source: null }, { ...instance, source: null }] };
 await assert.rejects(s.list(null, capture('read')), { status: 503 });
 raw = { ...envelope, notifications: [notification], nextAfter: null };

@@ -603,9 +603,22 @@ export const workApprovals = {
     } return p; },
     list: async (after: string | null, c: WorkApprovalContext | null, timesheetId?: string) => { const ctx = owner(c); if (after !== null && !uuid(after) || timesheetId !== undefined && !uuid(timesheetId))
         return invalid(); const q = new URLSearchParams({ ...after ? { after } : {}, ...timesheetId ? { timesheetId } : {} }), r = await request('GET', '/instances?' + q, ctx); if (!Array.isArray(r.instances) || r.instances.length > 20)
-        return invalid(); let prior = after ?? ''; const rows = r.instances.map(v => { const p = decodeWorkApprovalInstance(v); if (compareCapabilityIds(p.id, prior) <= 0 || timesheetId && p.timesheetId !== timesheetId)
-        return invalid(); prior = p.id; return p; }); if (r.nextAfter !== null && (rows.length !== 20 || r.nextAfter !== prior))
-        return invalid(); return { instances: rows, nextAfter: r.nextAfter as string | null, actorUserId: r.actorUserId as string, ownerKey: r.ownerKey as string }; },
+        return invalid();
+        const dates = r.weekEndings;
+        if (dates !== undefined && (!object(dates) || Object.keys(dates).length !== r.instances.length)) return invalid();
+        let prior = after ?? '';
+        const rows = r.instances.map(v => {
+            const instance = decodeWorkApprovalInstance(v);
+            if (compareCapabilityIds(instance.id, prior) <= 0 || timesheetId && instance.timesheetId !== timesheetId)
+                return invalid();
+            prior = instance.id;
+            if (dates === undefined) return instance;
+            const weekEnding = dates[instance.id];
+            if (typeof weekEnding !== 'string' || !validCapabilityDate(weekEnding)) return invalid();
+            return { ...instance, weekEnding };
+        });
+        if (r.nextAfter !== null && (rows.length !== 20 || r.nextAfter !== prior)) return invalid();
+        return { instances: rows, nextAfter: r.nextAfter as string | null, actorUserId: r.actorUserId as string, ownerKey: r.ownerKey as string }; },
     current: async (timesheetId:string,c:WorkApprovalContext|null):Promise<WorkApprovalPage|null> => {
         const ctx = owner(c);
         if (ctx.mode!=='read' || !uuid(timesheetId)) return invalid();

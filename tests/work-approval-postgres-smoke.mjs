@@ -72,6 +72,12 @@ await withCommercialDatabase(async ({ pool, databaseUrl }) => {
         await assert.rejects(pool.query("update timesheets set status='Approved'where id=$1", [v.timesheetId]), { code: 'WGA04' });
         assert.equal((await decide(v, identities.second)).status, 403);
         assert.equal((await get(v.id, identities.reader)).status, 404, 'unrelated Employee scope cannot inspect the instance');
+        const scopedList = await request(base + '/instances', { identity: identities.manager });
+        assert.equal(scopedList.status, 200);
+        assert.deepEqual(scopedList.body.weekEndings, { [v.id]: (await get(v.id)).body.instance.source.weekEnding });
+        assert.equal(scopedList.body.instances[0].source, null);
+        const excludedList = await request(base + '/instances', { identity: identities.reader });
+        assert.equal(Object.hasOwn(excludedList.body.weekEndings ?? {}, v.id), false);
         const future = await request(base + '/policies', { method: 'POST', body: { expectedOwnerKey: own, expectedLatestId: policy.id, effectiveFrom: next, definition: { ...stagedDefinition(identities), workerIds: [], locale: 'fr', templates: stagedDefinition(identities).templates.map(t => ({ ...t, subject: 'Synthetic future ' + t.subject })) }, reason: 'Synthetic explicit future retirement; pending sources keep old policy' } });
         assert.equal(future.status, 201, JSON.stringify(future.body));
         assert.equal((await get(v.id)).body.instance.policy.id, policy.id);
