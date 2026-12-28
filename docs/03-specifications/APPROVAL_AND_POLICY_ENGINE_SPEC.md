@@ -18,6 +18,8 @@ After an unavailable read, the reviewer can try the check again. Opening a diffe
 
 Individual and batch reviewers must see each submitted date, work context, exact hours, source billability, notes and available references together in the original order. Keep each date on one line. On narrow panels stack the fields within each entry and retain their accessible column headings. Changing the available width must preserve the current submission, decision and evidence links.
 
+When organization labels arrive after the Approvals Inbox opens, keep the typed work approval reference, focus and current review for the same session and scope. A change in leave availability resets the workspace because it changes the available records and actions. A label refresh must never send a decision.
+
 ## Outcome
 
 A reusable engine routes work, leave, assignment, budget, commercial and invoice-ready decisions through scoped, auditable and configurable stages and emits one canonical notification-event family for approval work across all domains.
