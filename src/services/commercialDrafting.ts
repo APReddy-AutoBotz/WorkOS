@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 import {canRecordValue,inspectValuation,recordedValuation,valuationSource,type ValuationSource,type ValuationPolicy} from './serviceValuationReceipt';
 import {policyCommand,policySchedule,scheduledPolicy,matchesScheduledPolicy} from '../../shared/service-valuation-policy.mjs';
 import {engagementDeliveries, orderDeliveries, retainerDeliveries} from './riskDelivery';

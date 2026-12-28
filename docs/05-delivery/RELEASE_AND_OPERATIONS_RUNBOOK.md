@@ -1186,6 +1186,12 @@ In Commercial Drafting, open the engagement list and select the portfolio month 
 
 This read-only report adds no migration. Reverting its application release preserves the individual engagement snapshots.
 
+## First visit script size
+
+Run `node tests/production-frontend-browser.mjs` with the locked Chromium. The first sign-in visit measures decoded JavaScript under `/assets/`, including the entry script and the sign-in page. Keep this fixture below 900 KiB. This check detects bundle growth even when the network compresses transfers. Measure cached usability separately.
+
+When adding Zod validation to frontend or shared code, use `import * as z from 'zod'` with static member access. Importing the re-exported `z` object can retain unused dictionaries across split modules. Keep validation and its error handling intact. If a release regresses, restore the previous frontend and retain its matching assets for open tabs. No database or identity changes are required.
+
 ## Cached browser performance
 
 Run `npm run test:standard-profile-browser` with the locked Chromium available and `WORKOS_TEST_DATABASE_URL` pointing at a disposable local PostgreSQL service. The command builds the release frontend and uses the API's existing static serving and cache rules. The database starts with 250 synthetic worker accounts and 10,000 work entries. Choose an isolated checkout for the build and run the measurement while the host is otherwise idle.

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { api, ApiClientError, getOrganizationScope, getToken, type ApiRequestContext } from './apiClient';
 import { authService } from './authService';
 import { getEffectivePermissions } from './permissions';

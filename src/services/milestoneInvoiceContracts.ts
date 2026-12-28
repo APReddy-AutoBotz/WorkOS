@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { validMilestoneEvidence } from '../../shared/milestone-billing-eligibility.mjs';
 import { canonicalHours } from '../../shared/work-hours.mjs';
 

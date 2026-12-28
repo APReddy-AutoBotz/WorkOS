@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import type { WorkApprovalContext } from './workApprovals';
 
 const uuid = z.string().uuid(), decision = z.enum(['Approved','Rejected']);

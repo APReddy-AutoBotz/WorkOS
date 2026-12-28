@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import {delegationBindingSchema,validInstanceDelegations,validStageReceipt} from './canonicalDelegations';
 import {
   validCommercialCandidatePolicy,

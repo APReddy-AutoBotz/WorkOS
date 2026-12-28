@@ -1,4 +1,4 @@
-import {z} from 'zod';
+import * as z from 'zod';
 import {normalizeEmployeeDirectoryRow,normalizeProjectDirectoryRow,normalizeAllocationDirectoryRow} from '../../shared/directory-rows.mjs';
 import {normalizeTimesheetReportFields} from '../../shared/timesheet-report-fields.mjs';
 import {normalizeClientDirectoryRow} from '../../shared/client-directory-row.mjs';

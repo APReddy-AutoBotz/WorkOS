@@ -49,6 +49,17 @@ try {
   await page.goto(origin + '/login');
   const signIn = page.getByText('Sign in', {exact: true}).first();
   await signIn.waitFor();
+  // Use the cold sign-in document. Cached bytes and transport compression can hide
+  // a dependency that begins shipping its entire namespace to every employee.
+  const scripts = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter(item => new URL(item.name).pathname.startsWith('/assets/') && item.name.endsWith('.js'))
+    .map(item => ({path:new URL(item.name).pathname, bytes:item.decodedBodySize})));
+  assert.ok(scripts.some(item => item.path.startsWith('/assets/main-')));
+  assert.ok(scripts.some(item => item.path.startsWith('/assets/Login-')));
+  assert.ok(scripts.every(item => item.bytes > 0), 'Every sign-in script must have a measured size');
+  const startupBytes = scripts.reduce((sum, item) => sum + item.bytes, 0);
+  assert.ok(startupBytes < 900 * 1024, `Sign-in loaded ${startupBytes} decoded JavaScript bytes. Check for eager imports.`);
+  console.log(`Sign-in loaded ${startupBytes} decoded JavaScript bytes in ${scripts.length} files.`);
   assert.equal(await page.title(), brand);
   assert.equal(await page.locator('#workos-favicon').getAttribute('href'), deploymentIcon);
   // Exercise the deployed SVG at browser-tab, compact navigation and sign-in sizes.
