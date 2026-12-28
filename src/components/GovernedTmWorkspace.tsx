@@ -1,3 +1,4 @@
+import { TmPeriodTable } from './TmPeriodTable';
 import {TmBasePeriodPanel} from './TmBasePeriodPanel';
 import {TmBaseCurrencyPanel} from './TmBaseCurrencyPanel';
 import {validTmEntryCap} from '../../shared/governed-tm-valuation.mjs';
@@ -539,7 +540,7 @@ const TmEngagement = ({
           setEffectivePolicy(null);
           setNotice('Valuation policy '+id+' published. Reload the policy and approved work before calculating.');
         }}/>}
-      <fieldset disabled={busy || !!pending} className="space-y-2">
+      <fieldset disabled={busy || !!pending} className="tm-period-controls">
         <legend>Period gross margin</legend>
         <label>
           Work date from{' '}
@@ -630,8 +631,8 @@ const TmEngagement = ({
         )}
       </fieldset>
       {summary && (
-        <section aria-label="Period margin results">
-          <h3>
+        <section aria-label="Period margin results" className="tm-period-results">
+          <h3 className="text-lg font-semibold text-heading">
             {summary.sequence ? 'Retained version ' + summary.sequence + ' · ' : ''}Period margin ·{' '}
             {summary.start} through {summary.end}
           </h3>
@@ -640,52 +641,26 @@ const TmEngagement = ({
           ) : (
             <>
               <p>Gross margin divided by billable value, rounded to two decimal places per currency.</p>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left tabular-nums">
-                  <caption>Retained valuations by work date</caption>
-                  <thead>
-                    <tr>
-                      {[
-                        'Currency',
-                        'Entries',
-                        'Hours',
-                        'Billable value',
-                        'Cost',
-                        'Gross margin',
-                        'Margin %',
-                      ].map((h) => (
-                        <th key={h} scope="col">
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.totals.map((x) => (
-                      <tr key={x.currency}>
-                        <th scope="row">{x.currency}</th>
-                        <td>{x.entryCount}</td>
-                        <td>{x.hours}</td>
-                        <td>{x.billable}</td>
-                        <td>{x.cost}</td>
-                        <td>{x.margin}</td>
-                        <td>
-                          {x.marginPercent === null
-                            ? 'Undefined (zero billable value)'
-                            : x.marginPercent + '%'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <TmPeriodTable
+                title="Retained valuations by work date"
+                heading="Currency"
+                columns={['Entries', 'Hours', 'Billable value', 'Cost', 'Gross margin', 'Margin %']}
+                rows={summary.totals.map(x => ({
+                  id: x.currency,
+                  heading: x.currency,
+                  values: [
+                    x.entryCount, x.hours, x.billable, x.cost, x.margin,
+                    x.marginPercent === null ? 'Undefined (zero billable value)' : x.marginPercent + '%',
+                  ],
+                }))}
+              />
             </>
           )}
           {summary.id && summary.sequence && <TmBasePeriodPanel key={summary.id}
             period={{id:summary.id,engagementId,start:summary.start,end:summary.end,sequence:summary.sequence}}
             disabled={busy||!!pending} canCreate={canCreate} run={run} />}
           {summary.id && (
-            <fieldset disabled={busy || !!pending}>
+            <fieldset disabled={busy || !!pending} className="tm-period-details">
               <legend>Contributing valuations</legend>
               <button type="button" onClick={() => {
                 const {id, sequence, start, end} = summary;
@@ -695,15 +670,16 @@ const TmEngagement = ({
                 });
               }}>Reconcile period pricing</button>
               {pricing && pricing.periodId === summary.id && (
-                <table className="w-full text-left tabular-nums">
-                  <caption>Pricing adjustments for retained version {summary.sequence}</caption>
-                  <thead><tr>{['Currency','Value at adopted rates','Ceiling reductions','Non-chargeable value','Billable value']
-                    .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-                  <tbody>{pricing.totals.map(row => <tr key={row.currency}>
-                    <th scope="row">{row.currency}</th><td>{row.gross}</td><td>{row.capReduction}</td>
-                    <td>{row.excludedValue}</td><td>{row.billable}</td>
-                  </tr>)}</tbody>
-                </table>
+                <TmPeriodTable
+                  title={'Pricing adjustments for retained version ' + summary.sequence}
+                  heading="Currency"
+                  columns={['Value at adopted rates', 'Ceiling reductions', 'Non-chargeable value', 'Billable value']}
+                  rows={pricing.totals.map(row => ({
+                    id: row.currency,
+                    heading: row.currency,
+                    values: [row.gross, row.capReduction, row.excludedValue, row.billable],
+                  }))}
+                />
               )}
               <button type="button" onClick={() => {
                 const {id, sequence, start, end} = summary;
@@ -713,18 +689,22 @@ const TmEngagement = ({
                 });
               }}>Compare project budgets and actuals</button>
               {budgets && budgets.periodId === summary.id && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left tabular-nums">
-                    <caption>Project allocations and valued work in retained version {summary.sequence}</caption>
-                    <thead><tr>{['Project','Budget source','Currency','Whole-project allocation','Period hours','Period billable value','Period labor cost']
-                      .map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-                    <tbody>{budgets.projects.map(row => <tr key={row.budgetSourceId}>
-                      <th scope="row">{row.projectCode} · {row.projectName}</th>
-                      <td>{row.amendmentSequence ? 'Amendment '+row.amendmentSequence : 'Project activation'}</td>
-                      <td>{row.currency}</td><td>{row.allocation}</td><td>{row.hours}</td><td>{row.billable}</td><td>{row.cost}</td>
-                    </tr>)}</tbody>
-                  </table>
-                </div>
+                <TmPeriodTable
+                  title={'Project allocations and valued work in retained version ' + summary.sequence}
+                  heading="Project"
+                  columns={[
+                    'Budget source', 'Currency', 'Whole-project allocation',
+                    'Period hours', 'Period billable value', 'Period labor cost',
+                  ]}
+                  rows={budgets.projects.map(row => ({
+                    id: row.budgetSourceId,
+                    heading: row.projectCode + ' · ' + row.projectName,
+                    values: [
+                      row.amendmentSequence ? 'Amendment ' + row.amendmentSequence : 'Project activation',
+                      row.currency, row.allocation, row.hours, row.billable, row.cost,
+                    ],
+                  }))}
+                />
               )}
               {!memberPage && (
                 <button type="button" onClick={() => loadPeriodMembers(0)}>
@@ -737,51 +717,26 @@ const TmEngagement = ({
                     Entries {memberPage.offset + 1}–{memberPage.offset + memberPage.members.length} of{' '}
                     {memberPage.count}
                   </p>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left tabular-nums">
-                      <caption>Entries in retained period version {summary.sequence}</caption>
-                      <thead>
-                        <tr>
-                          {[
-                            'Worker',
-                            'Work date',
-                            'Hours',
-                            'Currency',
-                            'Billable value',
-                            'Cost',
-                            'Gross margin',
-                            'Rate evidence',
-                          ].map((label) => (
-                            <th scope="col" key={label}>
-                              {label}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {memberPage.members.map((item) => (
-                          <tr key={item.valuationId}>
-                            <th scope="row">{item.workerName}</th>
-                            <td>{item.workDate}</td>
-                            <td>{item.hoursExact}</td>
-                            <td>{item.currency}</td>
-                            <td>{item.billable}</td>
-                            <td>{item.cost}</td>
-                            <td>{item.margin}</td>
-                            <td>
-                              <button
-                                type="button"
-                                aria-label={'Inspect valuation ' + item.entryId}
-                                onClick={() => inspectSaved(item)}
-                              >
-                                Inspect receipt
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <TmPeriodTable
+                    title={'Entries in retained period version ' + summary.sequence}
+                    heading="Worker"
+                    columns={['Work date', 'Hours', 'Currency', 'Billable value', 'Cost', 'Gross margin', 'Rate evidence']}
+                    rows={memberPage.members.map(item => ({
+                      id: item.valuationId,
+                      heading: item.workerName,
+                      values: [
+                        item.workDate, item.hoursExact, item.currency, item.billable, item.cost, item.margin,
+                        <button
+                          key="receipt"
+                          type="button"
+                          aria-label={'Inspect valuation ' + item.entryId}
+                          onClick={() => inspectSaved(item)}
+                        >
+                          Inspect receipt
+                        </button>,
+                      ],
+                    }))}
+                  />
                   {memberPage.offset > 0 && (
                     <button
                       type="button"

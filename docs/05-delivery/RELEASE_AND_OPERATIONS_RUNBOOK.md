@@ -3286,6 +3286,8 @@ Inspect a retained T&M calculation, select Inspect base currency, then review th
 
 A new revision requires the financial periods covering the work date to allow valuation. Previously retained evidence remains available to users with current access. Migration 234 adds the linked reporting history. To roll back, use the previous compatible application and database recovery procedure. Preserve existing snapshots and their audit records.
 
+To check a prior month's work, select its work dates in Period gross margin and open the retained version. Compare project budgets and actuals shows the whole-project allocation alongside only the selected period's activity. Check the currency and version before comparing figures. On a narrow screen each project has its own labelled amounts. Use Show contributing entries and Inspect receipt to trace a value. Billing eligibility can fall in a later month.
+
 To retain period totals in organization base currency, open a retained T&M period and select Inspect base-currency period. Add any missing entry conversions in the valuation workspace, then inspect again. Retain base-currency period saves the complete version. Show retained conversion sources lists each member and its applicable rate. Open previous base-currency report retrieves the preceding revision of that same period. Migration 235 adds a separate period history and requires no backfill.
 
 

@@ -1,3 +1,4 @@
+import { TmPeriodTable } from './TmPeriodTable';
 import {useState} from 'react';
 import {ApiClientError} from '../services/apiClient';
 import {governedTmValuations,type TmRetainedPeriodRef,type TmPeriodTotal} from '../services/governedTmValuations';
@@ -10,17 +11,19 @@ type Props={key?:string; period:TmRetainedPeriodRef; disabled:boolean; canCreate
 const button='rounded border px-3 py-1.5 disabled:opacity-50';
 
 function Totals({title,rows}:{title:string;rows:TmPeriodTotal[]}) {
-  return <div className="overflow-x-auto">
-    <table className="w-full text-left tabular-nums">
-      <caption>{title}</caption>
-      <thead><tr>{['Currency','Entries','Hours','Billable value','Cost','Gross margin','Margin %']
-        .map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
-      <tbody>{rows.map(row=><tr key={row.currency}>
-        <th scope="row">{row.currency}</th><td>{row.entryCount}</td><td>{row.hours}</td><td>{row.billable}</td>
-        <td>{row.cost}</td><td>{row.margin}</td><td>{row.marginPercent===null ? 'Unavailable' : row.marginPercent+'%'}</td>
-      </tr>)}</tbody>
-    </table>
-  </div>;
+  return <TmPeriodTable
+    title={title}
+    heading="Currency"
+    columns={['Entries', 'Hours', 'Billable value', 'Cost', 'Gross margin', 'Margin %']}
+    rows={rows.map(row => ({
+      id: row.currency,
+      heading: row.currency,
+      values: [
+        row.entryCount, row.hours, row.billable, row.cost, row.margin,
+        row.marginPercent === null ? 'Unavailable' : row.marginPercent + '%',
+      ],
+    }))}
+  />;
 }
 
 export function TmBasePeriodPanel({period,disabled,canCreate,run}:Props) {

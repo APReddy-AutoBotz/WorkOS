@@ -322,6 +322,95 @@
     @apply bg-primary-soft;
   }
 
+  .tm-period-controls, .tm-period-details {
+    @apply flex min-w-0 flex-wrap items-end gap-3;
+  }
+
+  .tm-period-controls, .tm-period-results {
+    @apply min-w-0 rounded-xl border border-border-light bg-white p-3 text-sm;
+    overflow-wrap: anywhere;
+  }
+
+  .tm-period-results {
+    @apply space-y-3;
+  }
+
+  :is(.tm-period-controls, .tm-period-details) legend {
+    @apply mb-2 max-w-full px-1 font-semibold text-heading;
+  }
+
+  .tm-period-controls label {
+    @apply grid min-w-0 flex-1 basis-40 gap-1 font-medium text-heading;
+  }
+
+  .tm-period-controls input {
+    @apply min-h-11 w-full min-w-0 rounded-lg border border-slate-300 px-2;
+  }
+
+  :is(.tm-period-controls, .tm-period-results) button {
+    @apply min-h-11 max-w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-primary enabled:hover:bg-primary-soft disabled:cursor-not-allowed disabled:text-slate-500;
+  }
+
+  .tm-period-table {
+    @apply w-full min-w-0;
+    container-type: inline-size;
+  }
+
+  .tm-period-table caption {
+    @apply pb-2 text-left font-semibold text-heading;
+  }
+
+  .tm-period-table :is(th, td) {
+    @apply border-b border-border-light px-2 py-3 text-right align-top;
+  }
+
+  .tm-period-table th:first-child {
+    @apply text-left;
+  }
+
+  .tm-period-table thead {
+    @apply bg-bg-secondary text-heading;
+  }
+
+  .tm-period-table [data-label] {
+    display: none;
+  }
+
+  @container (width < 56rem) {
+    .tm-period-table thead {
+      @apply sr-only;
+    }
+
+    .tm-period-table :is(table, caption, tbody, tr, th[scope="row"]) {
+      display: block;
+    }
+
+    .tm-period-table tbody tr {
+      @apply mb-2 rounded-lg border border-border-light;
+    }
+
+    .tm-period-table th[scope="row"] {
+      @apply rounded-t-lg bg-primary-soft p-2 text-primary-strong;
+    }
+
+    .tm-period-table td {
+      @apply grid items-center gap-2 px-2 py-2 font-medium text-heading;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    .tm-period-table td:last-child {
+      @apply border-0;
+    }
+
+    .tm-period-table [data-label] {
+      @apply block text-left font-normal text-slate-600;
+    }
+
+    .tm-period-table [data-label]::before {
+      content: attr(data-label);
+    }
+  }
+
   .work-source {
     container-type: inline-size;
   }
