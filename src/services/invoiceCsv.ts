@@ -606,6 +606,10 @@ const poCommitment=z.object({number:id,currency:z.string().regex(/^[A-Z]{3}$/),o
   committed:money,consumed:money,remaining:money,warning:z.boolean(),warningPercent:money,actorId:uuid,activeRole:id,reason:z.string().min(3)}).strict();
 export type PoCommitment=z.infer<typeof poCommitment>;
 export const canAssignPurchaseOrder=()=>['commercial.contracts.manage','commercial.purchase_orders.release','commercial.invoice_drafts.prepare'].every(hasRatePermission);
+export type InvoiceExportNoticeSource = Pick<InvoiceCsvArtifact, 'batchId' | 'requestId' | 'actorId' | 'activeRole'> & {
+  failed: boolean;
+};
+
 export const invoiceCsv = {
   purchaseOrder:async(batchId:string,lineId:string,c:RateContext,command?:{number:string;reason:string})=>{
     if(!canAssignPurchaseOrder())return bad();
@@ -958,7 +962,7 @@ export const invoiceCsv = {
     if (!matchesAttestation(receipt, op, out)) return bad();
     return { state: 'matched', receipt };
   },
-  confirmationNotificationStatus: async (receipt: InvoiceConfirmation, c: RateContext | null) => {
+  confirmationNotificationStatus: async (receipt: InvoiceConfirmation, c: RateContext | null, history = false) => {
     if (!confirmation.safeParse(receipt).success) return bad();
     const {requestId} = receipt;
     const status = z
@@ -969,6 +973,7 @@ export const invoiceCsv = {
         eventKey: z.literal('invoice_batch.exported_or_billed_confirmed').nullable(),
         state: z.enum(['EventUnavailable', 'DeliveryIncomplete', 'Recorded']),
         alertOutbox: z.null(),
+        channelFailureRecorded: z.boolean().nullable().optional(),
       })
       .strict()
       .refine((v) => v.state === 'EventUnavailable'
@@ -977,9 +982,11 @@ export const invoiceCsv = {
     const out = z
       .object({ ...envelope, status })
       .strict()
-      .safeParse(await call('GET', '/confirmation-notification-status/' + requestId, c, 'confirm'));
+      .safeParse(await call('GET', '/confirmation-notification-status/' + requestId + (history ? '?history=1' : ''), c, 'confirm'));
     if (!out.success || out.data.status.requestId !== requestId || out.data.status.batchId !== receipt.batchId ||
-        out.data.actorUserId !== receipt.actorId || out.data.activeRole !== receipt.activeRole) return bad();
+        out.data.actorUserId !== receipt.actorId || out.data.activeRole !== receipt.activeRole ||
+        (history && out.data.status.channelFailureRecorded === undefined) ||
+        (out.data.status.eventKey === null && out.data.status.channelFailureRecorded != null)) return bad();
     return out.data.status;
   },
   recoveryTargets: async (batchId: string, c: RateContext | null, after?: string) => {
@@ -1057,7 +1064,7 @@ export const invoiceCsv = {
       return bad();
     return out.data.recovery;
   },
-  notificationStatus: async (requestId: string, c: RateContext | null) => {
+  notificationStatus: async (requestId: string, c: RateContext | null, receipt?: InvoiceExportNoticeSource) => {
     if (!uuid.safeParse(requestId).success) return bad();
     const status = z
       .object({
@@ -1068,15 +1075,27 @@ export const invoiceCsv = {
           .enum(['invoice_batch.export_failed', 'invoice_batch.exported_or_billed_confirmed'])
           .nullable(),
         state: z.enum(['EventUnavailable', 'DeliveryIncomplete', 'Recorded']),
+        channelFailureRecorded: z.boolean().nullable().optional(),
         alertOutbox: z.enum(['Pending', 'Accepted', 'Unconfirmed', 'RouteUnavailable']).nullable(),
       })
       .strict()
-      .refine((v) => (v.state === 'EventUnavailable') === (v.eventId === null && v.eventKey === null));
+      .refine(v => v.state === 'EventUnavailable'
+        ? v.eventId === null && v.eventKey === null
+        : v.eventId !== null && v.eventKey !== null);
     const out = z
       .object({ ...envelope, status })
       .strict()
-      .safeParse(await call('GET', '/notification-status/' + requestId, c, 'view'));
+      .safeParse(await call('GET', '/notification-status/' + requestId + (receipt ? '?history=1' : ''), c, 'view'));
     if (!out.success || out.data.status.requestId !== requestId) return bad();
-    return out.data.status;
+    const result = out.data.status;
+    if (result.eventKey !== 'invoice_batch.exported_or_billed_confirmed' && result.channelFailureRecorded != null) return bad();
+    if (result.eventKey !== 'invoice_batch.export_failed' && result.alertOutbox !== null) return bad();
+    if (receipt && (
+      result.channelFailureRecorded === undefined ||
+      receipt.requestId !== requestId || receipt.batchId !== result.batchId ||
+      receipt.actorId !== out.data.actorUserId || receipt.activeRole !== out.data.activeRole ||
+      (result.eventKey !== null && receipt.failed !== (result.eventKey === 'invoice_batch.export_failed'))
+    )) return bad();
+    return result;
   },
 };

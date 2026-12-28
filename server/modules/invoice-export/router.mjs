@@ -10,6 +10,7 @@ import { registerLineReversalRequests } from './line-reversal-requests.mjs';
 import { approvalBatchModel } from '../invoice-approval/milestone-batch.mjs';
 import { loadMilestoneExportBatch } from './milestone-batch.mjs';
 import { milestoneInvoiceCsvArtifact, MILESTONE_INVOICE_CSV_SCHEMA } from './milestone-csv.mjs';
+import { invoiceChannelHistory } from './channel-history.mjs';
 import { enqueueInvoiceSuccessChannels } from '../notifications/protected-approval-channel-queue.mjs';
 import {
   validInvoiceConfirmationCommand,
@@ -787,7 +788,7 @@ export const createInvoiceCsvRouter = (o) => {
   router.get(
     '/confirmation-notification-status/:requestId',
     handle(false, async (c, r) => {
-      parse(z.object({}).strict(), r.query);
+      const {history} = parse(z.object({history:z.literal('1').optional()}).strict(), r.query);
       await authorize(c, r);
       await assertCommercialAuthority(c, r, 'commercial.invoice_batch.confirm');
       const requestId = parse(uuid, r.params.requestId),
@@ -823,6 +824,7 @@ export const createInvoiceCsvRouter = (o) => {
         status: {
           requestId,
           batchId: x.batch_id,
+          ...(history ? await invoiceChannelHistory(c, event, scope(r)) : {}),
           eventId: event?.id ?? null,
           eventKey: event?.event_key ?? null,
           state: !event ? 'EventUnavailable' : event.delivery_incomplete ? 'DeliveryIncomplete' : 'Recorded',
@@ -1225,7 +1227,7 @@ export const createInvoiceCsvRouter = (o) => {
   router.get(
     '/notification-status/:requestId',
     handle(false, async (c, r) => {
-      parse(z.object({}).strict(), r.query);
+      const {history} = parse(z.object({history:z.literal('1').optional()}).strict(), r.query);
       await authorize(c, r);
       const requestId = parse(uuid, r.params.requestId),
         args = [...scope(r), r.user.sub, r.user.activeRole, requestId],
@@ -1289,6 +1291,7 @@ export const createInvoiceCsvRouter = (o) => {
         status: {
           requestId,
           batchId: result.batch_id,
+          ...(history ? await invoiceChannelHistory(c, event, scope(r)) : {}),
           eventId: event?.id ?? null,
           eventKey: event?.event_key ?? null,
           state: !event ? 'EventUnavailable' : event.delivery_incomplete ? 'DeliveryIncomplete' : 'Recorded',

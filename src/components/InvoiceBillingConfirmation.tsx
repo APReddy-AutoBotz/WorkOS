@@ -1,3 +1,4 @@
+import {InvoiceNotificationCheck, type NoticeCheck} from './InvoiceNotificationCheck';
 import { formatNativeAmount } from '../lib/format';
 import { useEffect, useRef, useState } from 'react';
 import { approvalText } from '../../shared/work-approval.mjs';
@@ -29,7 +30,7 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(''),
     [ownsReceipt, setOwnsReceipt] = useState(false),
-    [notification, setNotification] = useState('');
+    [notification, setNotification] = useState<NoticeCheck>(null);
   const mounted = useRef(false),
     generation = useRef(0),
     inFlight = useRef(false),
@@ -45,7 +46,7 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
     setSource(null);
     setExisting(null);
     setOwnsReceipt(false);
-    setNotification('');
+    setNotification(null);
     setNotice('');
   };
   const clear = (message: string) => {
@@ -162,7 +163,7 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
       if (!receipt) {
         setPending(op);
         setOwnsReceipt(false);
-        setNotification('');
+        setNotification(null);
       }
       try {
         const x = await invoiceCsv.confirm(op, c, receipt);
@@ -217,20 +218,9 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
   const checkNotification = () => {
     if (existing && ownsReceipt)
       void run(async (c) => {
-        setNotification('');
-        const x = await invoiceCsv.confirmationNotificationStatus(existing, c).catch(() => null);
-        if (!isRateContextCurrent(c)) return;
-        if (!x) {
-          setNotice('Notification status could not be verified for this receipt. Check again without resubmitting the attestation.');
-          return;
-        }
-        setNotification(
-          x.state === 'Recorded'
-            ? 'Confirmation notification event recorded.'
-            : x.state === 'DeliveryIncomplete'
-              ? 'Confirmation notification delivery needs recovery.'
-              : 'Confirmation notification event needs recovery.',
-        );
+        setNotification(null);
+        const result = await invoiceCsv.confirmationNotificationStatus(existing, c, true).catch(() => null);
+        if (isRateContextCurrent(c)) setNotification(result ?? 'unavailable');
       });
   };
   return (
@@ -367,11 +357,8 @@ export const InvoiceBillingConfirmation = ({ choices, sectionId }: { choices: Ch
               readReceipt={() => execute(pending, true)} checkBatch={() => checkBatch(pending)} />
           )}
           {existing && ownsReceipt && !pending && (
-            <button type="button" className="min-h-11 w-full whitespace-normal px-3 sm:w-auto" disabled={busy} onClick={checkNotification}>
-              Check billing confirmation notification status
-            </button>
+            <InvoiceNotificationCheck receipt="confirmation" result={notification} busy={busy} check={checkNotification} />
           )}
-          {notification && <p role="status">{notification}</p>}
         </>
       )}
       {notice && <p role="status">{notice}</p>}

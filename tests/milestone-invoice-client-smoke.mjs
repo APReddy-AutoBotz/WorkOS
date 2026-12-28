@@ -411,6 +411,23 @@ raw = {
   },
 };
 assert.equal((await invoiceCsv.notificationStatus(artifact.requestId, capture())).state, 'Recorded');
+const exportNotice = {batchId: batch.id, requestId:artifact.requestId, actorId:artifact.actorId,activeRole:artifact.activeRole,failed:false};
+const readNotice = (source=exportNotice) => invoiceCsv.notificationStatus(artifact.requestId,capture(),source);
+await assert.rejects(readNotice(),{status:503});
+const previousStatus = raw.status;
+for (const flag of [false,true,null]){
+  raw={...envelope,status:{...previousStatus,channelFailureRecorded:flag}};
+  assert.equal((await readNotice()).channelFailureRecorded,flag);
+}
+for(const patch of [{eventId:null},{eventKey:null},{eventKey:'invoice_batch.export_failed'},{alertOutbox:'Accepted'},
+  {channelFailureRecorded:1},{batchId:id(26)},{state:'EventUnavailable',eventId:null,eventKey:null}]){
+  raw={...envelope,status:{...previousStatus,channelFailureRecorded:true,...patch}};
+  await assert.rejects(readNotice(),{status:503});
+}
+raw={...envelope,status:{...previousStatus,channelFailureRecorded:false}};
+for(const patch of [{requestId:id(26)},{actorId:id(26)},{activeRole:'Employee'},{failed:true}]){
+  await assert.rejects(readNotice({...exportNotice,...patch}),{status:503});
+}
 raw = { ...raw, status: { ...raw.status, requestId: id(23) } };
 await assert.rejects(invoiceCsv.notificationStatus(artifact.requestId, capture()), { status: 503 });
 const confirmationSource = {
