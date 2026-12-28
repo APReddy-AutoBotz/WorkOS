@@ -166,6 +166,10 @@ WOS-TIM-001, WOS-RPT-001, WOS-NFR-UX-001 and WOS-NFR-PERF-003/004. [Application 
 
 WOS-TIM-001/006/008 and WOS-NFR-UX-001/002 cover switching views, correcting returned work and keyboard access in `src/pages/MyTimesheet.tsx`. `tests/work-capture-role-journey-browser-smoke.mjs` checks focus, invalid drafts, exact hours, no writes from navigation and retained decisions. `tests/work-approval-journey-browser-smoke.mjs` covers the withdrawal and reload path. See the [operational check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#returned-work-navigation).
 
+## Entry settings changed during a save
+
+WOS-TIM-001/006 and WOS-NFR-UX-001/002. [Work capture](../03-specifications/WORK_CAPTURE_AND_TIMESHEET_SPEC.md#entry-settings-changed) distinguishes a rejected mode revision from a changed week or unknown save outcome. The [browser journey](../../tests/work-capture-modes-journey-browser-smoke.mjs) covers daily and weekly refusals, keyboard cancellation, explicit discard and unchanged saved work. See the [recovery check](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#entry-settings-changed-during-a-save).
+
 ## Submitted and approved work
 
 WOS-TIM-006/008 and WOS-NFR-UX-004/005. The [employee and reviewer journey](../../tests/work-capture-role-journey-browser-smoke.mjs) verifies a missing recorded category in submitted hours, the review and both retained submissions. [Verify the read-only wording](../05-delivery/RELEASE_AND_OPERATIONS_RUNBOOK.md#review-submitted-and-approved-hours) without inferring a classification.

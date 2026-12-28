@@ -198,10 +198,57 @@ await withCommercialDatabase(async({pool,databaseUrl})=>{
       assert.equal(await rowFor(second,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().inputValue(),'0.75000000000000001');
       assert.deepEqual(await workSnapshot(pool),winner);
       assert.equal(await exitGuarded(second),false,'Discarding a stale draft clears the exit warning');
+      // Daily becomes unavailable. Weekly remains allowed but its settings revision is stale too.
+      const editors = [[page,'daily'],[second,'weekly']];
+      for (const [editor,mode] of editors) {
+        await editor.getByLabel('Capture mode',{exact:true}).selectOption(mode);
+        await rowFor(editor,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first().fill('3');
+      }
+      const latest = (await request('/api/v1/work-capture-modes/settings')).body.latestId;
+      const disabled = await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{
+        expectedLatestId:latest,enabledModes:['weekly'],
+      }});
+      assert.equal(disabled.status,201);
+      const modeBefore = await workSnapshot(pool);
+      for (const [editor,mode] of editors) {
+        const posts = [];
+        const record = r => {
+          if (new URL(r.url()).pathname === '/api/timesheets' && r.method() === 'POST') posts.push(r.postDataJSON().capture_mode);
+        };
+        editor.on('request',record);
+        assert.equal(await save(editor),409);
+        const alert = editor.getByRole('alert').filter({hasText:'Time entry settings changed'});
+        await alert.getByText('Your changes were not saved. Choose Reload work to use the current settings.',{exact:true}).waitFor();
+        assert.equal((await alert.innerText()).match(/reload/gi)?.length,1);
+        assert.ok(await editor.getByRole('button',{name:'Save Draft',exact:true}).isDisabled());
+        assert.ok(await editor.getByRole('button',{name:'Submit for Approval',exact:true}).isDisabled());
+        const leave = editor.getByRole('dialog',{name:'Leave this week?'});
+        await editor.getByRole('button',{name:'Configure capture modes'}).click();
+        await leave.getByText('Time entry settings changed. Your changes were not saved.',{exact:true}).waitFor();
+        await leave.getByRole('button',{name:'Stay on this week'}).click();
+        const reload = editor.getByRole('button',{name:'Reload work',exact:true});
+        const review = editor.getByRole('dialog',{name:'Discard unsaved work?'});
+        await reload.press('Enter');
+        await review.getByText('Time entry settings changed. Your changes were not saved.',{exact:true}).waitFor();
+        assert.doesNotMatch(await review.innerText(),/confirm your last save|newer saved week/);
+        await editor.keyboard.press('Escape');
+        await review.waitFor({state:'detached'});
+        assert.equal(await exitGuarded(editor),true);
+        const hours = rowFor(editor,'Synthetic A').getByPlaceholder('0.0',{exact:true}).first();
+        assert.equal(await hours.inputValue(),'3');
+        await reload.click();
+        await review.getByRole('button',{name:'Discard and reload'}).click();
+        await ready(editor);
+        assert.equal(await editor.getByLabel('Capture mode',{exact:true}).inputValue(),'weekly');
+        assert.equal(await editor.getByLabel('Capture mode',{exact:true}).locator('option[value="daily"]').count(),0);
+        assert.equal(await hours.inputValue(),'0.75000000000000001');
+        assert.equal(await exitGuarded(editor),false);
+        assert.equal(await alert.count(),0);
+        assert.deepEqual(posts,[mode]);
+        editor.off('request',record);
+        assert.deepEqual(await workSnapshot(pool),modeBefore);
+      }
       await second.close();
-      const latest=(await request('/api/v1/work-capture-modes/settings')).body.latestId;const disabled=await request('/api/v1/work-capture-modes/settings',{method:'POST',body:{expectedLatestId:latest,enabledModes:['weekly']}});assert.equal(disabled.status,201);
-      const modeBefore=await workSnapshot(pool);assert.equal(await save(),409);await page.getByText(/Capture modes changed or this mode is disabled/).waitFor();assert.deepEqual(await workSnapshot(pool),modeBefore);
-      await page.getByRole('button',{name:'Reload work',exact:true}).click();await ready(page);assert.equal(await page.getByLabel('Capture mode',{exact:true}).locator('option[value="daily"]').count(),0);
       // Retained evidence and rejection context must disappear on invalidation,
       // not remain visible under a newly selected scope while reload is blocked.
       const raw=(await request('/api/timesheets')).body.find(item=>item.id===header);
